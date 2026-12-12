@@ -1,0 +1,135 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:esora/core/secret_box.dart';
+import 'package:esora/core/settings.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// 测试用：倒过来写再加前缀，[failSeal] 时加密失败，[failOpen] 时解不开。
+class _FakeBox implements SecretBox {
+  bool failSeal = false;
+  bool failOpen = false;
+  int seals = 0;
+
+  @override
+  String? seal(String plain) {
+    seals++;
+    return failSeal ? null : 'x:${plain.split('').reversed.join()}';
+  }
+
+  @override
+  String? open(String sealed) =>
+      failOpen || !sealed.startsWith('x:') ? null : sealed.substring(2).split('').reversed.join();
+}
+
+void main() {
+  late Directory temp;
+  late File file;
+
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('esora_secret_');
+    file = File('${temp.path}${Platform.pathSeparator}settings.json');
+  });
+  tearDown(() => temp.deleteSync(recursive: true));
+
+  Map<String, Object?> onDisk() => jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+
+  test('密钥加密后写进文件，读回来是明文', () async {
+    final box = _FakeBox();
+    final store = SettingsStore(file, secrets: box);
+    await store.save(AppSettings(baseUrl: 'https://relay.example', apiKey: 'skr_abc'));
+
+    final json = onDisk();
+    expect(json.containsKey('apiKey'), isFalse);
+    expect(json['apiKeyEncrypted'], 'x:cba_rks');
+    expect(file.readAsStringSync(), isNot(contains('skr_abc')));
+    expect(json['baseUrl'], 'https://relay.example');
+
+    final back = await SettingsStore(file, secrets: box).load();
+    expect(back.apiKey, 'skr_abc');
+    expect(back.apiKeyUnreadable, isFalse);
+  });
+
+  test('代理地址只有带用户名密码时才加密', () async {
+    final store = SettingsStore(file, secrets: _FakeBox());
+    await store.save(AppSettings(apiKey: 'k', proxyAddress: '127.0.0.1:7890'));
+    expect(onDisk()['proxyAddress'], '127.0.0.1:7890');
+
+    await store.save(AppSettings(apiKey: 'k', proxyAddress: 'http://u:p@h:1'));
+    final json = onDisk();
+    expect(json.containsKey('proxyAddress'), isFalse);
+    expect(json['proxyAddressEncrypted'], isA<String>());
+    expect((await store.load()).proxyAddress, 'http://u:p@h:1');
+  });
+
+  test('空密钥不加密', () async {
+    await SettingsStore(file, secrets: _FakeBox()).save(AppSettings());
+    expect(onDisk()['apiKey'], '');
+    expect(onDisk().containsKey('apiKeyEncrypted'), isFalse);
+  });
+
+  test('旧版明文的密钥读进来后马上加密存回去', () async {
+    file.writeAsStringSync(jsonEncode({'baseUrl': 'https://r', 'apiKey': 'skr_old'}));
+    final settings = await SettingsStore(file, secrets: _FakeBox()).load();
+    expect(settings.apiKey, 'skr_old');
+    final json = onDisk();
+    expect(json.containsKey('apiKey'), isFalse);
+    expect(json['apiKeyEncrypted'], 'x:dlo_rks');
+  });
+
+  test('解不开时密钥为空并标出来，其他设置照常', () async {
+    final box = _FakeBox();
+    await SettingsStore(file, secrets: box).save(AppSettings(baseUrl: 'https://r', apiKey: 'skr_a'));
+    box.failOpen = true;
+    final settings = await SettingsStore(file, secrets: box).load();
+    expect(settings.apiKey, '');
+    expect(settings.apiKeyUnreadable, isTrue);
+    expect(settings.baseUrl, 'https://r');
+  });
+
+  test('加密失败时照旧明文存，不丢密钥', () async {
+    final box = _FakeBox()..failSeal = true;
+    await SettingsStore(file, secrets: box).save(AppSettings(apiKey: 'skr_a'));
+    expect(onDisk()['apiKey'], 'skr_a');
+  });
+
+  test('密钥没变时不重新加密', () async {
+    final box = _FakeBox();
+    final store = SettingsStore(file, secrets: box);
+    final settings = AppSettings(apiKey: 'skr_a');
+    await store.save(settings);
+    await store.save(settings);
+    expect(box.seals, 1);
+    settings.apiKey = 'skr_b';
+    await store.save(settings);
+    expect(box.seals, 2);
+  });
+
+  test('没有加密办法时照旧明文存', () async {
+    await SettingsStore(file).save(AppSettings(apiKey: 'skr_a'));
+    expect(onDisk()['apiKey'], 'skr_a');
+    expect((await SettingsStore(file).load()).apiKey, 'skr_a');
+  });
+
+  group('DPAPI', () {
+    test('加密再解开得到原文，每次加密结果不同', () {
+      final box = DpapiSecretBox();
+      final a = box.seal('skr_密钥🔑')!;
+      final b = box.seal('skr_密钥🔑')!;
+      expect(a, isNot(contains('skr_')));
+      expect(a, isNot(b));
+      expect(box.open(a), 'skr_密钥🔑');
+      expect(box.open(b), 'skr_密钥🔑');
+      expect(box.open(box.seal('')!), '');
+    });
+
+    test('被改过或不是加密结果时解不开', () {
+      final box = DpapiSecretBox();
+      final sealed = base64Decode(box.seal('skr_abc')!);
+      sealed[sealed.length - 1] ^= 0xFF;
+      expect(box.open(base64Encode(sealed)), isNull);
+      expect(box.open('不是 base64'), isNull);
+      expect(box.open(base64Encode(utf8.encode('skr_abc'))), isNull);
+    });
+  }, skip: !Platform.isWindows);
+}

@@ -1,0 +1,520 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../api/nai_client.dart' show TagSuggestion;
+import '../../app/palette.dart';
+import 'generate_controller.dart';
+
+/// 带权重高亮的输入框控制器：`{}` 加强、`[]` 减弱、`1.5::文字::` 数字权重，
+/// `||a|b||` 随机段和 `!macro:名字!` 片段也换个颜色。
+class PromptTextController extends TextEditingController {
+  PromptTextController({super.text});
+
+  bool highlight = true;
+
+  /// 认不认 `1.5::文字::` 数字权重（V3 不认）。
+  bool numericWeights = true;
+
+  /// 片段名字 → 颜色：`!macro:名字!` 按片段的颜色垫底色（官网片段显示成彩色小块）。
+  Map<String, Color> chunkColors = const {};
+
+  static final _numeric = RegExp(r'(-?\d+(?:\.\d+)?)::');
+  static const _strong = Color(0xFFFFB067);
+  static const _weak = Color(0xFF7FB2FF);
+  static const _negative = Color(0xFFFF6B8B);
+  static const _random = Color(0xFF9BE58F);
+  static const _macro = Color(0xFFD69BFF);
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    // 输入法正在组字时用默认样式，保留下划线。
+    if (!highlight || (withComposing && value.isComposingRangeValid)) {
+      return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
+    }
+    final base = style ?? const TextStyle();
+    final baseColor = base.color ?? Theme.of(context).colorScheme.onSurface;
+    final marker = base.copyWith(color: baseColor.withValues(alpha: 0.45));
+    final spans = <TextSpan>[];
+    final buffer = StringBuffer();
+    TextStyle? current;
+
+    void push(String s, TextStyle st) {
+      if (current != st && buffer.isNotEmpty) {
+        spans.add(TextSpan(text: buffer.toString(), style: current));
+        buffer.clear();
+      }
+      current = st;
+      buffer.write(s);
+    }
+
+    TextStyle weighted(double w) {
+      if (w == 1) return base;
+      if (w < 0) return base.copyWith(color: _negative);
+      final levels = (log(w) / log(1.05)).abs();
+      final t = (0.3 + levels * 0.14).clamp(0.3, 1.0);
+      return base.copyWith(color: Color.lerp(baseColor, w > 1 ? _strong : _weak, t));
+    }
+
+    final text = this.text;
+    var curly = 0, square = 0;
+    double? numeric;
+    var i = 0;
+    while (i < text.length) {
+      if (numeric == null && numericWeights) {
+        final m = _numeric.matchAsPrefix(text, i);
+        if (m != null && (i == 0 || !RegExp(r'[\w.]').hasMatch(text[i - 1]))) {
+          numeric = double.tryParse(m[1]!);
+          push(m[0]!, marker);
+          i += m[0]!.length;
+          continue;
+        }
+      } else if (numeric != null && text.startsWith('::', i)) {
+        numeric = null;
+        push('::', marker);
+        i += 2;
+        continue;
+      }
+      if (text.startsWith('||', i)) {
+        final end = text.indexOf('||', i + 2);
+        if (end > 0) {
+          push(text.substring(i, end + 2), base.copyWith(color: _random));
+          i = end + 2;
+          continue;
+        }
+      }
+      if (text.startsWith('!macro:', i)) {
+        final end = text.indexOf('!', i + 7);
+        if (end > 0) {
+          final color = chunkColors[text.substring(i + 7, end).trim()];
+          push(
+            text.substring(i, end + 1),
+            color == null
+                ? base.copyWith(color: _macro)
+                : base.copyWith(background: Paint()..color = color.withValues(alpha: 0.3)),
+          );
+          i = end + 1;
+          continue;
+        }
+      }
+      final ch = text[i];
+      switch (ch) {
+        case '{':
+          curly++;
+          push(ch, marker);
+        case '}':
+          curly = max(0, curly - 1);
+          push(ch, marker);
+        case '[':
+          square++;
+          push(ch, marker);
+        case ']':
+          square = max(0, square - 1);
+          push(ch, marker);
+        default:
+          push(ch, weighted((numeric ?? 1) * pow(1.05, curly - square)));
+      }
+      i++;
+    }
+    if (buffer.isNotEmpty) spans.add(TextSpan(text: buffer.toString(), style: current));
+    return TextSpan(style: base, children: spans);
+  }
+}
+
+class _Suggestion {
+  const _Suggestion(this.label, this.insert, {this.detail});
+
+  final String label;
+  final String insert;
+  final String? detail;
+}
+
+/// 提示词输入框：权重高亮、标签补全，打 `@` 列出提示词片段。
+class PromptField extends StatefulWidget {
+  const PromptField({
+    super.key,
+    required this.controller,
+    required this.generator,
+    required this.onChanged,
+    this.enabled = true,
+    this.minLines = 2,
+    this.maxLines = 8,
+    this.expands = false,
+    this.hintText,
+    this.autofocus = false,
+  });
+
+  final PromptTextController controller;
+  final GenerateController generator;
+  final ValueChanged<String> onChanged;
+  final bool enabled;
+  final int minLines;
+
+  /// 为空时不限行数。
+  final int? maxLines;
+
+  /// 撑满父级给的高度（布局里提示词的「填满」）。
+  final bool expands;
+  final String? hintText;
+  final bool autofocus;
+
+  @override
+  State<PromptField> createState() => _PromptFieldState();
+}
+
+/// 最后一个拿到焦点的提示词框：在片段面板里点片段时插到这里（官网也是这样）。
+_PromptFieldState? _lastFocused;
+
+/// 把 `!macro:名字!` 插到最后用过的提示词框的光标处。没有用过的提示词框时返回 false。
+bool insertChunkReference(String label) {
+  final field = _lastFocused;
+  if (field == null || !field.mounted || !field.widget.enabled) return false;
+  field._insert('!macro:$label!');
+  return true;
+}
+
+/// 片段颜色（`#RRGGBB`）转成 [Color]。
+Color chunkColor(String hex) =>
+    Color(0xFF000000 | (int.tryParse(hex.replaceFirst('#', ''), radix: 16) ?? 0x6B7280));
+
+class _PromptFieldState extends State<PromptField> {
+  late final _focus = FocusNode(onKeyEvent: _onKey);
+  final _link = LayerLink();
+  final _portal = OverlayPortalController();
+  List<_Suggestion> _items = const [];
+  int _index = 0;
+
+  /// 用方向键挑过建议之后，回车才用来选中；否则回车照常换行。
+  bool _navigated = false;
+  Timer? _debounce;
+
+  /// 正在补全的那一段：开始位置和光标位置。
+  int _start = 0;
+  int _end = 0;
+  String _lastQuery = '';
+
+  /// 正在把选中的建议写回输入框，这次改动不再查建议。
+  bool _accepting = false;
+
+  static const _delimiters = ',\n|{}[]:';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onEdit);
+    _focus.addListener(() {
+      if (_focus.hasFocus) {
+        _lastFocused = this;
+        widget.generator.warmUpTags();
+      } else {
+        _hide();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(PromptField old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onEdit);
+      widget.controller.addListener(_onEdit);
+      _hide();
+    }
+  }
+
+  /// 在光标处插一段文字（没有光标时加在最后）。
+  void _insert(String insert) {
+    final c = widget.controller;
+    final text = c.text;
+    final sel = c.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    final next = text.replaceRange(start, end, insert);
+    _accepting = true;
+    try {
+      c.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: start + insert.length),
+      );
+    } finally {
+      _accepting = false;
+    }
+    widget.onChanged(next);
+  }
+
+  @override
+  void dispose() {
+    if (_lastFocused == this) _lastFocused = null;
+    widget.controller.removeListener(_onEdit);
+    _debounce?.cancel();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _hide() {
+    _debounce?.cancel();
+    if (_items.isEmpty && !_portal.isShowing) return;
+    _items = const [];
+    if (_portal.isShowing) _portal.hide();
+    if (mounted) setState(() {});
+  }
+
+  void _show(List<_Suggestion> items) {
+    if (!mounted || !_focus.hasFocus) return;
+    if (items.isEmpty) return _hide();
+    setState(() {
+      _items = items;
+      _index = 0;
+      _navigated = false;
+    });
+    if (!_portal.isShowing) _portal.show();
+  }
+
+  void _onEdit() {
+    if (_accepting) return;
+    final value = widget.controller.value;
+    final caret = value.selection.baseOffset;
+    if (!_focus.hasFocus ||
+        !value.selection.isCollapsed ||
+        caret < 0 ||
+        value.isComposingRangeValid) {
+      _hide();
+      return;
+    }
+    final text = value.text;
+    var start = caret;
+    while (start > 0 && !_delimiters.contains(text[start - 1])) {
+      start--;
+    }
+    while (start < caret && text[start] == ' ') {
+      start++;
+    }
+    final query = text.substring(start, caret);
+    if (query == _lastQuery && _items.isNotEmpty) return;
+    _lastQuery = query;
+    _start = start;
+    _end = caret;
+    _debounce?.cancel();
+
+    final g = widget.generator;
+    if (query.startsWith('@')) {
+      final key = query.substring(1).toLowerCase();
+      final names =
+          g.settings.promptChunks.keys.where((n) => n.toLowerCase().contains(key)).toList()..sort();
+      _show([
+        for (final n in names.take(12))
+          _Suggestion(n, '!macro:$n!', detail: _preview(g.settings.promptChunks[n]!)),
+      ]);
+      return;
+    }
+    final tag = query.trim();
+    if (!g.settings.tagSuggestions || tag.length < 2 || RegExp(r'^-?[\d.]+$').hasMatch(tag)) {
+      _hide();
+      return;
+    }
+    // 先拿查过的结果顶上，联网的结果回来再换，打字快也能马上看到。
+    final local = g.cachedTags(tag);
+    if (local.isNotEmpty) {
+      _showTags(local);
+    } else if (_items.isNotEmpty) {
+      final still = [
+        for (final s in _items)
+          if (!s.insert.startsWith('!macro:') &&
+              filterTags([TagSuggestion(s.insert)], tag).isNotEmpty)
+            s,
+      ];
+      if (still.isEmpty) {
+        _hide();
+      } else {
+        _show(still);
+      }
+    }
+    _debounce = Timer(const Duration(milliseconds: 150), () async {
+      final tags = await g.suggestTags(tag);
+      if (!mounted) return;
+      // 结果回来时已经接着打了几个字：只要还是同一个词，就按现在打的字筛一遍再显示。
+      final now = _lastQuery.trim();
+      if (!now.toLowerCase().startsWith(tag.toLowerCase())) return;
+      final shown = filterTags(tags, now);
+      if (shown.isEmpty) {
+        if (now == tag) _hide();
+        return;
+      }
+      _showTags(shown);
+    });
+  }
+
+  void _showTags(List<TagSuggestion> tags) => _show([
+    for (final t in tags.take(10))
+      _Suggestion(t.tag, t.tag, detail: t.count > 0 ? _count(t.count) : null),
+  ]);
+
+  static String _preview(String text) {
+    final line = text.replaceAll('\n', ' ');
+    return line.length > 40 ? '${line.substring(0, 40)}…' : line;
+  }
+
+  static String _count(int n) =>
+      n >= 10000 ? '${(n / 10000).toStringAsFixed(n >= 100000 ? 0 : 1)} 万' : '$n';
+
+  void _accept(_Suggestion s) {
+    final c = widget.controller;
+    final text = c.text;
+    if (_end > text.length || _start > _end) return _hide();
+    final after = text.substring(_end);
+    final macro = s.insert.startsWith('!macro:');
+    final tail = macro || after.trimLeft().startsWith(',') ? '' : ', ';
+    final next = text.substring(0, _start) + s.insert + tail + after;
+    final caret = _start + s.insert.length + tail.length;
+    _lastQuery = '';
+    _hide();
+    _accepting = true;
+    try {
+      c.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: caret),
+      );
+    } finally {
+      _accepting = false;
+    }
+    widget.onChanged(next);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (_items.isEmpty || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      setState(() {
+        _index = (_index + 1) % _items.length;
+        _navigated = true;
+      });
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      setState(() {
+        _index = (_index - 1 + _items.length) % _items.length;
+        _navigated = true;
+      });
+      return KeyEventResult.handled;
+    }
+    final enter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.tab || (enter && _navigated)) &&
+        !HardwareKeyboard.instance.isControlPressed) {
+      _accept(_items[_index]);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent && key == LogicalKeyboardKey.escape) {
+      _hide();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    widget.controller
+      ..highlight = widget.generator.settings.highlightEmphasis
+      ..numericWeights = widget.generator.params.model.hasNumericEmphasis
+      ..chunkColors = {
+        for (final c in widget.generator.settings.chunks) c.label: chunkColor(c.color),
+      };
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: _overlay,
+        child: TextField(
+          controller: widget.controller,
+          focusNode: _focus,
+          enabled: widget.enabled,
+          autofocus: widget.autofocus,
+          minLines: widget.expands ? null : widget.minLines,
+          maxLines: widget.expands ? null : widget.maxLines,
+          expands: widget.expands,
+          textAlignVertical: TextAlignVertical.top,
+          style: const TextStyle(fontSize: 15, height: 1.45),
+          decoration: InputDecoration(
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(vertical: 2),
+            hintText: widget.hintText,
+            hintMaxLines: 3,
+          ),
+          onChanged: widget.onChanged,
+        ),
+      ),
+    );
+  }
+
+  Widget _overlay(BuildContext context) {
+    return CompositedTransformFollower(
+      link: _link,
+      targetAnchor: Alignment.bottomLeft,
+      offset: const Offset(-4, 4),
+      showWhenUnlinked: false,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: TextFieldTapRegion(
+          child: Material(
+            elevation: 8,
+            color: Palette.raised,
+            borderRadius: BorderRadius.circular(4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 220, maxWidth: 360, maxHeight: 300),
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                shrinkWrap: true,
+                itemCount: _items.length,
+                itemBuilder: (_, i) {
+                  final s = _items[i];
+                  final on = i == _index;
+                  return InkWell(
+                    onTap: () => _accept(s),
+                    child: Container(
+                      color: on ? Palette.hover : null,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: on ? Palette.accent : Palette.text,
+                              ),
+                            ),
+                          ),
+                          if (s.detail != null) ...[
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Text(
+                                s.detail!,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11, color: Palette.faint),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

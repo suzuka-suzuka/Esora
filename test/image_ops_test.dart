@@ -1,0 +1,131 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:archive/archive.dart' show getCrc32;
+
+import 'package:esora/core/image_ops.dart';
+import 'package:esora/core/inpaint.dart';
+import 'package:esora/core/mask_grid.dart';
+import 'package:esora/core/png_metadata.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// 纯色 PNG，测试用。要在 tester.runAsync 里调用。
+Future<Uint8List> solidPng(
+  int width,
+  int height, [
+  ui.Color color = const ui.Color(0xFFCC3344),
+]) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawRect(
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..color = color,
+  );
+  final image = await recorder.endRecording().toImage(width, height);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return data!.buffer.asUint8List();
+}
+
+/// 一个 CRC 正确的 tEXt 块（含长度和 CRC）。
+Uint8List textChunk(String key, String value) {
+  final data = [...latin1.encode(key), 0, ...utf8.encode(value)];
+  final typed = [...ascii.encode('tEXt'), ...data];
+  return (BytesBuilder()
+        ..add((ByteData(4)..setUint32(0, data.length)).buffer.asUint8List())
+        ..add(typed)
+        ..add((ByteData(4)..setUint32(0, getCrc32(typed))).buffer.asUint8List()))
+      .takeBytes();
+}
+
+/// 读 PNG 里 (x, y) 处的红色通道。
+Future<int> redAt(Uint8List png, int x, int y) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final image = (await codec.getNextFrame()).image;
+  final rgba = (await image.toByteData())!;
+  final value = rgba.getUint8((y * image.width + x) * 4);
+  image.dispose();
+  return value;
+}
+
+void main() {
+  testWidgets('读尺寸；尺寸对的 PNG 原样返回，不对的缩放', (tester) async {
+    await tester.runAsync(() async {
+      final png = await solidPng(40, 60);
+      expect(await readImageSize(png), (40, 60));
+      expect(identical(await fitToPng(png, 40, 60), png), true);
+      final resized = await fitToPng(png, 64, 128);
+      expect(await readImageSize(resized), (64, 128));
+      expect(await redAt(resized, 32, 64), 0xCC);
+    });
+  });
+
+  testWidgets('不是图片时读尺寸报错', (tester) async {
+    await tester.runAsync(() async {
+      await expectLater(readImageSize(Uint8List.fromList([1, 2, 3])), throwsA(anything));
+    });
+  });
+
+  testWidgets('精准参考：V4.5 留黑边，V5 裁满', (tester) async {
+    await tester.runAsync(() async {
+      final wide = await solidPng(200, 100);
+      final letterbox = await fitReference(wide, 100, 100, cover: false);
+      expect(await readImageSize(letterbox), (100, 100));
+      expect(await redAt(letterbox, 50, 5), 0);
+      expect(await redAt(letterbox, 50, 50), 0xCC);
+      final cover = await fitReference(wide, 100, 100, cover: true);
+      expect(await redAt(cover, 50, 5), 0xCC);
+    });
+  });
+
+  testWidgets('聚焦重绘：从原图裁一块', (tester) async {
+    await tester.runAsync(() async {
+      final original = await solidPng(200, 200, const ui.Color(0xFF000000));
+      const crop = ui.Rect.fromLTWH(100, 100, 100, 100);
+      final piece = await cropToPng(original, crop, 64, 64);
+      expect(await readImageSize(piece), (64, 64));
+    });
+  });
+
+  testWidgets('解码成 RGBA：可以只取一块并缩放', (tester) async {
+    await tester.runAsync(() async {
+      final png = await solidPng(100, 50);
+      final full = await decodeRgba(png, 100, 50);
+      expect(full.length, 100 * 50 * 4);
+      expect(full.sublist(0, 4), [0xCC, 0x33, 0x44, 0xFF]);
+      final part = await decodeRgba(png, 20, 20, source: const ui.Rect.fromLTWH(10, 10, 40, 40));
+      expect(part.length, 20 * 20 * 4);
+      expect(part[(10 * 20 + 10) * 4], 0xCC);
+    });
+  });
+
+  testWidgets('局部重绘贴回：涂过的地方换成新图，远处一个像素都不变，生成参数带过去', (tester) async {
+    await tester.runAsync(() async {
+      const w = 240, h = 240;
+      final base = await decodeRgba(await solidPng(w, h, const ui.Color(0xFF000000)), w, h);
+      final generated = await decodeRgba(await solidPng(w, h, const ui.Color(0xFFFF0000)), w, h);
+      final grid = MaskGrid.forCanvas(w, h)..stamp(15, 15, 4);
+      final coverage = compositeCoverage(grid.toRgba(), w, h, base: base);
+      final mixed = compositeInpainting(base, generated, coverage);
+      final png = encodePng(
+        mixed,
+        w,
+        h,
+        textChunks: [
+          textChunk('Comment', jsonEncode({'seed': 7})),
+        ],
+      );
+      expect(await readImageSize(png), (w, h));
+      expect(await redAt(png, 120, 120), 255);
+      expect(await redAt(png, 2, 2), 0);
+      expect(seedFromPng(png), 7);
+    });
+  });
+
+  testWidgets('缩略图最长边不超过上限', (tester) async {
+    await tester.runAsync(() async {
+      final thumb = await thumbnailPng(await solidPng(600, 300), maxSide: 128);
+      expect(await readImageSize(thumb), (128, 64));
+    });
+  });
+}

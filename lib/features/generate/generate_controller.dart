@@ -1,0 +1,2669 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart' show Archive, ArchiveFile, ZipDecoder, ZipEncoder;
+import 'package:flutter/widgets.dart';
+
+import '../../api/cost.dart';
+import '../../api/generation.dart';
+import '../../api/metadata_import.dart';
+import '../../api/nai_client.dart';
+import '../../api/proxy.dart';
+import '../../api/references.dart';
+import '../../core/favorites.dart';
+import '../../core/image_ops.dart';
+import '../../core/filename_template.dart';
+import '../../core/image_store.dart';
+import '../../core/inpaint.dart';
+import '../../core/local_image.dart';
+import '../../core/mask_grid.dart';
+import '../../core/pixel_snap.dart';
+import '../../core/png_metadata.dart';
+import '../../core/settings.dart';
+import '../../core/token_counter.dart';
+import '../../core/vibe_cache.dart';
+import '../../core/vibe_store.dart';
+
+import 'generation_progress.dart';
+import 'history_store.dart';
+import 'token_usage.dart';
+
+export 'history_store.dart' show HistoryStore;
+export 'token_usage.dart' show TokenMeter, TokenUsage;
+
+part 'director_state.dart';
+part 'pin_state.dart';
+
+typedef ClientFactory = NaiClient Function(AppSettings settings);
+
+/// 按设置里的地址、密钥和代理连网；空闲的连接留 10 分钟。
+NaiClient defaultClientFactory(AppSettings s) => NaiClient(
+  baseUrl: s.baseUrl,
+  apiKey: s.apiKey,
+  httpClient: ProxyHttpClient(mode: s.proxyMode, address: s.proxyAddress),
+);
+
+/// 历史栏里的一张图。
+class HistoryEntry {
+  HistoryEntry({
+    required this.params,
+    required this.seed,
+    required this.batchSize,
+    this.action = GenerateAction.generate,
+    this.tool,
+    this.file,
+    this.bytes,
+    int? width,
+    int? height,
+    this.original,
+    this.variant,
+    this.toolParams,
+    this.index = 0,
+    this.variationOriginal = false,
+    DateTime? time,
+    Object? batch,
+  }) : width = width ?? params.width,
+       height = height ?? params.height,
+       time = time ?? DateTime.now(),
+       batch = batch ?? Object();
+
+  /// 同一次生成出来的几张共用一个（官网输出画布按批次排）。
+  final Object batch;
+
+  /// 这一批里的第几张（从 0 开始）。
+  final int index;
+
+  /// 生成的时间。
+  final DateTime time;
+
+  /// 生成这张图时的参数。
+  final GenerationParams params;
+
+  /// 这张图实际的种子（批量生成时每张不同）。
+  final int seed;
+
+  /// 同一批生成了几张。
+  final int batchSize;
+
+  /// 文生图、图生图还是局部重绘，历史栏里用小图标标出来。
+  final GenerateAction action;
+
+  /// 用图片工具做出来的（增强、变体、放大、导演工具）时是工具名。
+  final String? tool;
+
+  /// 存下来的文件；没存上时为空，图片留在内存里。
+  final File? file;
+  final Uint8List? bytes;
+
+  /// 图片实际的像素尺寸（放大、导演工具的结果和参数里的不一样）。
+  final int width;
+  final int height;
+
+  /// 增强、放大、导演工具的结果：原来那张图（官网按住「旧图」可以看）。
+  final HistoryEntry? original;
+
+  /// 一次返回几张时这张是哪一种（移除背景的「蒙版 / 生成 / 混合」）。
+  final String? variant;
+
+  /// 同一次返回的几种（包括自己）；只有一张时为空。
+  List<HistoryEntry> variants = const [];
+
+  /// 导演工具的结果：当时的工具设置（官网 Ctrl+点击历史里的结果可以复用）。
+  final Map<String, Object?>? toolParams;
+
+  /// 变体那一批最前面放的原图（官网标着 ORIGINAL）：和原来那张共用文件，不另存，
+  /// 打包下载时跳过。
+  final bool variationOriginal;
+
+  ImageProvider get image {
+    if (file == null) return MemoryImage(bytes!);
+    return Platform.isWindows ? LocalImageProvider(path: file!.path) : FileImage(file!);
+  }
+
+  Future<Uint8List> readBytes() async => bytes ?? await file!.readAsBytes();
+}
+
+/// 图生图的基础图，可以带局部重绘的蒙版。只在这次打开程序时有效，不保存。
+class BaseImage {
+  BaseImage({required this.bytes, required this.width, required this.height, this.source});
+
+  /// 原始文件内容，生成时再缩放成画布尺寸。
+  final Uint8List bytes;
+
+  /// 原图的像素尺寸，蒙版的笔画坐标也按这个算。
+  final int width;
+  final int height;
+
+  /// 从历史栏哪张图来的；上传的图为空。
+  final HistoryEntry? source;
+
+  /// 局部重绘蒙版：按画布 8 像素一格（和官网一样）；没涂过就是图生图。
+  MaskGrid? mask;
+
+  /// 官网的「聚焦重绘」：在编辑器里框出的区域（和 [mask] 同一套格子坐标），
+  /// 生成时只把这块放大到约 1MP 重画，再贴回。没框时为空。
+  CellRect? focusArea;
+
+  late final ImageProvider image = MemoryImage(bytes);
+
+  bool get hasMask => mask?.isNotEmpty ?? false;
+  bool get focused => hasMask && focusArea != null;
+}
+
+/// 顶栏「重置」清掉的东西，撤销时原样放回去。
+class ClearedInputs {
+  ClearedInputs._({
+    required this.prompt,
+    required this.negativePrompt,
+    required this.characters,
+    required this.baseImage,
+    required this.vibeGroup,
+    required this.vibes,
+    required this.preciseRefs,
+  });
+
+  final String prompt;
+  final String negativePrompt;
+  final List<CharacterPrompt> characters;
+  final BaseImage? baseImage;
+
+  /// 清的是哪个模型那一组 Vibe（撤销前换了模型也放回原来那组）。
+  final String vibeGroup;
+  final List<VibeReference> vibes;
+  final List<PreciseReference> preciseRefs;
+
+  bool get isEmpty =>
+      prompt.isEmpty &&
+      negativePrompt.isEmpty &&
+      characters.isEmpty &&
+      baseImage == null &&
+      vibes.isEmpty &&
+      preciseRefs.isEmpty;
+}
+
+/// 生成前准备好的基础图：发给服务器的图和蒙版，以及把结果贴回原图的办法。
+class _PreparedBase {
+  const _PreparedBase(this.image, {this.mask, this.compose, this.requestWidth, this.requestHeight});
+
+  final Uint8List image;
+  final Uint8List? mask;
+  final Future<Uint8List> Function(Uint8List generated)? compose;
+
+  /// 聚焦重绘时请求用的尺寸（框出的区域放大到约 1MP）；为空时就是画布尺寸。
+  final int? requestWidth;
+  final int? requestHeight;
+}
+
+/// 官网导入图片参数时的勾选项（每项的选择会记住）。
+class ImportOptions {
+  ImportOptions({
+    this.prompt = true,
+    this.uc = true,
+    this.characters = true,
+    this.appendCharacters = false,
+    this.vibes = false,
+    this.appendVibes = false,
+    this.settings = false,
+    this.seed = false,
+    this.clean = false,
+    this.actual = false,
+  });
+
+  bool prompt;
+  bool uc;
+  bool characters;
+  bool appendCharacters;
+  bool vibes;
+  bool appendVibes;
+  bool settings;
+  bool seed;
+
+  /// 「清理导入」：去掉 [] {}，逗号后补空格。
+  bool clean;
+
+  /// 「实际抽到的提示词」：提示词里的随机段用图里记的抽选结果。
+  bool actual;
+
+  Map<String, bool> toJson() => {
+    'prompt': prompt,
+    'uc': uc,
+    'characters': characters,
+    'appendCharacters': appendCharacters,
+    'vibes': vibes,
+    'appendVibes': appendVibes,
+    'settings': settings,
+    'seed': seed,
+    'clean': clean,
+    'actual': actual,
+  };
+
+  factory ImportOptions.fromJson(Map<String, bool> json) {
+    final d = ImportOptions();
+    return ImportOptions(
+      prompt: json['prompt'] ?? d.prompt,
+      uc: json['uc'] ?? d.uc,
+      characters: json['characters'] ?? d.characters,
+      appendCharacters: json['appendCharacters'] ?? d.appendCharacters,
+      vibes: json['vibes'] ?? d.vibes,
+      appendVibes: json['appendVibes'] ?? d.appendVibes,
+      settings: json['settings'] ?? d.settings,
+      seed: json['seed'] ?? d.seed,
+      clean: json['clean'] ?? d.clean,
+      actual: json['actual'] ?? d.actual,
+    );
+  }
+}
+
+/// 生成页的状态：参数、参考图、账户、历史和生成过程。
+class GenerateController extends ChangeNotifier {
+  GenerateController({
+    required this.settings,
+    required this.settingsStore,
+    required this.imageStore,
+    this.clientFactory = defaultClientFactory,
+    this.vibeCache,
+    this.vibeStore,
+    this.historyStore,
+  }) {
+    final saved = vibeStore?.initial;
+    if (saved != null) {
+      for (final e in saved.entries) {
+        _vibeGroups[e.key] = e.value;
+      }
+    }
+    // 历史栏和上次选中的图：上次那张不在了就选最新的。
+    final restored = historyStore?.initial ?? const [];
+    if (restored.isNotEmpty) {
+      history.addAll(restored);
+      final path = settings.selectedImage;
+      selected = history.where((e) => e.file?.path == path).firstOrNull ?? history.first;
+    }
+    // 钉图板：钉上的图要对回历史，所以在历史之后读。
+    _restoreBoards(this, historyStore?.initialBoards);
+  }
+
+  final AppSettings settings;
+  final SettingsStore settingsStore;
+  final ImageStore imageStore;
+  final ClientFactory clientFactory;
+
+  /// Vibe 编码的本地缓存；为空时每次都重新编码。
+  final VibeCache? vibeCache;
+
+  /// Vibe 列表存在这里，重开程序后还在；为空时只在这次打开时有效。
+  final VibeStore? vibeStore;
+
+  /// 历史栏存在这里，重开程序后还在；为空时只在这次打开时有效。
+  final HistoryStore? historyStore;
+
+  /// 图片工具条上的收藏按钮用（图库那边做）；为空时不显示收藏按钮。
+  ImageFavorites? favorites;
+
+  /// 历史栏变了（加了新图、拿掉了几张）：马上存，免得刚生成完就关掉时丢了。
+  void _saveHistory() => historyStore?.save(history);
+
+  /// 钉图板变了：刷新界面，稍后存（拖动、打字时改得很勤，停一下再存）。
+  void _boardsChanged() {
+    // 当前钉图板上没图了（拿掉、撤销、换板）：没有参照图，退出对比。
+    if (activeBoard.pins.isEmpty) _comparing = false;
+    notifyListeners();
+    _scheduleBoardSave();
+  }
+
+  Timer? _boardSaveTimer;
+
+  void _scheduleBoardSave() {
+    if (historyStore == null || _disposed) return;
+    _boardSaveTimer?.cancel();
+    _boardSaveTimer = Timer(const Duration(milliseconds: 800), _saveBoards);
+  }
+
+  Future<void> _saveBoards() async {
+    _boardSaveTimer?.cancel();
+    await historyStore?.saveBoards(_encodeBoards(this));
+  }
+
+  GenerationParams get params => settings.params;
+
+  /// 参数被整体替换（复用历史图、导入元数据）时加一，输入框据此重建。
+  int paramsVersion = 0;
+
+  AccountInfo? account;
+
+  /// 生成按钮上面「Opus 免费生成剩余」显示的百分比：Opus 订阅有效、接口给了额度、
+  /// 设置里没关掉时才有，否则为空（不显示那条）。
+  double? get freeUsagePercent {
+    final a = account;
+    if (!settings.showFreeUsage || a == null || !a.active || a.tier != 3) return null;
+    return a.usagePercent;
+  }
+
+  bool busy = false;
+
+  /// 正在做什么（生成中、放大中……），显示在生成按钮和图片区。
+  String? busyLabel;
+
+  /// 流式生成的中间预览（官网默认头几步不显示，这时为空）。
+  Uint8List? preview;
+
+  /// 这次的图已经回来了（进度条不再算「生成中」）。
+  bool _imagesArrived = false;
+
+  /// 官网的「生成中」：从开始到图回来，图片区顶部的进度条显示着（没有进度时来回滑）。
+  bool get awaitingImages => busy && !_imagesArrived;
+
+  /// 进度条走到哪了；生成中为空时进度条来回滑动（还没有进度）。
+  GenerationProgress? generationProgress;
+  Timer? _progressDoneTimer;
+
+  /// 历史栏最前面有一格生成中那批的占位（官网生成一开始就把这批放进历史）。
+  bool pendingBatch = false;
+
+  /// 生成中那批的尺寸和张数（占位格用）。
+  int pendingWidth = 1, pendingHeight = 1, pendingCount = 1;
+
+  /// 正在看生成中的那批（照官网）：流式一开始就切过去；非流式停在原来那张，出完才切。
+  /// 生成中点了别的图、去看钉图板就不看了，流式出完也不再跳过去。
+  bool followingGeneration = false;
+
+  /// 这次生成一开始就切过去了；没切过去的（非流式）出完图再切。
+  bool _focusedAtStart = false;
+
+  /// 图片区显示生成中的那批（有预览显示预览，没有就空着）。
+  bool get showingGeneration => busy && followingGeneration;
+
+  String? error;
+
+  /// 要弹一下的提示（不是错误），页面收到后显示在底部。
+  final _messages = StreamController<String>.broadcast();
+  Stream<String> get messages => _messages.stream;
+
+  void _tell(String text) {
+    if (!_disposed) _messages.add(text);
+  }
+
+  /// 只提示一次的说明：提示过就记在设置里。
+  void _tellOnce(String key, String text) {
+    if (settings.seenHints.contains(key)) return;
+    settings.seenHints.add(key);
+    _scheduleSave();
+    _tell(text);
+  }
+
+  final List<HistoryEntry> history = [];
+  HistoryEntry? selected;
+
+  /// 钉图板（官网的 Pins）：可以有好几块，只在这次打开时有效（官网也不保存）。
+  final List<PinBoard> pinBoards = [PinBoard('board-1', '')];
+  String activeBoardId = 'board-1';
+
+  /// 钉图板的撤销 / 重做（官网没有）：每块板各一份，每一步记的是改之前板上所有东西的拷贝。
+  /// 只在这次打开时有效。
+  final _boardUndo = <String, List<_BoardStep>>{};
+  final _boardRedo = <String, List<_BoardStep>>{};
+
+  /// 图片区现在显示的是钉图板（官网从生成的图旁边平移过去）。
+  bool viewingPins = false;
+
+  /// 对比模式开没开（官网没有），见 [PinActions.comparing]。
+  bool _comparing = false;
+
+  /// 对比的参照图：当前钉图板上一张钉图的 id。为空或不在板上了就用最新钉的那张。
+  String? compareRefId;
+  int _pinSeq = 0;
+
+  /// 显示钉图板的画布的宽 / 高（官网板子的长宽比跟着它变，见 [pinBoardBox]）。
+  /// 画布自己量了填进来；还没显示过时为空，按 1680:920。
+  double? pinCanvasAspect;
+
+  /// 按住「旧图」时大图换成增强 / 放大之前的那张（官网的 Old 按钮）。
+  bool showingOriginal = false;
+
+  void setShowingOriginal(bool on) {
+    if (showingOriginal == on) return;
+    showingOriginal = on;
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------ 导演工具页
+
+  /// 导演工具页里的输入图（官网左边那一列，只在这次打开时有效）。
+  final List<DirectorInput> directorInputs = [];
+
+  /// 选中的输入图。
+  int directorIndex = 0;
+
+  /// 各工具的设置（官网不保存，只记当前选的是哪个工具）。
+  final directorParams = DirectorParams();
+
+  /// 像素修整在本机算，算的时候不占用「忙碌」（那是给服务器请求用的）。
+  bool pixelSnapping = false;
+
+  /// 图生图的基础图；为空是文生图。
+  BaseImage? baseImage;
+
+  /// Vibe 参考：和官网一样 V3 和 V4 / V4.5 各有一组（编码不通用），换模型时跟着换，存在本地。
+  /// 精准参考只有一组，只在这次打开时有效（官网也不保存）。
+  final Map<String, List<VibeReference>> _vibeGroups = {};
+  final List<PreciseReference> preciseRefs = [];
+
+  List<VibeReference> get vibes => _vibeGroupFor(params.model);
+
+  List<VibeReference> _vibeGroupFor(ImageModel m) =>
+      _vibeGroups.putIfAbsent(_vibeGroup(m), () => []);
+
+  /// 打开着的 Vibe（官网每张能单独关掉，关掉的不发送也不算钱）。
+  List<VibeReference> get enabledVibes => [
+    for (final v in vibes)
+      if (v.enabled) v,
+  ];
+
+  /// 打开着的精准参考。
+  List<PreciseReference> get enabledPrecise => [
+    for (final r in preciseRefs)
+      if (r.enabled) r,
+  ];
+
+  static String _vibeGroup(ImageModel m) => switch (m.family) {
+    ModelFamily.v3 => 'v3',
+    ModelFamily.v5 => 'v5',
+    _ => 'v4',
+  };
+
+  /// 和官网一样：当前模型不能用这种参考图时，先换成 V4.5（V5 Full 换 V4.5 Full，其他换 V4.5 Curated）。
+  void _ensureModel(bool Function(ImageModel m) supports) {
+    if (supports(params.model)) return;
+    params.switchModel(params.model.referenceFallback, store: settings.modelParams);
+    paramsVersion++;
+    _scheduleSave();
+  }
+
+  final _hashes = Expando<String>();
+  Timer? _saveTimer;
+  bool _disposed = false;
+
+  GenerateAction get action =>
+      actionFor(hasImage: baseImage != null, hasMask: baseImage?.hasMask ?? false);
+
+  CostEstimate? get cost {
+    var p = params;
+    final action = this.action;
+    // 聚焦重绘按实际发送的尺寸（区域放大到约 1MP）算，和官网一样。
+    final base = baseImage;
+    final cells = base == null || action != GenerateAction.infill
+        ? null
+        : _focusCells(base, p.width, p.height);
+    if (cells != null) {
+      final (w, h) = focusTargetSize(cells.width * 8, cells.height * 8);
+      p = p.copy()
+        ..width = w
+        ..height = h;
+    }
+    return _estimate(p, action);
+  }
+
+  /// 按当前的参考图（会发送的那些）估算 [p] 的点数。
+  CostEstimate? _estimate(GenerationParams p, GenerateAction action) {
+    final vibes = _sendVibes(p.model, action);
+    return estimateCost(
+      p,
+      account,
+      action: action,
+      preciseRefs: _sendPrecise(p.model, action) ? _preciseSent(p.model).length : 0,
+      vibes: vibes ? enabledVibes.length : 0,
+      uncachedVibes: vibes ? _uncachedVibes(p.wireModel) : 0,
+    );
+  }
+
+  /// [model] 会发送的精准参考：打开着的，去掉这个模型不支持的服装参考（官网也跳过、不收费）。
+  List<PreciseReference> _preciseSent(ImageModel model) =>
+      enabledPrecise.where((r) => r.type.availableFor(model)).toList();
+
+  // ---------------------------------------------------------------- 参数
+
+  /// 改参数：刷新界面，稍后保存。
+  void update(void Function(GenerationParams p) change) {
+    change(params);
+    final max = maxImagesFor(params.width, params.height);
+    if (params.nSamples > max) params.nSamples = max;
+    // 换到没有角色提示词的 V3 时收起位置编辑。
+    if (!params.model.hasCharacters) editingPositions = false;
+    _changed();
+  }
+
+  /// 换模型：照官网换成那个模型上次用的设置（尺寸、步数、引导、采样器、预设这些）。
+  void switchModel(ImageModel to) => update((p) => p.switchModel(to, store: settings.modelParams));
+
+  /// 各采样器上次用的噪声调度（官网只记在内存里）。
+  final _samplerNoise = <Sampler, NoiseSchedule>{};
+
+  /// 换采样器：照官网换成这个采样器上次用的噪声调度，没用过就用它的默认值。
+  void setSampler(Sampler s) => update((p) {
+    if (s == p.sampler) return;
+    _samplerNoise[p.sampler] = p.noiseSchedule;
+    p
+      ..sampler = s
+      ..noiseSchedule = _samplerNoise[s] ?? s.defaultNoise;
+  });
+
+  /// 输入框里打字：只保存，不重建界面。
+  void edited() {
+    _scheduleSave();
+    _scheduleTokenCheck();
+  }
+
+  /// 种子改回每次随机（种子框跟着清空）。
+  void clearSeed() {
+    paramsVersion++;
+    update((p) => p.seed = null);
+  }
+
+  // ---------------------------------------------------------------- 词元
+
+  /// 改了提示词 50 毫秒后加一：词元条跟着重画（共用上限时别的框的数也会变）。
+  final tokenTick = ValueNotifier<int>(0);
+  Timer? _tokenTimer;
+  String? _tokenKey;
+  TokenUsage? _tokenUsage;
+  final _tooLong = <String>{};
+
+  /// 各提示词框用了多少词元（照官网，用当前模型的分词器；词表没读好时是粗估）。
+  TokenUsage get tokenUsage {
+    final p = params;
+    final tokenizer = TokenCounter.instance.tokenizer(p.model.tokenizer);
+    final chunks = settings.promptChunks;
+    final key = jsonEncode([
+      p.model.id,
+      p.isMedium,
+      p.effectiveQuality.name,
+      p.effectiveTransparentBackground,
+      p.effectiveUcPreset.id,
+      p.prompt,
+      p.negativePrompt,
+      for (final c in p.characters) [c.enabled, c.prompt, c.uc],
+      chunks,
+      identityHashCode(tokenizer),
+    ]);
+    if (key != _tokenKey || _tokenUsage == null) {
+      _tokenKey = key;
+      _tokenUsage = computeTokenUsage(p, chunks, tokenizer: tokenizer);
+    }
+    return _tokenUsage!;
+  }
+
+  void _scheduleTokenCheck() {
+    _tokenTimer?.cancel();
+    _tokenTimer = Timer(const Duration(milliseconds: 50), _checkTokens);
+  }
+
+  /// 官网的两个提示：某个框自己超了上限（会被截掉），V3 的提示词混合超过 6 段。
+  void _checkTokens() {
+    if (_disposed) return;
+    tokenTick.value++;
+    final usage = tokenUsage;
+    final p = params;
+    void check(String key, String name, TokenMeter meter) {
+      if (!meter.overflows) {
+        _tooLong.remove(key);
+      } else if (!usage.estimated && _tooLong.add(key)) {
+        _tell('$name太长，超出的部分会被截掉。现在用了 ${meter.counts.join(' + ')} / ${meter.limit} 个词元。');
+      }
+    }
+
+    check('prompt', p.characters.isEmpty ? '提示词' : '基础提示词', usage.promptMeter);
+    if (!p.isMedium) check('negative', '负面提示词', usage.negativeMeter);
+    for (var i = 0; i < p.characters.length; i++) {
+      check('char$i', '角色 ${i + 1} 的提示词', usage.characterMeter(i, negative: false));
+      check('charUc$i', '角色 ${i + 1} 的负面提示词', usage.characterMeter(i, negative: true));
+    }
+    if (!p.model.hasCharacters) {
+      for (final (key, text) in [('prompt', p.prompt), ('negative', p.negativePrompt)]) {
+        if (longestRandomOptions(text).split('|').length > 5) {
+          _tellOnce('promptMixTooMany-$key', '提示词混合最多 6 段，多出来的「|」会被忽略。');
+        }
+      }
+    }
+  }
+
+  /// 改了设置页之外的设置（提示词片段、开关）：刷新并保存。
+  void settingsChanged() => _changed();
+
+  /// AI 设置面板的「恢复默认」：步数、引导、采样器这些改回默认值，种子改回随机。
+  void resetAiSettings() {
+    final d = GenerationParams(model: params.model);
+    update(
+      (p) => p
+        ..steps = d.steps
+        ..scale = d.scale
+        ..cfgRescale = d.cfgRescale
+        ..sampler = d.sampler
+        ..noiseSchedule = d.noiseSchedule
+        ..varietyPlus = d.varietyPlus
+        ..autoSmea = d.autoSmea
+        ..smea = d.smea
+        ..smeaDyn = d.smeaDyn
+        ..decrisper = d.decrisper
+        ..legacyUc = d.legacyUc
+        ..seed = null,
+    );
+    paramsVersion++;
+  }
+
+  /// 顶栏的「重置」：清空正面和负面提示词、全部角色、图生图的基础图（连同蒙版）、
+  /// 当前模型那组 Vibe 和精准参考。返回清掉的东西，撤销时交给 [restoreInputs]；本来就全空时返回空。
+  ClearedInputs? clearInputs() {
+    final p = params;
+    final group = vibes;
+    final cleared = ClearedInputs._(
+      prompt: p.prompt,
+      negativePrompt: p.negativePrompt,
+      characters: [...p.characters],
+      baseImage: baseImage,
+      vibeGroup: _vibeGroup(p.model),
+      vibes: [...group],
+      preciseRefs: [...preciseRefs],
+    );
+    if (cleared.isEmpty) return null;
+    baseImage = null;
+    group.clear();
+    preciseRefs.clear();
+    editingPositions = false;
+    paramsVersion++;
+    update((p) {
+      p
+        ..prompt = ''
+        ..negativePrompt = '';
+      p.characters.clear();
+    });
+    _vibesChanged();
+    return cleared;
+  }
+
+  /// 撤销「重置」：清掉的东西原样放回去。
+  void restoreInputs(ClearedInputs c) {
+    baseImage = c.baseImage;
+    _vibeGroups.putIfAbsent(c.vibeGroup, () => [])
+      ..clear()
+      ..addAll(c.vibes);
+    preciseRefs
+      ..clear()
+      ..addAll(c.preciseRefs);
+    paramsVersion++;
+    update((p) {
+      p
+        ..prompt = c.prompt
+        ..negativePrompt = c.negativePrompt;
+      p.characters
+        ..clear()
+        ..addAll(c.characters);
+    });
+    _vibesChanged();
+  }
+
+  /// 官网在大图上摆角色位置：打开时图片区换成位置编辑。
+  bool editingPositions = false;
+
+  void setEditingPositions(bool on) {
+    if (on && !params.customPositions) params.customPositions = true;
+    editingPositions = on && params.characters.isNotEmpty;
+    _changed();
+  }
+
+  /// 加一个角色。官网在 V4 上会给新角色的负面提示词预填 `lowres, aliasing, `，
+  /// 位置按官网的顺序找一个还没人占的地方。
+  void addCharacter(CharacterGender gender) => update((p) {
+    if (p.characters.length < p.model.maxCharacters) {
+      final uc = p.model.family == ModelFamily.v4 ? 'lowres, aliasing, ' : '';
+      final (x, y) = freeCharacterSpot(p.characters, freeform: !p.model.snapsPositionsToGrid);
+      p.characters.add(CharacterPrompt(gender: gender, uc: uc, x: x, y: y));
+    }
+  });
+
+  /// 官网的提醒：自定义位置时有角色叠在一起（V5 是离得太近，V4.5 是在同一格），而且没在摆位置。
+  bool get charactersOverlap {
+    final p = params;
+    if (!p.customPositions || editingPositions || !p.model.hasCharacters) return false;
+    return overlappingCharacters(p.characters, freeform: !p.model.snapsPositionsToGrid).isNotEmpty;
+  }
+
+  void removeCharacter(CharacterPrompt c) => update((p) {
+    p.characters.remove(c);
+    if (p.characters.isEmpty) editingPositions = false;
+  });
+
+  void moveCharacter(CharacterPrompt c, int delta) => update((p) {
+    final from = p.characters.indexOf(c);
+    final to = from + delta;
+    if (from < 0 || to < 0 || to >= p.characters.length) return;
+    p.characters
+      ..removeAt(from)
+      ..insert(to, c);
+  });
+
+  /// 复用历史图：参数（不含种子）和/或种子。对应官网的 Ctrl 点击、Shift 点击。
+  void reuse(HistoryEntry entry, {bool reuseParams = true, bool reuseSeed = false}) {
+    if (reuseParams) {
+      final copy = entry.params.copy()..seed = params.seed;
+      // 换了模型时先把当前模型的设置存起来，以后换回来还在。
+      if (copy.model != params.model) {
+        settings.modelParams[params.model.id] = params.modelSettings();
+      }
+      settings.params = copy;
+    }
+    if (reuseSeed) params.seed = entry.seed;
+    paramsVersion++;
+    _changed();
+  }
+
+  /// 读图里的 NovelAI 生成参数，没有时返回 null。[switchModel] 见 [readNaiMetadata]。
+  ImportedMetadata? readMetadata(Uint8List bytes, {bool actual = false, bool switchModel = true}) =>
+      readNaiMetadata(bytes, params, actual: actual, switchModel: switchModel);
+
+  /// 上次导入图片参数时的勾选。
+  ImportOptions get importOptions => ImportOptions.fromJson(settings.importOptions);
+
+  /// 官网的「导入元数据」：按勾选的项把图里的参数填进来。返回要提示的话（模式切换了、角色太多）。
+  ///
+  /// 照官网：勾了「设置」或「Vibe」才换模型；勾了「设置」不改张数；模式（Anime / Furry）
+  /// 只要图里认得出就跟着换。官网已经下架的老模型画的图不导入设置和种子。
+  List<String> applyImport(ImportedMetadata data, ImportOptions o) {
+    settings.importOptions = o.toJson();
+    final notices = <String>[];
+    final src = data.params;
+    final p = params;
+    final settingsOn = o.settings && !data.deprecated;
+    final vibesOn = o.vibes && data.vibes.isNotEmpty;
+    if ((settingsOn || vibesOn) && p.model != src.model) {
+      p.switchModel(src.model, store: settings.modelParams);
+    }
+    final model = p.model;
+    // 照官网：清理后，和片段内容一样的部分换回片段引用。
+    final chunks = settings.promptChunks;
+    String clean(String text) =>
+        collapseToChunks(o.clean ? cleanImportedPrompt(text) : text, chunks);
+
+    if (model.hasModeToggle && src.mode != p.mode) {
+      p.mode = src.mode;
+      notices.add('模式切换成了 ${src.mode.label}');
+    }
+    if (o.prompt) p.prompt = clean(src.prompt);
+    if (o.uc) {
+      p
+        ..negativePrompt = clean(src.negativePrompt)
+        ..ucPreset = src.ucPreset;
+    }
+    if (o.characters && model.hasCharacters) {
+      final imported = [
+        for (final c in src.characters)
+          CharacterPrompt.fromJson(c.toJson())
+            ..prompt = clean(c.prompt)
+            ..uc = clean(c.uc),
+      ];
+      final before = o.appendCharacters ? p.characters.length : 0;
+      var list = o.appendCharacters ? [...p.characters, ...imported] : imported;
+      if (list.length > model.maxCharacters) {
+        notices.add(
+          '最多 ${model.maxCharacters} 个角色，只导入了 ${(model.maxCharacters - before).clamp(0, 99)} 个',
+        );
+        list = list.take(model.maxCharacters).toList();
+      }
+      p.characters = list;
+      editingPositions = false;
+    }
+    if (o.seed && !data.deprecated && data.seed != null) p.seed = data.seed;
+    if (settingsOn) {
+      p
+        ..width = src.width
+        ..height = src.height
+        ..steps = src.steps
+        ..scale = src.scale
+        ..cfgRescale = src.cfgRescale
+        ..sampler = src.sampler
+        ..noiseSchedule = src.noiseSchedule
+        ..varietyPlus = src.varietyPlus
+        ..autoSmea = src.autoSmea
+        ..smea = src.smea
+        ..smeaDyn = src.smeaDyn
+        ..decrisper = src.decrisper
+        ..quality = src.quality
+        ..transparentBackground = src.transparentBackground
+        ..customPositions = src.customPositions
+        ..strength = src.strength
+        ..noise = src.noise;
+      if (model.hasEffort) p.effort = src.effort;
+    }
+    if (vibesOn && model.encodesVibes) {
+      final list = _vibeGroupFor(model);
+      if (!o.appendVibes) {
+        list.clear();
+        final normalized = data.vibesNormalized;
+        if (normalized != null) p.normalizeReferenceStrength = normalized;
+      }
+      list.addAll(data.vibes);
+      _vibesChanged();
+    }
+    final max = maxImagesFor(p.width, p.height);
+    if (p.nSamples > max) p.nSamples = max;
+    paramsVersion++;
+    update((_) {});
+    return notices;
+  }
+
+  // ---------------------------------------------------------------- 基础图
+
+  /// 设基础图，画布尺寸照官网的规则跟着改（[keepCanvasSize] 为 true 时保持原画布尺寸）。读不出来的图返回 false。
+  Future<bool> setBaseImage(
+    Uint8List bytes, {
+    HistoryEntry? source,
+    bool keepCanvasSize = false,
+  }) async {
+    final int width, height;
+    try {
+      (width, height) = await readImageSize(bytes);
+    } catch (_) {
+      // 不是图片或者格式不认识。
+      error = '这张图读不出来，换一张试试';
+      notifyListeners();
+      return false;
+    }
+    if (width <= 0 || height <= 0) return false;
+    baseImage = BaseImage(bytes: bytes, width: width, height: height, source: source);
+    error = null;
+    if (keepCanvasSize) {
+      notifyListeners();
+      return true;
+    }
+    // 和官网一样按图的尺寸定画布（比例一样又装得下时不变）。
+    final (w, h) = baseImageCanvasSize(width, height, params.width, params.height);
+    update((p) {
+      p.width = w;
+      p.height = h;
+    });
+    return true;
+  }
+
+  /// 官网的「用作基础图」。已经是这张图时什么都不改，蒙版保留。
+  Future<bool> useAsBaseImage(HistoryEntry entry) async {
+    if (baseImage?.source == entry) return true;
+    final Uint8List bytes;
+    try {
+      bytes = await entry.readBytes();
+    } on FileSystemException catch (e) {
+      error = '读不到这张图：${e.message}（${e.path}）';
+      notifyListeners();
+      return false;
+    }
+    return setBaseImage(bytes, source: entry);
+  }
+
+  void removeBaseImage() {
+    baseImage = null;
+    notifyListeners();
+  }
+
+  /// 局部重绘编辑器保存回来的蒙版和聚焦区域。
+  void setMask(MaskGrid? mask, {CellRect? focusArea}) {
+    final base = baseImage;
+    if (base == null) return;
+    base
+      ..mask = mask == null || mask.isEmpty ? null : mask
+      ..focusArea = base.mask == null ? null : focusArea;
+    notifyListeners();
+  }
+
+  void clearMask() => setMask(null);
+
+  // ---------------------------------------------------------------- 参考图
+
+  /// 加一张 Vibe 参考图。读不出来时返回 false。官网新加的默认强度 0.6，
+  /// 信息提取 V4.5 Full 是 0.7、其他是 1。
+  Future<bool> addVibeImage(Uint8List bytes) async {
+    final v = await vibeFromImage(bytes);
+    if (v == null) return false;
+    addVibes([v]);
+    return true;
+  }
+
+  /// 用一张图做一张新 Vibe（还没加进列表）。读不出来时设好错误、返回空。
+  Future<VibeReference?> vibeFromImage(Uint8List bytes) async {
+    final Uint8List thumb;
+    try {
+      thumb = await thumbnailPng(bytes);
+    } catch (_) {
+      error = '这张图读不出来，换一张试试';
+      notifyListeners();
+      return null;
+    }
+    error = null;
+    return VibeReference(
+      image: bytes,
+      thumbnail: thumb,
+      informationExtracted: params.model == ImageModel.v45Full ? 0.7 : 1,
+    );
+  }
+
+  /// 加 Vibe。和官网一样，[model]（Vibe 文件里记的模型）不为空时换到那个模型；
+  /// 要换到的模型不能用 Vibe 时换成对应的 V4.5。加进那个模型的那一组。
+  void addVibes(Iterable<VibeReference> list, {String? model}) {
+    final items = list.toList();
+    if (items.isEmpty) return;
+    final from = ImageModel.byId(model) ?? params.model;
+    final target = from.hasVibes ? from : from.referenceFallback;
+    if (target != params.model) {
+      params.switchModel(target, store: settings.modelParams);
+      paramsVersion++;
+      _scheduleSave();
+    }
+    vibes.addAll(items);
+    _vibesChanged();
+  }
+
+  void removeVibe(VibeReference v) {
+    vibes.remove(v);
+    _vibesChanged();
+  }
+
+  /// 正在单独编码的 Vibe（官网卡片上的「编码」按钮）。
+  final Set<VibeReference> encodingVibes = {};
+
+  /// 官网的「编码」按钮：不等生成，现在就把这张 Vibe 按当前模型和信息提取编码（2 点）。
+  Future<void> encodeVibeNow(VibeReference v) async {
+    if (encodingVibes.contains(v) || v.image == null || !params.model.encodesVibes) return;
+    if (!settings.isConnectionSet) {
+      error = '先在设置里填服务地址和密钥';
+      notifyListeners();
+      return;
+    }
+    final model = params.wireModel;
+    encodingVibes.add(v);
+    notifyListeners();
+    final client = clientFactory(settings);
+    try {
+      await _encodingFor(client, v, model);
+      error = null;
+    } on NaiException catch (e) {
+      error = e.message;
+    } finally {
+      client.close();
+      encodingVibes.remove(v);
+      _vibesChanged();
+    }
+    await refreshAccount();
+  }
+
+  /// 这张 Vibe 当前模型和信息提取下的编码：自己身上有就用，其次本地缓存，都没有再找服务器编码。
+  Future<String> _encodingFor(NaiClient client, VibeReference v, String model) async {
+    final existing = v.encodingFor(model);
+    if (existing != null) return existing;
+    final image = v.image;
+    if (image == null) throw NaiException('「${v.name}」没有当前模型的编码，只能用原图重新编码');
+    final hash = _hashOf(v);
+    var data = await vibeCache?.read(hash, model, v.informationExtracted);
+    if (data == null) {
+      final Uint8List png;
+      try {
+        png = await toPng(image);
+      } catch (e) {
+        throw NaiException('「${v.name}」的图读不出来：$e');
+      }
+      data = await client.encodeVibe(
+        image: png,
+        model: model,
+        informationExtracted: v.informationExtracted,
+      );
+      await vibeCache?.write(hash, model, v.informationExtracted, data);
+    }
+    final encoding = base64Encode(data);
+    v.encodings[VibeReference.keyFor(model, v.informationExtracted)] = encoding;
+    return encoding;
+  }
+
+  /// 官网「导出为编码」：导出的文件只带编码、不带原图。记在设置里。
+  bool get exportVibesAsEncodings => settings.exportVibesAsEncodings;
+
+  void setExportVibesAsEncodings(bool on) {
+    settings.exportVibesAsEncodings = on;
+    _changed();
+  }
+
+  /// 导出一张 Vibe（官网卡片上的下载按钮，编码过才能导出）。返回 .naiv4vibe 的内容；没有编码时为空。
+  Future<String?> exportVibe(VibeReference v) async {
+    final json = await _vibeJson(v);
+    return json == null ? null : const JsonEncoder.withIndent('  ').convert(json);
+  }
+
+  /// 官网的「导出合集」：打开着的 Vibe 都编码过才能导出。
+  Future<String?> exportVibeBundle() async {
+    final list = <Map<String, Object?>>[];
+    for (final v in enabledVibes) {
+      final json = await _vibeJson(v);
+      if (json == null) return null;
+      list.add(json);
+    }
+    if (list.isEmpty) return null;
+    return const JsonEncoder.withIndent('  ').convert(vibeBundleJson(list));
+  }
+
+  Future<Map<String, Object?>?> _vibeJson(VibeReference v) async {
+    final model = params.wireModel;
+    if (!params.model.encodesVibes || !vibeEncoded(v)) return null;
+    // 编码可能只在本地缓存里，先取到身上。
+    if (v.encodingFor(model) == null && v.image != null) {
+      final data = await vibeCache?.read(_hashOf(v), model, v.informationExtracted);
+      if (data == null) return null;
+      v.encodings[VibeReference.keyFor(model, v.informationExtracted)] = base64Encode(data);
+    }
+    return vibeToJson(
+      v,
+      importInfo: vibeImportInfo(v, model),
+      asEncodingFor: exportVibesAsEncodings ? model : null,
+    );
+  }
+
+  /// 能不能导出合集：打开着的 Vibe 至少一张，而且都编码过。
+  bool get canExportVibeBundle =>
+      params.model.encodesVibes && enabledVibes.isNotEmpty && enabledVibes.every(vibeEncoded);
+
+  Timer? _vibeSaveTimer;
+
+  /// Vibe 列表或某张的设置变了：刷新界面，稍后存到本地。
+  void _vibesChanged() {
+    if (_disposed) return;
+    notifyListeners();
+    if (vibeStore == null) return;
+    _vibeSaveTimer?.cancel();
+    _vibeSaveTimer = Timer(const Duration(milliseconds: 800), saveVibes);
+  }
+
+  Future<void> saveVibes() async {
+    _vibeSaveTimer?.cancel();
+    await vibeStore?.save(_vibeGroups);
+  }
+
+  /// 加一张精准参考图。读不出来时返回 false。
+  Future<bool> addPreciseImage(Uint8List bytes, {String filename = ''}) async {
+    try {
+      await readImageSize(bytes);
+    } catch (_) {
+      error = '这张图读不出来，换一张试试';
+      notifyListeners();
+      return false;
+    }
+    _ensureModel((m) => m.hasPreciseReference);
+    preciseRefs.add(PreciseReference(image: bytes, filename: filename));
+    error = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// 官网的「全部打包下载」：精准参考图和 metadata.json 打成 reference_images.zip。
+  Uint8List exportPreciseZip() {
+    final archive = Archive();
+    final used = <String>{};
+    final meta = <Map<String, Object?>>[];
+    for (final (i, r) in preciseRefs.indexed) {
+      var name = r.filename.isEmpty ? 'reference_${i + 1}.png' : r.filename;
+      if (used.contains(name)) {
+        final dot = name.lastIndexOf('.');
+        final stem = dot < 0 ? name : name.substring(0, dot);
+        final ext = dot < 0 ? '' : name.substring(dot);
+        var n = 1;
+        while (used.contains('${stem}_$n$ext')) {
+          n++;
+        }
+        name = '${stem}_$n$ext';
+      }
+      used.add(name);
+      archive.addFile(ArchiveFile.bytes(name, r.image));
+      meta.add({
+        'filename': name,
+        'description': r.type.wireName(sameOutfit: r.sameOutfit),
+        'fidelity': r.fidelity,
+        'strength': r.strength,
+        'information_extracted': 1,
+        'enabled': r.enabled,
+      });
+    }
+    archive.addFile(
+      ArchiveFile.string('metadata.json', const JsonEncoder.withIndent('  ').convert(meta)),
+    );
+    return Uint8List.fromList(ZipEncoder().encode(archive));
+  }
+
+  /// 读官网打包下载的精准参考 zip，加到列表后面。出错时返回中文说明。
+  Future<String?> importPreciseZip(Uint8List bytes) async {
+    try {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      final metaFile = archive.findFile('metadata.json');
+      if (metaFile == null) return '压缩包里没有 metadata.json，不是官网导出的精准参考包';
+      final meta = jsonDecode(utf8.decode(metaFile.content));
+      if (meta is! List) return '压缩包里的 metadata.json 看不懂';
+      final added = <PreciseReference>[];
+      for (final item in meta) {
+        if (item is! Map || item['filename'] is! String) continue;
+        final file = archive.findFile(item['filename'] as String);
+        if (file == null) continue;
+        final image = Uint8List.fromList(file.content);
+        final (type, sameOutfit) = ReferenceType.fromWire(item['description']);
+        double number(Object? v, double d) => v is num ? v.toDouble() : d;
+        added.add(
+          PreciseReference(
+            image: image,
+            type: type,
+            sameOutfit: sameOutfit,
+            strength: number(item['strength'], 1),
+            fidelity: number(item['fidelity'], 1),
+            enabled: item['enabled'] != false,
+            filename: item['filename'] as String,
+          ),
+        );
+      }
+      if (added.isEmpty) return '压缩包里没有能用的精准参考图';
+      _ensureModel((m) => m.hasPreciseReference);
+      preciseRefs.addAll(added);
+      error = null;
+      notifyListeners();
+      return null;
+    } on Exception catch (e) {
+      return '导入精准参考压缩包失败：$e';
+    }
+  }
+
+  void removePrecise(PreciseReference r) {
+    preciseRefs.remove(r);
+    notifyListeners();
+  }
+
+  /// 直接改了参考图的字段（强度、类型、开关、名字等）之后调用。
+  void referencesChanged() => _vibesChanged();
+
+  /// Vibe 这次为什么不会发送；会发送时为空。
+  String? get vibeNotice => enabledVibes.isEmpty ? null : _vibeProblem(params.model, action);
+
+  /// 精准参考这次为什么不会发送；会发送时为空。
+  String? get preciseNotice =>
+      enabledPrecise.isEmpty ? null : _preciseProblem(params.model, action);
+
+  String? _preciseProblem(ImageModel model, GenerateAction action) {
+    if (!model.hasPreciseReference) {
+      return '${model.label} 不能用精准参考，换成 V4.5 或 V5 才会发送';
+    }
+    if (action == GenerateAction.infill && !model.hasPreciseInInpaint) {
+      return '${model.label} 局部重绘时不能用精准参考，这次不会发送';
+    }
+    return null;
+  }
+
+  String? _vibeProblem(ImageModel model, GenerateAction action) {
+    if (!model.hasVibes) return 'V5 不能用 Vibe，换成旧版模型才会发送';
+    if (action == GenerateAction.infill && model.encodesVibes) {
+      return '${model.label} 局部重绘时不能用 Vibe，这次不会发送';
+    }
+    if (_sendPrecise(model, action)) return '已经有精准参考了，两种只能用一种，Vibe 这次不会发送';
+    return null;
+  }
+
+  bool _sendVibes(ImageModel model, GenerateAction action) =>
+      enabledVibes.isNotEmpty && _vibeProblem(model, action) == null;
+
+  bool _sendPrecise(ImageModel model, GenerateAction action) =>
+      enabledPrecise.isNotEmpty && _preciseProblem(model, action) == null;
+
+  String _hashOf(VibeReference v) => _hashes[v] ??= VibeCache.fingerprint(v.image!);
+
+  /// 当前模型和「信息提取」下这张 Vibe 有没有现成的编码（不用再花点数）。
+  bool vibeEncoded(VibeReference v) {
+    final model = params.wireModel;
+    if (v.encodingFor(model) != null) return true;
+    if (v.image == null) return false;
+    return vibeCache?.hasSync(_hashOf(v), model, v.informationExtracted) ?? false;
+  }
+
+  /// 要现编码（收编码费）的 Vibe 张数。
+  int _uncachedVibes(String model) {
+    var count = 0;
+    for (final v in enabledVibes) {
+      if (v.encodingFor(model) != null || v.image == null) continue;
+      final cache = vibeCache;
+      if (cache != null && cache.hasSync(_hashOf(v), model, v.informationExtracted)) continue;
+      count++;
+    }
+    return count;
+  }
+
+  // ---------------------------------------------------------------- 历史
+
+  /// 官网输出画布上显示的最近几批（最新的在前），选中的那批不在里面时也加上。
+  List<List<HistoryEntry>> recentBatches([int count = 8]) {
+    final batches = <List<HistoryEntry>>[];
+    final index = <Object, List<HistoryEntry>>{};
+    for (final e in history) {
+      final list = index[e.batch];
+      if (list != null) {
+        list.add(e);
+      } else if (batches.length < count || (selected != null && selected!.batch == e.batch)) {
+        final l = [e];
+        index[e.batch] = l;
+        batches.add(l);
+      }
+    }
+    return batches;
+  }
+
+  /// 选中一张图（在看钉图板时也切回生成的图）。生成中也能点（官网不锁），点了就不再看生成中的那批。
+  void select(HistoryEntry entry) {
+    selected = entry;
+    viewingPins = false;
+    followingGeneration = false;
+    notifyListeners();
+  }
+
+  /// 点历史栏或输出画布上生成中的那批：回去看它。
+  void followGeneration() {
+    if (!pendingBatch) return;
+    followingGeneration = true;
+    viewingPins = false;
+    notifyListeners();
+  }
+
+  /// 官网左上角的返回按钮（我们放程序图标）：取消选中当前的图，在看钉图板时也切回来。
+  void deselect() {
+    if (selected == null && !viewingPins && !followingGeneration) return;
+    selected = null;
+    viewingPins = false;
+    followingGeneration = false;
+    notifyListeners();
+  }
+
+  /// 从历史栏拿掉，文件保留。
+  void removeFromHistory(HistoryEntry entry) => removeEntries([entry]);
+
+  /// 从历史栏拿掉几张（文件保留）。和官网一样，选中的那张被拿掉时改选它后面的一张。
+  void removeEntries(Iterable<HistoryEntry> entries) {
+    final gone = entries.toSet();
+    if (gone.isEmpty) return;
+    final current = selected;
+    if (current != null && gone.contains(current)) {
+      final i = history.indexOf(current);
+      selected =
+          history.skip(i + 1).where((e) => !gone.contains(e)).firstOrNull ??
+          history.where((e) => !gone.contains(e)).lastOrNull;
+    }
+    history.removeWhere(gone.contains);
+    historySelection.removeAll(gone);
+    _unpinGone(gone);
+    _saveHistory();
+    notifyListeners();
+  }
+
+  /// 清空历史栏，文件都保留。
+  void clearHistory() {
+    _unpinGone(history.toSet());
+    history.clear();
+    historySelection.clear();
+    selected = null;
+    _saveHistory();
+    notifyListeners();
+  }
+
+  /// 历史栏里多选的图（官网 Ctrl+Alt+点击 加减一张，Shift+Alt+点击 选一段）。
+  final Set<HistoryEntry> historySelection = {};
+  HistoryEntry? _selectionAnchor;
+
+  void toggleHistorySelection(HistoryEntry entry, {bool range = false}) {
+    final anchor = _selectionAnchor;
+    if (range && anchor != null && history.contains(anchor)) {
+      final a = history.indexOf(anchor), b = history.indexOf(entry);
+      historySelection.addAll(history.sublist(min(a, b), max(a, b) + 1));
+    } else if (!historySelection.remove(entry)) {
+      historySelection.add(entry);
+    }
+    _selectionAnchor = entry;
+    notifyListeners();
+  }
+
+  void clearHistorySelection() {
+    historySelection.clear();
+    notifyListeners();
+  }
+
+  /// 每加一批新图就加一（历史栏据此滚到最新，锁定滚动时不滚）。
+  int historyAdded = 0;
+
+  /// 把几张图打成 zip，和官网一样每个包最多 250 张。返回每个包的内容。
+  Future<List<Uint8List>> zipEntries(List<HistoryEntry> entries) async {
+    final out = <Uint8List>[];
+    for (var start = 0; start < entries.length; start += 250) {
+      final archive = Archive();
+      final names = <String, int>{};
+      for (final e in entries.skip(start).take(250)) {
+        final Uint8List bytes;
+        try {
+          bytes = await e.readBytes();
+        } on FileSystemException {
+          continue;
+        }
+        final ext = imageExtension(bytes);
+        var name = settings.filenameTemplateEnabled
+            ? '${downloadName(e)}.$ext'
+            : e.file?.uri.pathSegments.last ?? '${e.seed}.$ext';
+        final n = names[name] = (names[name] ?? 0) + 1;
+        if (n > 1) {
+          final dot = name.lastIndexOf('.');
+          name = '${name.substring(0, dot)}_$n${name.substring(dot)}';
+        }
+        archive.addFile(ArchiveFile.bytes(name, bytes));
+      }
+      out.add(Uint8List.fromList(ZipEncoder().encode(archive)));
+    }
+    return out;
+  }
+
+  void clearError() {
+    error = null;
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- 文件名
+
+  /// 另存为、打包下载时的文件名（不含扩展名）：开了文件名模板时按模板，
+  /// 否则是官网默认的「提示词前 80 个字 s-种子」。
+  String downloadName(HistoryEntry e) =>
+      (settings.filenameTemplateEnabled ? _templateName(filenameMeta(e)) : null) ??
+      defaultDownloadName(e.params.prompt, e.seed);
+
+  FilenameMeta filenameMeta(HistoryEntry e) => FilenameMeta(
+    prompt: e.params.prompt,
+    seed: e.seed,
+    date: e.time,
+    model: e.params.wireModel,
+    modelName: _modelName(e.params),
+    width: e.width,
+    height: e.height,
+    index: e.index,
+    id: e.file?.uri.pathSegments.last.split('.').first,
+    type: _generationType(e.action, e.tool),
+    characters: _metaCharacters(e.params),
+  );
+
+  String? _templateName(FilenameMeta meta) {
+    final template = settings.filenameTemplate.trim().isEmpty
+        ? defaultFilenameTemplate
+        : settings.filenameTemplate;
+    try {
+      final name = renderFilename(template, meta);
+      return name.isEmpty ? null : name;
+    } on FilenameTemplateError {
+      return null;
+    }
+  }
+
+  static String _modelName(GenerationParams p) =>
+      p.isMedium ? '${p.model.label} Medium' : p.model.label;
+
+  static List<({String? name, String prompt})> _metaCharacters(GenerationParams p) => [
+    for (final c in p.characters)
+      if (c.enabled) (name: null, prompt: c.prompt),
+  ];
+
+  /// 官网文件名里的 {type}：局部重绘、增强、变体、放大、图生图、导演工具名；普通生成是空的。
+  static String _generationType(GenerateAction action, String? tool) {
+    switch (tool) {
+      case '增强':
+        return 'enhanced';
+      case '变体':
+        return 'variations';
+      case '放大':
+        return 'upscale';
+      case final String t:
+        for (final d in DirectorTool.values) {
+          if (d.label == t) return d.id;
+        }
+        return '';
+    }
+    return switch (action) {
+      GenerateAction.infill => 'inpaint',
+      GenerateAction.img2img => 'image2image',
+      GenerateAction.generate => '',
+    };
+  }
+
+  // ---------------------------------------------------------------- 生成
+
+  /// 生成前检查，有问题返回中文说明。
+  String? validate() {
+    final p = params;
+    if (p.prompt.trim().isEmpty && p.activeCharacters.isEmpty) return '先写点提示词';
+    if (p.width % 64 != 0 || p.height % 64 != 0) return '宽和高都要是 64 的倍数';
+    if (p.width * p.height > maxPixels) return '图片太大了：宽 × 高不能超过 $maxPixels 像素';
+    final seed = p.seed;
+    if (seed != null && !isValidSeed(seed)) return '种子要是 0 到 $maxSeed 之间的整数';
+    if (p.effectiveSampler == Sampler.ddim && ddimBadSteps.contains(p.effectiveSteps)) {
+      return 'DDIM 配 ${p.effectiveSteps} 步已知会出错，换个步数或采样器';
+    }
+    if (cost?.tooLong ?? false) return tooLongMessage;
+    return _referenceProblem(p, action);
+  }
+
+  String? _referenceProblem(GenerationParams p, GenerateAction action) {
+    if (_sendVibes(p.model, action)) {
+      if (enabledVibes.length > maxVibes) {
+        return 'Vibe 最多同时用 $maxVibes 张，关掉或移除几张';
+      }
+      for (final v in enabledVibes) {
+        if (v.image == null && !p.model.encodesVibes) {
+          return '「${v.name}」只导入了编码，${p.model.label} 要用原图';
+        }
+        if (v.image == null && v.encodingFor(p.wireModel) == null) {
+          return '「${v.name}」只导入了编码，没有 ${p.model.label}、信息提取 '
+              '${v.informationExtracted.toStringAsFixed(2)} 的版本。换模型、改信息提取，或者用原图';
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 能不能开始一个要连服务器的操作，不能时设好错误。
+  bool _ready() {
+    if (busy) return false;
+    if (!settings.isConnectionSet) {
+      error = '先在设置里填服务地址和密钥';
+      notifyListeners();
+      return false;
+    }
+    return true;
+  }
+
+  void _fail(String message) {
+    error = message;
+    notifyListeners();
+  }
+
+  Future<void> generate() async {
+    if (!_ready()) return;
+    final problem = validate();
+    if (problem != null) return _fail(problem);
+    // 官网：固定种子、参数和上一次完全一样时不再生成（结果会一模一样）。
+    final key = _generationKey();
+    if (key != null && key == _lastGenerationKey) {
+      return _fail('参数和上一次生成完全一样。换个种子，或者清空种子再生成');
+    }
+
+    final request = _resolvePrompts(_requestParams());
+    final seed = request.seed ?? randomSeed();
+    final base = baseImage;
+    await _run('生成中', (client) async {
+      final _PreparedBase? prepared;
+      try {
+        prepared = base == null ? null : await _prepareBase(base, request.width, request.height);
+      } on NaiException {
+        rethrow;
+      } on MaskTooSmall {
+        throw NaiException('蒙版太小了，涂大一点再试');
+      } catch (e) {
+        throw NaiException('基础图处理失败：$e');
+      }
+      final action = actionFor(hasImage: prepared != null, hasMask: prepared?.mask != null);
+      final focused = prepared?.requestWidth != null;
+      var images = await _generateImages(
+        client,
+        focused
+            ? (request.copy()
+                ..width = prepared!.requestWidth!
+                ..height = prepared.requestHeight!)
+            : request,
+        seed: seed,
+        image: prepared?.image,
+        mask: prepared?.mask,
+        references: true,
+      );
+      final compose = prepared?.compose;
+      if (compose != null) {
+        try {
+          images = [for (final img in images) await compose(img)];
+        } catch (e) {
+          throw NaiException('重绘结果贴回原图失败：$e');
+        }
+      }
+      await _addResults(
+        images,
+        params: request,
+        seed: seed,
+        action: action,
+        tool: focused ? '聚焦重绘' : null,
+        width: focused ? request.width : null,
+        height: focused ? request.height : null,
+      );
+      _lastGenerationKey = key;
+    });
+  }
+
+  // ---------------------------------------------------------------- 生成批次
+
+  /// 连着跑批次时是第几批（从 1 开始）；不在跑批次时为空。
+  int? batchIndex;
+
+  /// 这一轮一共几批。
+  int batchTotal = 0;
+
+  /// 批次之间冷却还剩几秒（向上取整，按钮上倒数）；不在冷却时为空。
+  int? cooldownLeft;
+
+  /// 点了停止：这一批生成完就不再往下跑。
+  bool batchStopping = false;
+
+  bool get runningBatches => batchIndex != null;
+
+  Completer<void>? _batchWake;
+
+  /// 生成按钮：按设置里的批次数连着生成，每批之间冷却（官网没有）。只有一批时就是普通的生成。
+  /// 出错（点数不够、并发满了、参数和上次完全一样……）就停下，不再往下跑。
+  Future<void> generateBatches() async {
+    final total = settings.batchCount;
+    if (total <= 1) return generate();
+    if (runningBatches || !_ready()) return;
+    final cooldown = Duration(milliseconds: (settings.batchCooldown * 1000).round());
+    batchTotal = total;
+    batchStopping = false;
+    var done = 0;
+    try {
+      for (var i = 1; i <= total; i++) {
+        batchIndex = i;
+        // 冷却时别的操作（放大、导演工具）照样能用；轮到下一批时它们还没完就等着。
+        while (busy && !batchStopping && !_disposed) {
+          await _batchSleep(const Duration(milliseconds: 200));
+        }
+        if (batchStopping || _disposed) break;
+        await generate();
+        if (error != null || _disposed) break;
+        done = i;
+        if (batchStopping || i == total) break;
+        await _batchCooldown(cooldown);
+      }
+    } finally {
+      batchIndex = null;
+      cooldownLeft = null;
+      if (!_disposed) {
+        if (batchStopping) _tell('已停止，生成了 $done / $total 批');
+        batchStopping = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// 停掉后面的批次：正在生成的这批照常做完，冷却中就马上停。
+  void stopBatches() {
+    if (!runningBatches || batchStopping) return;
+    batchStopping = true;
+    _wakeBatches();
+    notifyListeners();
+  }
+
+  void _wakeBatches() {
+    final wake = _batchWake;
+    _batchWake = null;
+    if (wake != null && !wake.isCompleted) wake.complete();
+  }
+
+  /// 等一会儿；点了停止或者控制器释放时提前醒。
+  Future<void> _batchSleep(Duration d) async {
+    final wake = _batchWake = Completer<void>();
+    final timer = Timer(d, () {
+      if (!wake.isCompleted) wake.complete();
+    });
+    await wake.future;
+    timer.cancel();
+  }
+
+  /// 批次之间冷却，按钮上按秒倒数。
+  Future<void> _batchCooldown(Duration total) async {
+    var left = total;
+    while (left > Duration.zero && !batchStopping && !_disposed) {
+      cooldownLeft = (left.inMilliseconds / 1000).ceil();
+      notifyListeners();
+      // 先睡到下一个整秒，倒数的数字跟着变。
+      final rest = left.inMilliseconds % 1000;
+      final step = rest == 0 ? const Duration(seconds: 1) : Duration(milliseconds: rest);
+      await _batchSleep(step);
+      left -= step;
+    }
+    cooldownLeft = null;
+  }
+
+  String? _lastGenerationKey;
+
+  /// 判断「和上一次完全一样」用的指纹。种子随机、提示词里有随机段时返回 null（每次都会不同）。
+  String? _generationKey() {
+    final p = params;
+    if (p.seed == null) return null;
+    final texts = [
+      p.prompt,
+      p.negativePrompt,
+      for (final c in p.characters) ...[c.prompt, c.uc],
+    ];
+    if (texts.any(hasRandomizer)) return null;
+    final base = baseImage;
+    return jsonEncode({
+      'params': _requestParams().toJson(),
+      'chunks': settings.promptChunks,
+      'base': base == null
+          ? null
+          : [identityHashCode(base.bytes), base.mask?.cells.join(), base.focusArea?.toString()],
+      'vibes': [
+        for (final v in enabledVibes) [identityHashCode(v), v.strength, v.informationExtracted],
+      ],
+      'precise': [
+        for (final r in enabledPrecise)
+          [identityHashCode(r), r.type.name, r.strength, r.fidelity, r.sameOutfit],
+      ],
+    });
+  }
+
+  /// 把基础图（和蒙版）处理成 [w] × [h] 画布的请求，照官网的局部重绘做法。
+  Future<_PreparedBase> _prepareBase(BaseImage base, int w, int h) async {
+    final grid = base.mask;
+    if (grid == null || grid.isEmpty) return _PreparedBase(await fitToPng(base.bytes, w, h));
+    // 画布尺寸改过的话，蒙版按新尺寸重新分格。
+    final mask = grid.resized(w ~/ 8, h ~/ 8);
+    final cells = _focusCells(base, w, h);
+    if (cells != null) return _prepareFocused(base, mask, cells, w, h);
+    final baseRgba = await decodeRgba(base.bytes, w, h);
+    final masks = await Isolate.run(() {
+      final request = mask.toRgba();
+      if (!request.contains(255)) throw MaskTooSmall();
+      return (
+        request: encodePng(request, w, h),
+        coverage: compositeCoverage(request, w, h, base: baseRgba),
+      );
+    });
+    return _PreparedBase(
+      await fitToPng(base.bytes, w, h),
+      mask: masks.request,
+      compose: (generated) async {
+        final result = await decodeRgba(generated, w, h);
+        final chunks = pngTextChunks(generated);
+        final coverage = masks.coverage;
+        return Isolate.run(
+          () =>
+              encodePng(compositeInpainting(baseRgba, result, coverage), w, h, textChunks: chunks),
+        );
+      },
+    );
+  }
+
+  /// 聚焦重绘的区域，换算成 [w] × [h] 画布的格子（画布尺寸改过时按比例换算）并裁到画布里。
+  /// 没涂蒙版、没框区域，或区域和画布不相交（这时按整张重绘）时为空。
+  CellRect? _focusCells(BaseImage base, int w, int h) {
+    final grid = base.mask, area = base.focusArea;
+    if (grid == null || grid.isEmpty || area == null) return null;
+    final mw = w ~/ 8, mh = h ~/ 8;
+    final sx = mw / grid.width, sy = mh / grid.height;
+    final x = (area.x * sx).round(), y = (area.y * sy).round();
+    final x0 = max(0, x), y0 = max(0, y);
+    final x1 = min(mw, x + max<int>(1, (area.width * sx).round()));
+    final y1 = min(mh, y + max<int>(1, (area.height * sy).round()));
+    if (x1 <= x0 || y1 <= y0) return null;
+    return (x: x0, y: y0, width: x1 - x0, height: y1 - y0);
+  }
+
+  /// 聚焦重绘，照官网：画布上框出的区域 [cells]（格子 × 8 像素）按原比例放大到约 1MP 重画，
+  /// 结果缩回区域大小，用柔化蒙版贴回画布。
+  Future<_PreparedBase> _prepareFocused(
+    BaseImage base,
+    MaskGrid mask,
+    CellRect cells,
+    int w,
+    int h,
+  ) async {
+    final crop = (x: cells.x * 8, y: cells.y * 8, width: cells.width * 8, height: cells.height * 8);
+    final (tw, th) = focusTargetSize(crop.width, crop.height);
+    // 画布坐标换算到原图坐标，直接从原图裁，放大时不多损失一次清晰度。
+    final kx = base.width / w, ky = base.height / h;
+    final source = Rect.fromLTWH(crop.x * kx, crop.y * ky, crop.width * kx, crop.height * ky);
+    final regionMask = mask.crop(cells);
+    final inputBase = await decodeRgba(base.bytes, tw, th, source: source);
+    final canvasBase = await decodeRgba(base.bytes, w, h);
+    final masks = await Isolate.run(() {
+      final request = regionMask.resized(tw ~/ 8, th ~/ 8).toRgba();
+      if (!request.contains(255)) throw MaskTooSmall();
+      return (
+        request: encodePng(request, tw, th),
+        coverage: resizeChannel(
+          compositeCoverage(request, tw, th, base: inputBase),
+          tw,
+          th,
+          crop.width,
+          crop.height,
+        ),
+        cropMask: regionMask.toRgba(),
+      );
+    });
+    return _PreparedBase(
+      await cropToPng(base.bytes, source, tw, th),
+      mask: masks.request,
+      requestWidth: tw,
+      requestHeight: th,
+      compose: (generated) async {
+        final patch = await decodeRgba(generated, crop.width, crop.height);
+        final chunks = pngTextChunks(generated);
+        final coverage = masks.coverage;
+        final cropMask = masks.cropMask;
+        return Isolate.run(
+          () => encodePng(
+            compositeFocused(
+              base: canvasBase,
+              width: w,
+              crop: crop,
+              patch: patch,
+              coverage: coverage,
+              cropMask: cropMask,
+            ),
+            w,
+            h,
+            textChunks: chunks,
+          ),
+        );
+      },
+    );
+  }
+
+  /// 生成前展开提示词片段和随机段。历史里存展开后的，和图里的元数据一致。
+  /// 和官网一样，引用了不存在的片段、片段互相引用时去掉这些引用并提示。
+  GenerationParams _resolvePrompts(GenerationParams p) {
+    final chunks = settings.promptChunks;
+    final missing = <String>{}, circular = <String>{};
+    String resolve(String s) {
+      final e = expandMacrosDetailed(s, chunks);
+      missing.addAll(e.missing);
+      circular.addAll(e.circular);
+      return resolveRandomizer(e.text);
+    }
+
+    p
+      ..prompt = resolve(p.prompt)
+      ..negativePrompt = resolve(p.negativePrompt);
+    for (final c in p.characters) {
+      c
+        ..prompt = resolve(c.prompt)
+        ..uc = resolve(c.uc);
+    }
+    if (circular.isNotEmpty) _tell('片段互相引用，已去掉：${circular.join('、')}');
+    if (missing.isNotEmpty) _tell('找不到这些片段，已去掉：${missing.join('、')}');
+    return p;
+  }
+
+  // ---------------------------------------------------------------- 提示词片段
+
+  /// 新建或保存片段。改了名字时，当前提示词和别的片段里对它的引用一起改。
+  void saveChunk(PromptChunk chunk, {String? oldLabel}) {
+    final list = settings.chunks;
+    final i = list.indexWhere((c) => c.id == chunk.id);
+    if (i < 0) {
+      list.add(chunk);
+    } else {
+      list[i] = chunk;
+    }
+    if (oldLabel != null && oldLabel != chunk.label) {
+      _rewritePrompts((t) => renameChunkReferences(t, oldLabel, chunk.label));
+      for (final c in list) {
+        c.expansion = renameChunkReferences(c.expansion, oldLabel, chunk.label);
+      }
+    }
+    settingsChanged();
+  }
+
+  /// 删片段。和官网一样，当前提示词里引用它的地方直接换成它的内容。
+  void deleteChunk(PromptChunk chunk) {
+    settings.chunks.removeWhere((c) => c.id == chunk.id);
+    _rewritePrompts((t) => inlineChunkReferences(t, chunk.label, chunk.expansion));
+    settingsChanged();
+  }
+
+  /// 全部删掉（引用都换成内容）。
+  void deleteAllChunks() {
+    final chunks = settings.promptChunks;
+    _rewritePrompts((t) => expandMacros(t, chunks));
+    settings
+      ..chunks.clear()
+      ..chunkCategories.clear();
+    settingsChanged();
+  }
+
+  void saveChunkCategory(ChunkCategory category) {
+    final list = settings.chunkCategories;
+    final i = list.indexWhere((c) => c.id == category.id);
+    if (i < 0) {
+      list.add(category);
+    } else {
+      list[i] = category;
+    }
+    settingsChanged();
+  }
+
+  /// 删分类：里面的片段挪到「未分类」（官网也是这样）。
+  void deleteChunkCategory(ChunkCategory category) {
+    settings.chunkCategories.removeWhere((c) => c.id == category.id);
+    for (final c in settings.chunks) {
+      if (c.categoryId == category.id) c.categoryId = null;
+    }
+    settingsChanged();
+  }
+
+  /// 把片段挪到 [categoryId]（为空是未分类）里，排在 [before] 前面；[before] 为空时排到最后。
+  void moveChunk(PromptChunk chunk, String? categoryId, {PromptChunk? before}) {
+    final list = settings.chunks;
+    if (identical(chunk, before)) return;
+    list.remove(chunk);
+    chunk.categoryId = categoryId;
+    final at = before == null ? -1 : list.indexOf(before);
+    if (at < 0) {
+      // 排到这个分类的最后一个后面。
+      final last = list.lastIndexWhere((c) => c.categoryId == categoryId);
+      list.insert(last + 1, chunk);
+    } else {
+      list.insert(at, chunk);
+    }
+    settingsChanged();
+  }
+
+  /// 把分类挪到 [before] 前面；[before] 为空时排到最后。
+  void moveChunkCategory(ChunkCategory category, ChunkCategory? before) {
+    final list = settings.chunkCategories;
+    if (identical(category, before)) return;
+    list.remove(category);
+    final at = before == null ? -1 : list.indexOf(before);
+    list.insert(at < 0 ? list.length : at, category);
+    settingsChanged();
+  }
+
+  void _rewritePrompts(String Function(String text) f) {
+    final p = params;
+    p
+      ..prompt = f(p.prompt)
+      ..negativePrompt = f(p.negativePrompt);
+    for (final c in p.characters) {
+      c
+        ..prompt = f(c.prompt)
+        ..uc = f(c.uc);
+    }
+    paramsVersion++;
+  }
+
+  /// 发一次生成请求，开了实时预览时走流式接口。[references] 为 true 时带上参考图。
+  Future<List<Uint8List>> _generateImages(
+    NaiClient client,
+    GenerationParams request, {
+    required int seed,
+    Uint8List? image,
+    Uint8List? mask,
+    bool references = false,
+    bool upscaledEnhance = false,
+    bool enhance = false,
+  }) async {
+    final action = actionFor(hasImage: image != null, hasMask: mask != null);
+    var vibeInputs = const <VibeInput>[];
+    var preciseInputs = const <PreciseInput>[];
+    if (references) {
+      final problem = _referenceProblem(request, action);
+      if (problem != null) throw NaiException(problem);
+      if (_sendPrecise(request.model, action)) {
+        // V5 Curated 的重绘借用 V4.5 Curated，参考图也按 V4.5 处理。
+        final refModel = action == GenerateAction.infill && request.model == ImageModel.v5Curated
+            ? ImageModel.v45Curated
+            : request.model;
+        preciseInputs = await _preparePrecise(refModel);
+      } else if (_sendVibes(request.model, action)) {
+        vibeInputs = request.model.encodesVibes
+            ? await _prepareVibes(client, request.wireModel)
+            : await _rawVibes();
+      }
+    }
+    final stream = settings.streamPreview && request.model.hasStreaming;
+    final body = buildGenerateRequest(
+      request,
+      seed: seed,
+      image: image,
+      mask: mask,
+      vibes: vibeInputs,
+      precise: preciseInputs,
+      upscaledEnhance: upscaledEnhance,
+      enhance: enhance,
+      stream: stream,
+      straightAlpha: settings.straightAlpha,
+    );
+    final parameters = body['parameters'] as Map;
+    final watch = Stopwatch()..start();
+    _beginProgress(parameters, stream: stream);
+    try {
+      final List<Uint8List> images;
+      if (stream) {
+        List<Uint8List>? streamed;
+        try {
+          streamed = await _stream(client, body);
+        } on NaiException catch (e) {
+          // 服务器没有流式接口时退回普通生成。
+          if (!const {404, 405, 415, 501}.contains(e.statusCode)) rethrow;
+        }
+        if (streamed == null) {
+          parameters.remove('stream');
+          _estimateProgress(parameters);
+          images = await client.generateImage(body);
+        } else {
+          images = streamed;
+        }
+      } else {
+        _estimateProgress(parameters);
+        images = await client.generateImage(body);
+      }
+      if (images.isEmpty) throw NaiException('服务器没有返回图片');
+      _learnGenerationRate(parameters, watch.elapsedMilliseconds);
+      _endProgress(done: true);
+      return images;
+    } catch (_) {
+      _endProgress(done: false);
+      rethrow;
+    }
+  }
+
+  Future<List<Uint8List>> _stream(NaiClient client, Map<String, Object?> body) async {
+    final tracker = StreamProgressTracker.fromRequest(body, raw: settings.streamUnprocessed);
+    final finals = <int, Uint8List>{};
+    await for (final event in client.generateImageStream(body)) {
+      if (event.isFinal) {
+        finals[event.sample] = event.image;
+        tracker.finished(event.sample);
+      } else if (!tracker.intermediate(event.sample, event.step)) {
+        // 和官网一样：头几步和乱序到的中间图直接不要。
+        continue;
+      }
+      if (_disposed) continue;
+      final value = tracker.value;
+      final shown = generationProgress;
+      if (value != null && !(shown is StreamingProgress && shown.value == value)) {
+        generationProgress = StreamingProgress(value);
+      }
+      // 同时出好几张时只预览还没出完的第一张。
+      var current = 0;
+      while (finals.containsKey(current) && current != event.sample) {
+        current++;
+      }
+      if (event.sample == current) preview = event.image;
+      notifyListeners();
+    }
+    final keys = finals.keys.toList()..sort();
+    return [for (final k in keys) finals[k]!];
+  }
+
+  /// 开始等图：进度条先来回滑动，等有了进度再按进度走；历史栏放一格占位。
+  /// 和官网一样，流式马上切过去看这批；非流式只有当前没选中图时才马上切，不然停在原来那张。
+  void _beginProgress(Map parameters, {required bool stream}) {
+    _progressDoneTimer?.cancel();
+    _imagesArrived = false;
+    generationProgress = null;
+    pendingBatch = true;
+    final (_, width, height) = _progressSize(parameters);
+    pendingWidth = max(1, width);
+    pendingHeight = max(1, height);
+    pendingCount = max(1, (parameters['n_samples'] as num?)?.toInt() ?? 1);
+    _focusedAtStart = stream || (selected == null && !viewingPins);
+    followingGeneration = _focusedAtStart;
+    if (_focusedAtStart) viewingPins = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 非流式：照官网按估计时间走。
+  void _estimateProgress(Map parameters) {
+    final (steps, width, height) = _progressSize(parameters);
+    generationProgress = EstimatingProgress(
+      estimateGenerationMs(steps, width, height, settings.msPerStepMegapixel),
+    );
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 出图了就走满，停 400 毫秒再收起来；出错直接收起来。
+  void _endProgress({required bool done}) {
+    _progressDoneTimer?.cancel();
+    _imagesArrived = done;
+    if (!done) _clearPending();
+    generationProgress = done ? const DoneProgress() : null;
+    if (done) {
+      _progressDoneTimer = Timer(const Duration(milliseconds: 400), () {
+        if (generationProgress is! DoneProgress) return;
+        generationProgress = null;
+        if (!_disposed) notifyListeners();
+      });
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 照官网记下这次生成用了多久，下次非流式生成估时用。
+  void _learnGenerationRate(Map parameters, int elapsedMs) {
+    final (steps, width, height) = _progressSize(parameters);
+    settings.msPerStepMegapixel = learnGenerationRate(
+      steps,
+      width,
+      height,
+      elapsedMs,
+      settings.msPerStepMegapixel,
+    );
+    if (!_disposed) _scheduleSave();
+  }
+
+  void _clearPending() {
+    pendingBatch = false;
+    followingGeneration = false;
+    _focusedAtStart = false;
+  }
+
+  static (int, int, int) _progressSize(Map parameters) => (
+    (parameters['steps'] as num?)?.toInt() ?? 28,
+    (parameters['width'] as num?)?.toInt() ?? 0,
+    (parameters['height'] as num?)?.toInt() ?? 0,
+  );
+
+  Future<List<PreciseInput>> _preparePrecise(ImageModel model) async {
+    final v5 = model.isV5;
+    final inputs = <PreciseInput>[];
+    for (final r in _preciseSent(model)) {
+      final Uint8List png;
+      try {
+        final (w, h) = await readImageSize(r.image);
+        final (tw, th) = preciseReferenceSize(w, h, v5: v5);
+        png = await fitReference(r.image, tw, th, cover: v5);
+      } catch (e) {
+        throw NaiException('精准参考图处理失败：$e');
+      }
+      inputs.add(
+        PreciseInput(
+          image: base64Encode(png),
+          caption: preciseCaption(r.type, v5: v5, sameOutfit: r.sameOutfit),
+          strength: r.strength,
+          secondaryStrength: v5 ? 0 : 1 - r.fidelity,
+        ),
+      );
+    }
+    return inputs;
+  }
+
+  /// V3 的 Vibe 不用编码：和官网一样把原图缩进 448×448（黑边）直接发。
+  Future<List<VibeInput>> _rawVibes() async {
+    final inputs = <VibeInput>[];
+    for (final v in enabledVibes) {
+      final Uint8List png;
+      try {
+        png = await fitReference(v.image!, 448, 448, cover: false);
+      } catch (e) {
+        throw NaiException('「${v.name}」的图读不出来：$e');
+      }
+      inputs.add(
+        VibeInput(
+          encoding: base64Encode(png),
+          strength: v.strength,
+          informationExtracted: v.informationExtracted,
+        ),
+      );
+    }
+    return inputs;
+  }
+
+  /// 每张 Vibe 取编码：身上有就用，其次本地缓存，都没有再找服务器编码（2 点一张）。
+  Future<List<VibeInput>> _prepareVibes(NaiClient client, String model) async {
+    final inputs = <VibeInput>[];
+    var encoded = false;
+    for (final v in enabledVibes) {
+      if (!vibeEncoded(v)) {
+        busyLabel = '编码 Vibe';
+        if (!_disposed) notifyListeners();
+      }
+      final had = v.encodings.length;
+      final encoding = await _encodingFor(client, v, model);
+      encoded |= v.encodings.length != had;
+      inputs.add(
+        VibeInput(
+          encoding: encoding,
+          strength: v.strength,
+          informationExtracted: v.informationExtracted,
+        ),
+      );
+    }
+    if (busyLabel == '编码 Vibe') {
+      busyLabel = '生成中';
+      if (!_disposed) notifyListeners();
+    }
+    if (encoded) _vibesChanged();
+    return inputs;
+  }
+
+  // ---------------------------------------------------------------- 图片工具
+
+  /// 增强能选的倍数（不含 Max，从小到大），照官网：832×1216 和 1216×832 只有 1× 和 1.5×；
+  /// 其他尺寸从 1×、1.5×、2× 里挑放大后不超过像素上限、宽高又都是 64 倍数的。
+  /// 宽高不是 64 倍数的图一个都没有（只能 Max）。
+  List<double> enhanceFactors(HistoryEntry entry) {
+    final w = entry.width, h = entry.height;
+    if ((w == 832 && h == 1216) || (w == 1216 && h == 832)) return const [1, 1.5];
+    return [
+      for (final f in const [1.0, 1.5, 2.0])
+        if (w * f * h * f <= maxPixels && (w * f) % 64 == 0 && (h * f) % 64 == 0) f,
+    ];
+  }
+
+  /// 能不能 Max 增强：官网要当前模型是 V5，原图又小于像素上限的八成。
+  bool canMaxEnhance(HistoryEntry entry) {
+    final area = entry.width * entry.height;
+    return params.model.isV5 && area > 0 && area < 0.8 * maxPixels;
+  }
+
+  /// 增强的目标尺寸：按 [scale] 放大（向下取整，和官网一样）后对齐 64，不超过上限。
+  /// 官网所有生成请求发出前都把宽高取到最近的 64 倍数，所以 832×1216 的 1.5×
+  /// 算出 1248×1824、实际发 1280×1856，和这里一样。
+  (int, int) enhanceSize(HistoryEntry entry, double scale) =>
+      generationSizeFor((entry.width * scale).floor(), (entry.height * scale).floor());
+
+  GenerationParams _enhanceParams(
+    HistoryEntry entry, {
+    required double strength,
+    required double noise,
+    required double scale,
+  }) {
+    final (w, h) = enhanceSize(entry, scale);
+    return _requestParams()
+      ..width = w
+      ..height = h
+      ..nSamples = 1
+      ..strength = strength
+      ..noise = noise;
+  }
+
+  CostEstimate? enhanceCost(
+    HistoryEntry entry, {
+    required double strength,
+    double scale = 1,
+    bool max = false,
+  }) {
+    final p = _enhanceParams(entry, strength: strength, noise: 0, scale: max ? 1 : scale);
+    // Max 发的是原图尺寸，服务器放大到约 3MP；官网按原图算出的放大尺寸收费。
+    if (max && p.model.isV5) {
+      final (w, h) = maxEnhanceSize(entry.width, entry.height);
+      p
+        ..width = w
+        ..height = h;
+    }
+    return _estimate(p, GenerateAction.img2img);
+  }
+
+  /// 官网的「增强」：用当前的提示词和设置，把这张图低强度重画一遍。
+  /// [scale] 是 1 或 1.5；V5 还能选 [max]（服务器放大到约 3MP）。
+  Future<void> enhance(
+    HistoryEntry entry, {
+    required double strength,
+    required double noise,
+    double scale = 1,
+    bool max = false,
+  }) async {
+    if (!_ready()) return;
+    if (params.prompt.trim().isEmpty && params.activeCharacters.isEmpty) {
+      return _fail('增强要用当前的提示词，先写点提示词');
+    }
+    final useMax = max && params.model.isV5;
+    final request = _resolvePrompts(
+      _enhanceParams(entry, strength: strength, noise: noise, scale: useMax ? 1 : scale),
+    );
+    final seed = request.seed ?? randomSeed();
+    await _run('增强中', (client) async {
+      final image = await _fitEntry(entry, request.width, request.height);
+      final images = await _generateImages(
+        client,
+        request,
+        seed: seed,
+        image: image,
+        references: true,
+        upscaledEnhance: useMax,
+        enhance: true,
+      );
+      await _addResults(
+        images,
+        params: request,
+        seed: seed,
+        action: GenerateAction.img2img,
+        tool: '增强',
+        sizeFromImage: useMax,
+        original: entry,
+      );
+    });
+  }
+
+  /// 变体一次出几张：官网是 3 张（小图上限更低时取上限）。
+  static int variationCount(int width, int height) => min(3, maxImagesFor(width, height));
+
+  GenerationParams _variationParams(HistoryEntry entry) {
+    final (w, h) = generationSizeFor(entry.width, entry.height);
+    final p = entry.params.copy()
+      ..width = w
+      ..height = h
+      ..nSamples = variationCount(w, h)
+      ..strength = 0.8
+      ..noise = 0.1;
+    // 官网：原图是 V5 Full 节省档、现在又有精准参考时改用标准档（节省档不能带精准参考）。
+    p.highEffortOnly = _sendPrecise(p.model, GenerateAction.img2img);
+    return p;
+  }
+
+  CostEstimate? variationsCost(HistoryEntry entry) =>
+      _estimate(_variationParams(entry), GenerateAction.img2img);
+
+  /// 官网的「变体」：用这张图自己的参数，以它为基础图一次出 3 张相近的，
+  /// 带上现在的 Vibe 和精准参考（按这张图的模型能不能用来定）。结果那一批最前面放原图。
+  Future<void> variations(HistoryEntry entry) async {
+    if (!_ready()) return;
+    final request = _variationParams(entry);
+    final seed = randomSeed();
+    await _run('生成变体', (client) async {
+      final image = await _fitEntry(entry, request.width, request.height);
+      final images = await _generateImages(
+        client,
+        request,
+        seed: seed,
+        image: image,
+        references: true,
+      );
+      await _addResults(
+        images,
+        params: request,
+        seed: seed,
+        action: GenerateAction.img2img,
+        tool: '变体',
+        variationOf: entry,
+      );
+    });
+  }
+
+  int? upscaleCostFor(HistoryEntry entry) => upscaleCost(entry.width, entry.height);
+
+  /// 官网的「放大」：放大 4 倍，不改画面内容。
+  Future<void> upscale(HistoryEntry entry) async {
+    if (!_ready()) return;
+    if (upscaleCostFor(entry) == null) return _fail('这张图太大了，不能再放大');
+    await _run('放大中', (client) async {
+      final png = await _entryPng(entry);
+      final images = await client.upscale(png);
+      if (images.isEmpty) throw NaiException('服务器没有返回图片');
+      await _addResults(
+        images,
+        params: entry.params,
+        seed: entry.seed,
+        action: entry.action,
+        tool: '放大',
+        sizeFromImage: true,
+        original: entry,
+      );
+    });
+  }
+
+  Future<Uint8List> _readEntry(HistoryEntry entry) async {
+    try {
+      return await entry.readBytes();
+    } on FileSystemException catch (e) {
+      throw NaiException('读不到这张图：${e.message}（${e.path}）');
+    }
+  }
+
+  Future<Uint8List> _entryPng(HistoryEntry entry) async {
+    final bytes = await _readEntry(entry);
+    try {
+      return await toPng(bytes);
+    } catch (e) {
+      throw NaiException('这张图读不出来：$e');
+    }
+  }
+
+  Future<Uint8List> _fitEntry(HistoryEntry entry, int width, int height) async {
+    final bytes = await _readEntry(entry);
+    try {
+      return await fitToPng(bytes, width, height);
+    } catch (e) {
+      throw NaiException('这张图读不出来：$e');
+    }
+  }
+
+  // ---------------------------------------------------------------- 公共流程
+
+  /// 跑一个要连服务器的操作：管忙碌状态、错误、关连接，结束后刷新余额。
+  Future<void> _run(String label, Future<void> Function(NaiClient client) body) async {
+    busy = true;
+    busyLabel = label;
+    error = null;
+    preview = null;
+    _imagesArrived = false;
+    _clearPending();
+    notifyListeners();
+    unawaited(save());
+
+    NaiClient? client;
+    try {
+      client = clientFactory(settings);
+      await body(client);
+    } on NaiException catch (e) {
+      error = e.message;
+    } finally {
+      client?.close();
+      busy = false;
+      busyLabel = null;
+      preview = null;
+      _clearPending();
+      if (!_disposed) notifyListeners();
+    }
+    unawaited(refreshAccount());
+  }
+
+  /// 存图、放进历史栏最前面并选中第一张。
+  Future<void> _addResults(
+    List<Uint8List> images, {
+    required GenerationParams params,
+    required int seed,
+    GenerateAction action = GenerateAction.generate,
+    String? tool,
+    int? width,
+    int? height,
+    bool sizeFromImage = false,
+    HistoryEntry? original,
+    List<String>? variantLabels,
+    Map<String, Object?>? toolParams,
+    HistoryEntry? variationOf,
+  }) async {
+    final entries = <HistoryEntry>[];
+    final batch = Object();
+    // 变体：和官网一样把原图放在这一批最前面。
+    if (variationOf != null) {
+      entries.add(
+        HistoryEntry(
+          params: variationOf.params,
+          seed: variationOf.seed,
+          batchSize: 1,
+          action: variationOf.action,
+          tool: variationOf.tool,
+          file: variationOf.file,
+          bytes: variationOf.bytes,
+          width: variationOf.width,
+          height: variationOf.height,
+          toolParams: variationOf.toolParams,
+          variationOriginal: true,
+          time: variationOf.time,
+          batch: batch,
+        ),
+      );
+    }
+    final first = entries.length;
+    String? saveError;
+    for (final (i, bytes) in images.indexed) {
+      final actualSeed = seedFromPng(bytes) ?? seed + i;
+      int? w = width, h = height;
+      if (sizeFromImage) {
+        try {
+          (w, h) = await readImageSize(bytes);
+        } catch (_) {
+          // 读不出尺寸就按参数里的算。
+        }
+      }
+      final time = DateTime.now();
+      String? name;
+      if (settings.filenameTemplateEnabled) {
+        name = _templateName(
+          FilenameMeta(
+            prompt: params.prompt,
+            seed: actualSeed,
+            date: time,
+            model: params.wireModel,
+            modelName: _modelName(params),
+            width: w ?? params.width,
+            height: h ?? params.height,
+            index: i,
+            type: _generationType(action, tool),
+            characters: _metaCharacters(params),
+          ),
+        );
+      }
+      File? file;
+      try {
+        file = await imageStore.save(bytes, seed: actualSeed, time: time, name: name);
+      } on FileSystemException catch (e) {
+        saveError ??= '图片生成了，但没存上：${e.message}（${e.path}）';
+      }
+      entries.add(
+        HistoryEntry(
+          params: params,
+          seed: actualSeed,
+          batchSize: images.length,
+          action: action,
+          tool: tool,
+          file: file,
+          bytes: file == null ? bytes : null,
+          width: w,
+          height: h,
+          original: original,
+          variant: variantLabels != null && i < variantLabels.length ? variantLabels[i] : null,
+          toolParams: toolParams,
+          index: first + i,
+          time: time,
+          batch: batch,
+        ),
+      );
+    }
+    if (variantLabels != null && entries.length > 1) {
+      for (final e in entries) {
+        e.variants = entries;
+      }
+    }
+    history.insertAll(0, entries);
+    historyAdded++;
+    _imagesArrived = true;
+    // 官网：一开始就切过去的（流式）出完不再抢焦点，生成中点了别的图就停在那张；
+    // 没切过去的（非流式、放大、导演工具）出完切到新图，在看钉图板时也切回来。
+    if (!_focusedAtStart || followingGeneration) {
+      selected = entries[first];
+      viewingPins = false;
+    }
+    _clearPending();
+    _saveHistory();
+    if (saveError != null) error = saveError;
+  }
+
+  final _tagCache = <String, List<TagSuggestion>>{};
+  final _tagPending = <String, Future<List<TagSuggestion>>>{};
+
+  /// 查标签建议一直用同一个连接：新建连接要重新握手，经过中转常常要五六秒，
+  /// 连接还在时一次只要零点几秒到一两秒。
+  NaiClient? _tagClient;
+  String? _tagClientKey;
+
+  /// 正在路上的那个请求，和它回来之后要接着查的最新一次输入（中间打的字直接跳过）。
+  bool _tagBusy = false;
+  Completer<List<TagSuggestion>>? _tagWaiting;
+  (String, String)? _tagWaitingQuery;
+  DateTime? _lastTagRequest;
+
+  NaiClient _suggestClient() {
+    final key =
+        '${settings.baseUrl}|${settings.apiKey}|${settings.proxyMode.name}|${settings.proxyAddress}';
+    if (_tagClient == null || _tagClientKey != key) {
+      _tagClient?.close();
+      _tagClient = clientFactory(settings);
+      _tagClientKey = key;
+    }
+    return _tagClient!;
+  }
+
+  /// 输入提示词时的标签建议。查不到（没连接、网络问题）时返回空列表。
+  /// 同一时间只发一个请求；前一个还没回来时只留最新的输入，被顶掉的那次直接返回空列表。
+  Future<List<TagSuggestion>> suggestTags(String query) => _tags(params.model.id, query);
+
+  Future<List<TagSuggestion>> _tags(String model, String query) {
+    final key = '$model|$query';
+    final cached = _tagCache[key];
+    if (cached != null) return Future.value(cached);
+    if (_disposed || !settings.isConnectionSet) return Future.value(const []);
+    final pending = _tagPending[key];
+    if (pending != null) return pending;
+    if (_tagBusy) {
+      _tagWaiting?.complete(const []);
+      final waiting = Completer<List<TagSuggestion>>();
+      _tagWaiting = waiting;
+      _tagWaitingQuery = (model, query);
+      return waiting.future;
+    }
+    _tagBusy = true;
+    _lastTagRequest = DateTime.now();
+    return _tagPending[key] = () async {
+      try {
+        final tags = await _suggestClient().suggestTags(model: model, prompt: query);
+        if (_tagCache.length > 500) _tagCache.clear();
+        return _tagCache[key] = tags;
+      } on Object {
+        return const <TagSuggestion>[];
+      } finally {
+        _tagPending.remove(key);
+        _tagBusy = false;
+        final next = _tagWaiting;
+        final nextQuery = _tagWaitingQuery;
+        _tagWaiting = null;
+        _tagWaitingQuery = null;
+        if (next != null && nextQuery != null) next.complete(_tags(nextQuery.$1, nextQuery.$2));
+      }
+    }();
+  }
+
+  /// 预先把查标签的连接建好（顺便查一个常用词），打字时第一次补全就不用等握手。
+  /// 最近刚查过就不再发。
+  void warmUpTags() {
+    if (!settings.tagSuggestions || !settings.isConnectionSet || _tagBusy) return;
+    final last = _lastTagRequest;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 90)) return;
+    final model = params.model.id;
+    for (final word in const ['girl', 'hair', 'eyes', 'dress', 'smile', 'outdoors']) {
+      if (!_tagCache.containsKey('$model|$word')) {
+        unawaited(_tags(model, word));
+        return;
+      }
+    }
+  }
+
+  /// 不联网，先从查过的结果里挑：找最长的、是 [query] 开头一段的那次查询，留下还对得上的标签。
+  List<TagSuggestion> cachedTags(String query) {
+    final model = params.model.id;
+    final q = query.toLowerCase();
+    for (var n = q.length; n >= 2; n--) {
+      final hit = _tagCache['$model|${query.substring(0, n)}'];
+      if (hit == null) continue;
+      final matches = filterTags(hit, q);
+      if (matches.isNotEmpty) return matches;
+    }
+    return const [];
+  }
+
+  /// 查余额。查不到不影响生成，只是不显示点数。
+  Future<void> refreshAccount() async {
+    AccountInfo? info;
+    if (settings.isConnectionSet) {
+      NaiClient? client;
+      try {
+        client = clientFactory(settings);
+        info = await client.account();
+      } on NaiException {
+        info = null;
+      } finally {
+        client?.close();
+      }
+    }
+    account = info;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> save() async {
+    _saveTimer?.cancel();
+    try {
+      await settingsStore.save(settings);
+    } on FileSystemException {
+      // 存不上只影响下次打开时的默认值。
+    }
+  }
+
+  void _changed() {
+    if (_disposed) return;
+    notifyListeners();
+    _scheduleSave();
+    _scheduleTokenCheck();
+  }
+
+  /// 每次刷新界面前同步档位锁：有精准参考图时只能用标准档。
+  /// 官网第一次因此从节省档换成标准档时会提示一次。
+  /// 选中的图换了也在这里记下来，重开程序后还选它。
+  @override
+  void notifyListeners() {
+    final path = selected?.file?.path;
+    if (path != settings.selectedImage && !_disposed) {
+      settings.selectedImage = path;
+      _scheduleSave();
+    }
+    params.highEffortOnly = preciseRefs.isNotEmpty;
+    if (params.model.hasEffort && params.effort == Effort.medium && params.highEffortOnly) {
+      _tellOnce('preciseHighEffort', '精准参考要用标准档：有精准参考图时按标准档生成，删掉精准参考图就回到节省档。');
+    }
+    super.notifyListeners();
+  }
+
+  /// 发请求用的参数：有精准参考图时档位换成标准（官网也是这样），历史里记的也是标准。
+  GenerationParams _requestParams() {
+    final p = params.copy();
+    if (preciseRefs.isNotEmpty) p.effort = Effort.high;
+    return p;
+  }
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 600), save);
+  }
+
+  /// 关程序前：还没存的设置、Vibe、钉图板马上存，正在写的文件等它写完。
+  Future<void> flush() async {
+    await Future.wait([
+      if (_saveTimer?.isActive ?? false) save(),
+      if (_vibeSaveTimer?.isActive ?? false) saveVibes(),
+      if (_boardSaveTimer?.isActive ?? false) _saveBoards(),
+    ]);
+    await historyStore?.flush();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    if (_saveTimer?.isActive ?? false) save();
+    _saveTimer?.cancel();
+    _tokenTimer?.cancel();
+    _progressDoneTimer?.cancel();
+    tokenTick.dispose();
+    if (_vibeSaveTimer?.isActive ?? false) saveVibes();
+    if (_boardSaveTimer?.isActive ?? false) _saveBoards();
+    _messages.close();
+    _tagWaiting?.complete(const []);
+    _tagWaiting = null;
+    _tagClient?.close();
+    _wakeBatches();
+    super.dispose();
+  }
+}
+
+/// 留下和正在输入的 [query] 对得上的标签：标签本身或其中某个词以它开头。
+List<TagSuggestion> filterTags(List<TagSuggestion> tags, String query) {
+  final q = query.trim().toLowerCase().replaceAll('_', ' ');
+  if (q.isEmpty) return tags;
+  return [
+    for (final t in tags)
+      if (_tagMatches(t.tag.toLowerCase().replaceAll('_', ' '), q)) t,
+  ];
+}
+
+bool _tagMatches(String tag, String q) => tag.startsWith(q) || tag.contains(' $q');

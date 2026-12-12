@@ -1,0 +1,467 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pasteboard/pasteboard.dart';
+
+import '../../api/metadata_import.dart';
+import '../../api/references.dart';
+import '../../app/palette.dart';
+import '../../core/image_store.dart';
+import 'generate_controller.dart';
+import 'widgets.dart';
+
+const imageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
+const vibeExtensions = ['naiv4vibe', 'naiv4vibebundle'];
+
+const imageGroup = XTypeGroup(label: '图片', extensions: imageExtensions);
+const vibeGroup = XTypeGroup(label: 'Vibe 文件', extensions: ['naiv4vibe', 'naiv4vibeBundle']);
+
+String _extension(String name) {
+  final dot = name.lastIndexOf('.');
+  return dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+}
+
+bool isVibeFile(String name) => vibeExtensions.contains(_extension(name));
+bool isImageFile(String name) => imageExtensions.contains(_extension(name));
+
+void showMessage(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+}
+
+bool isZipFile(String name) => _extension(name) == 'zip';
+
+/// 官网的「导入多个文件当 Vibe」：图片（带 Vibe 的 PNG 按 Vibe 文件读）、.naiv4vibe、
+/// .naiv4vibeBundle 都加进 Vibe。文件里记了模型时换到那个模型（按最后一个文件）。
+Future<void> importFilesAsVibes(
+  BuildContext context,
+  GenerateController c,
+  List<XFile> files,
+) async {
+  final list = <VibeReference>[];
+  String? model;
+  for (final f in files) {
+    try {
+      String? text;
+      if (isVibeFile(f.name)) {
+        text = await f.readAsString();
+      } else {
+        final bytes = await f.readAsBytes();
+        text = vibeFileFromPng(bytes);
+        if (text == null) {
+          final v = await c.vibeFromImage(bytes);
+          if (v == null) return;
+          list.add(v);
+          continue;
+        }
+      }
+      final vibes = parseVibeFile(text);
+      list.addAll(vibes);
+      model = vibes.last.sourceModel ?? c.params.model.id;
+    } on FormatException catch (e) {
+      if (context.mounted) showMessage(context, 'Vibe 导入失败：${f.name}：${e.message}');
+      return;
+    } on Exception catch (e) {
+      if (context.mounted) showMessage(context, 'Vibe 导入失败：${f.name} 读不出来：$e');
+      return;
+    }
+  }
+  if (list.isEmpty) return;
+  c.addVibes(list, model: model);
+  if (context.mounted) showMessage(context, '导入了 ${list.length} 张 Vibe');
+}
+
+/// Vibe 的「添加」：可以选图片，也可以选官网导出的 Vibe 文件，一次多个。
+Future<void> pickVibes(BuildContext context, GenerateController c) async {
+  final files = await openFiles(
+    acceptedTypeGroups: const [
+      XTypeGroup(
+        label: '图片或 Vibe 文件',
+        extensions: [...imageExtensions, 'naiv4vibe', 'naiv4vibeBundle'],
+      ),
+    ],
+  );
+  if (files.isEmpty || !context.mounted) return;
+  await importFilesAsVibes(context, c, files);
+}
+
+/// 精准参考的「添加」：图片，或者官网「全部打包下载」的 zip。
+Future<void> pickPrecise(BuildContext context, GenerateController c) async {
+  final files = await openFiles(
+    acceptedTypeGroups: const [
+      XTypeGroup(label: '图片或参考图包', extensions: [...imageExtensions, 'zip']),
+    ],
+  );
+  for (final f in files) {
+    if (isZipFile(f.name)) {
+      final error = await c.importPreciseZip(await f.readAsBytes());
+      if (error != null && context.mounted) showMessage(context, error);
+    } else if (!await c.addPreciseImage(await f.readAsBytes(), filename: f.name)) {
+      return;
+    }
+  }
+}
+
+/// 拖进窗口的文件，照官网：
+/// - 一个文件：普通图片弹「这张图要怎么用」；带 Vibe 的 PNG 和 Vibe 文件当 Vibe 导入；zip 当精准参考包。
+/// - 几个文件：已经有 Vibe 时都当 Vibe；已经有精准参考时都当精准参考；都没有时问放进哪种。
+Future<void> handleDroppedFiles(
+  BuildContext context,
+  GenerateController c,
+  List<XFile> files,
+) async {
+  final usable = [
+    for (final f in files)
+      if (isImageFile(f.name) || isVibeFile(f.name) || isZipFile(f.name)) f,
+  ];
+  if (usable.isEmpty) {
+    showMessage(context, '只能拖入图片、Vibe 文件或精准参考的 zip');
+    return;
+  }
+  if (usable.length == 1) {
+    final file = usable.first;
+    if (isZipFile(file.name)) {
+      final error = await c.importPreciseZip(await file.readAsBytes());
+      if (error != null && context.mounted) showMessage(context, error);
+      return;
+    }
+    if (isVibeFile(file.name)) return importFilesAsVibes(context, c, usable);
+    final bytes = await file.readAsBytes();
+    if (!context.mounted) return;
+    if (vibeFileFromPng(bytes) != null) return importFilesAsVibes(context, c, usable);
+    await showImageImportDialog(context, c, bytes, filename: file.name);
+    return;
+  }
+  if (c.vibes.isNotEmpty || usable.any((f) => !isImageFile(f.name))) {
+    return importFilesAsVibes(context, c, usable);
+  }
+  if (c.preciseRefs.isNotEmpty) {
+    for (final f in usable) {
+      if (!await c.addPreciseImage(await f.readAsBytes(), filename: f.name)) return;
+    }
+    return;
+  }
+  final target = await showDialog<_Use>(
+    context: context,
+    builder: (_) => _UseDialog(count: usable.length),
+  );
+  if (target == null || !context.mounted) return;
+  if (target == _Use.vibe) return importFilesAsVibes(context, c, usable);
+  for (final f in usable) {
+    if (!await c.addPreciseImage(await f.readAsBytes(), filename: f.name)) return;
+  }
+}
+
+/// Ctrl+V：剪贴板里的图片或复制的图片文件。
+Future<void> pasteFromClipboard(BuildContext context, GenerateController c) async {
+  final files = await Pasteboard.files();
+  if (!context.mounted) return;
+  final usable = files.where((f) => isImageFile(f) || isVibeFile(f) || isZipFile(f)).toList();
+  if (usable.isNotEmpty) {
+    await handleDroppedFiles(context, c, [for (final f in usable) XFile(f)]);
+    return;
+  }
+  final image = await Pasteboard.image;
+  if (!context.mounted) return;
+  if (image == null || image.isEmpty) {
+    showMessage(context, '剪贴板里没有图片');
+    return;
+  }
+  await showImageImportDialog(context, c, image, filename: 'pasted.png');
+}
+
+/// 另存一张图（官网的「下载」；我们生成时已经自动存了一份，这里是另存到别处）。
+Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateController c) async {
+  final bytes = await entry.readBytes();
+  final ext = imageExtension(bytes);
+  // 照官网：默认是「提示词前 80 个字 s-种子」，开了文件名模板时按模板。
+  final name = '${c.downloadName(entry)}.$ext';
+  final location = await getSaveLocation(
+    suggestedName: name,
+    acceptedTypeGroups: [
+      XTypeGroup(label: '图片', extensions: [ext]),
+    ],
+  );
+  if (location == null) return;
+  try {
+    await File(location.path).writeAsBytes(bytes, flush: true);
+    if (context.mounted) showMessage(context, '已保存：${location.path}');
+  } on FileSystemException catch (e) {
+    if (context.mounted) showMessage(context, '保存失败：${e.message}');
+  }
+}
+
+/// 把图片复制到剪贴板。
+Future<void> copyImage(BuildContext context, HistoryEntry entry) async {
+  try {
+    await Pasteboard.writeImage(await entry.readBytes());
+    if (context.mounted) showMessage(context, '已复制图片');
+  } on Exception catch (e) {
+    if (context.mounted) showMessage(context, '复制失败：$e');
+  }
+}
+
+enum _Use { vibe, precise }
+
+/// 拖入几张图、当前又没有参考图时：问放进哪种参考。
+class _UseDialog extends StatelessWidget {
+  const _UseDialog({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget option(_Use use, IconData icon, String title) => ListTile(
+      leading: Icon(icon, size: 20),
+      title: Text(title),
+      onTap: () => Navigator.of(context).pop(use),
+    );
+    return AlertDialog(
+      title: Text('这 $count 张图要怎么用？'),
+      contentPadding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            option(_Use.vibe, Icons.blur_on, 'Vibe 迁移'),
+            option(_Use.precise, Icons.person_search_outlined, '精准参考'),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消'))],
+    );
+  }
+}
+
+/// 官网拿到一张图（拖入、粘贴、打开）时弹的框：上面是图和「图生图 / Vibe 迁移 / 精准参考」三个按钮；
+/// 图里有生成参数时下面多一块，勾选要导入的项再点「导入参数」。
+/// 选了一种用法或导入了参数时返回 true，直接关掉返回 false。
+Future<bool> showImageImportDialog(
+  BuildContext context,
+  GenerateController c,
+  Uint8List bytes, {
+  String filename = 'reference.png',
+}) async {
+  final notices = await showDialog<List<String>>(
+    context: context,
+    builder: (_) => _ImageImportDialog(controller: c, image: bytes, filename: filename),
+  );
+  if (notices != null && notices.isNotEmpty && context.mounted) {
+    showMessage(context, notices.join('\n'));
+  }
+  return notices != null;
+}
+
+class _ImageImportDialog extends StatefulWidget {
+  const _ImageImportDialog({required this.controller, required this.image, required this.filename});
+
+  final GenerateController controller;
+  final Uint8List image;
+  final String filename;
+
+  @override
+  State<_ImageImportDialog> createState() => _ImageImportDialogState();
+}
+
+class _ImageImportDialogState extends State<_ImageImportDialog> {
+  late final GenerateController c = widget.controller;
+  late final ImportedMetadata? _data = c.readMetadata(widget.image);
+  late final ImportOptions _o = c.importOptions;
+
+  void _close([List<String>? notices]) => Navigator.of(context).pop(notices);
+
+  Future<void> _use(Future<bool> Function() action) async {
+    _close(const []);
+    await action();
+  }
+
+  void _import() {
+    final first = _data!;
+    // 照官网：勾了「设置」或导入 Vibe 才换成图的模型，拆提示词时按导入后的模型来，所以按勾选重新读一遍。
+    final data = c.readMetadata(
+      widget.image,
+      actual: _o.actual && first.hasActualPrompts,
+      switchModel: (_o.settings && !first.deprecated) || (_o.vibes && first.vibes.isNotEmpty),
+    )!;
+    _close(c.applyImport(data, _o));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    Widget button(IconData icon, String label, Future<bool> Function() action) =>
+        OutlinedButton.icon(
+          onPressed: () => _use(action),
+          icon: Icon(icon, size: 16),
+          label: Text(label),
+        );
+    Widget check(String label, bool value, ValueChanged<bool> set, {bool enabled = true}) =>
+        CheckRow(
+          label: label,
+          value: value,
+          onChanged: enabled ? (v) => setState(() => set(v)) : null,
+        );
+    Widget indented(Widget child) =>
+        Padding(padding: const EdgeInsets.only(left: 15), child: child);
+    Widget tip(Widget child, String message) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        child,
+        const SizedBox(width: 4),
+        Tooltip(
+          message: message,
+          child: const Icon(Icons.help_outline, size: 16, color: Palette.faint),
+        ),
+      ],
+    );
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 418),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '这张图要怎么用？',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  FlatIconButton(icon: Icons.close, tooltip: '关闭', onPressed: () => _close()),
+                ],
+              ),
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 15),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Palette.inset,
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: Palette.border),
+                ),
+                constraints: const BoxConstraints(minHeight: 200, maxHeight: 320),
+                child: Image.memory(widget.image, fit: BoxFit.contain),
+              ),
+              Wrap(
+                alignment: WrapAlignment.spaceAround,
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  button(Icons.photo_outlined, '图生图', () => c.setBaseImage(widget.image)),
+                  button(Icons.blur_on, 'Vibe 迁移', () => c.addVibeImage(widget.image)),
+                  button(
+                    Icons.person_search_outlined,
+                    '精准参考',
+                    () => c.addPreciseImage(widget.image, filename: widget.filename),
+                  ),
+                ],
+              ),
+              if (data != null) ...[
+                const SizedBox(height: 20),
+                const Text(
+                  '这张图带着生成参数！',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                const Text(
+                  '要不要改成导入参数？',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                if (data.notReproducible != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '这张图用了${data.notReproducible}，单靠参数复现不出来。',
+                      style: const TextStyle(fontSize: 13, color: Palette.warning),
+                    ),
+                  ),
+                const SizedBox(height: 20),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          check('提示词', _o.prompt, (v) => _o.prompt = v),
+                          check('负面提示词', _o.uc, (v) => _o.uc = v),
+                          check('角色', _o.characters, (v) => _o.characters = v),
+                          indented(
+                            check(
+                              '追加',
+                              _o.appendCharacters,
+                              (v) => _o.appendCharacters = v,
+                              enabled: _o.characters,
+                            ),
+                          ),
+                          if (data.vibes.isNotEmpty) ...[
+                            check('Vibe 迁移', _o.vibes, (v) => _o.vibes = v),
+                            indented(
+                              check(
+                                '追加',
+                                _o.appendVibes,
+                                (v) => _o.appendVibes = v,
+                                enabled: _o.vibes,
+                              ),
+                            ),
+                          ],
+                          if (data.deprecated)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 4),
+                              child: Text(
+                                '这张图是已经下架的老模型画的，不能导入设置。',
+                                style: TextStyle(fontSize: 13, color: Palette.warning),
+                              ),
+                            )
+                          else ...[
+                            check('设置', _o.settings, (v) => _o.settings = v),
+                            check('种子', _o.seed, (v) => _o.seed = v),
+                          ],
+                        ],
+                      ),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FilledButton(onPressed: _import, child: const Text('导入参数')),
+                        const SizedBox(height: 20),
+                        tip(check('清理导入', _o.clean, (v) => _o.clean = v), '去掉 [] / {}，逗号后补空格'),
+                        if (data.hasActualPrompts)
+                          tip(
+                            check('实际抽到的', _o.actual, (v) => _o.actual = v),
+                            '提示词里有随机段时，导入实际抽到的内容。',
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 焦点在输入框里时 Ctrl+V 留给输入框。
+bool focusInTextField() {
+  final context = FocusManager.instance.primaryFocus?.context;
+  if (context == null) return false;
+  return context.widget is EditableText ||
+      context.findAncestorWidgetOfExactType<EditableText>() != null;
+}
+
+/// 判断是不是 Ctrl+V（按下）。
+bool isPasteKey(KeyEvent event) =>
+    event is KeyDownEvent &&
+    event.logicalKey == LogicalKeyboardKey.keyV &&
+    HardwareKeyboard.instance.isControlPressed &&
+    !HardwareKeyboard.instance.isShiftPressed &&
+    !HardwareKeyboard.instance.isAltPressed;

@@ -1,0 +1,151 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
+import 'package:image/image.dart' as img;
+
+/// Windows 上 Impeller 可能成功返回一张全零的图。缩略图在后台用 CPU
+/// 解码和缩放，历史里的原图也在后台解码，保持原尺寸。
+class LocalImageProvider extends ImageProvider<LocalImageProvider> {
+  const LocalImageProvider({this.path, this.bytes, this.modified, this.width, this.height})
+    : assert((path == null) != (bytes == null));
+
+  final String? path;
+  final Uint8List? bytes;
+  final int? modified;
+  final int? width;
+  final int? height;
+
+  @override
+  Future<LocalImageProvider> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+
+  @override
+  bool operator ==(Object other) =>
+      other is LocalImageProvider &&
+      path == other.path &&
+      bytes == other.bytes &&
+      modified == other.modified &&
+      width == other.width &&
+      height == other.height;
+
+  @override
+  int get hashCode => Object.hash(path, bytes, modified, width, height);
+
+  @override
+  ImageStreamCompleter loadImage(LocalImageProvider key, ImageDecoderCallback decode) =>
+      OneFrameImageStreamCompleter(key._load());
+
+  Future<ImageInfo> _load() async {
+    try {
+      return ImageInfo(image: await decodeImage());
+    } catch (_) {
+      // 失败的流不能留在缓存里，否则点重试仍会拿到上次的错误。
+      PaintingBinding.instance.imageCache.evict(this);
+      rethrow;
+    }
+  }
+
+  // 历史、图库和详情共用上限。快速滚动时不能为每张原图同时开一个 isolate。
+  static final _waiting = Queue<Completer<void>>();
+  static int _running = 0;
+
+  /// 图库网格自己管缓存和取消排队，直接用这里解码。调用方负责释放图片。
+  Future<ui.Image> decodeImage() async {
+    if (_running < 3) {
+      _running++;
+    } else {
+      final ready = Completer<void>();
+      _waiting.add(ready);
+      await ready.future;
+    }
+    try {
+      final pixels = await Isolate.run(_decodePixels);
+      return await pixels.toImage();
+    } finally {
+      if (_waiting.isEmpty) {
+        _running--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+
+  _DecodedPixels _decodePixels() {
+    final data = bytes ?? File(path!).readAsBytesSync();
+    final decoded = img.decodeImage(data, frame: 0);
+    if (decoded == null) throw const FormatException('读不了图片');
+    var source = decoded;
+    if ((source.exif.imageIfd.orientation ?? 1) != 1) source = img.bakeOrientation(source);
+    if (source.hasPalette || source.format != img.Format.uint8 || source.numChannels < 3) {
+      source = source.convert(format: img.Format.uint8, numChannels: 4);
+    }
+    // 先预乘再取区域平均，防止透明背景的颜色渗到轮廓里。
+    if (source.numChannels == 4) {
+      final rgba = source.toUint8List();
+      for (var i = 0; i < rgba.length; i += 4) {
+        final a = rgba[i + 3];
+        if (a == 255) continue;
+        for (var j = i; j < i + 3; j++) {
+          rgba[j] = (rgba[j] * a + 127) ~/ 255;
+        }
+      }
+    }
+    final scale = math.min(
+      (width ?? source.width) / source.width,
+      (height ?? source.height) / source.height,
+    );
+    if (scale < 1) {
+      source = img.copyResize(
+        source,
+        width: math.max(1, (source.width * scale).round()),
+        height: math.max(1, (source.height * scale).round()),
+        interpolation: img.Interpolation.average,
+      );
+    }
+    return _DecodedPixels(
+      source.getBytes(order: img.ChannelOrder.rgba),
+      source.width,
+      source.height,
+    );
+  }
+}
+
+class _DecodedPixels {
+  const _DecodedPixels(this.rgba, this.width, this.height);
+
+  final Uint8List rgba;
+  final int width;
+  final int height;
+
+  // Windows Impeller 的异步解码会在 IO 线程提交贴图。直接把已解码的
+  // 像素交给光栅线程，上传和绘制按同一线程的顺序执行，无需 GPU 回读。
+  Future<ui.Image> toImage() async {
+    // 这个同步入口只在 Impeller 上可用，Skia（包括 flutter test）走下面的原始像素入口。
+    if (Platform.isWindows && ui.ImageFilter.isShaderFilterSupported) {
+      return ui.decodeImageFromPixelsSync(rgba, width, height, ui.PixelFormat.rgba8888);
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
+    final descriptor = ui.ImageDescriptor.raw(
+      buffer,
+      width: width,
+      height: height,
+      pixelFormat: ui.PixelFormat.rgba8888,
+    );
+    try {
+      final codec = await descriptor.instantiateCodec();
+      try {
+        return (await codec.getNextFrame()).image;
+      } finally {
+        codec.dispose();
+      }
+    } finally {
+      descriptor.dispose();
+      buffer.dispose();
+    }
+  }
+}
