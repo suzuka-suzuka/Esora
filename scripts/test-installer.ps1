@@ -1,0 +1,58 @@
+#requires -Version 7.2
+param([Parameter(Mandatory)][string]$Installer)
+
+$ErrorActionPreference = 'Stop'
+$setup = Get-Item -LiteralPath $Installer
+$zip = $setup.FullName -replace '-setup\.exe$', '.zip'
+$signer = (Get-AuthenticodeSignature $setup.FullName).SignerCertificate
+if (!$signer -or !(Test-Path -LiteralPath $zip)) { throw 'Missing signer or matching ZIP' }
+
+# 安装和卸载都会写当前用户的卸载记录，不干扰已安装的副本。
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{85524E41-B348-4429-8C77-91C3E667DF09}_is1'
+if (Test-Path -LiteralPath $key) { throw 'Esora is already installed for this user' }
+$id = "Esora test $([guid]::NewGuid())"
+$dir = Join-Path ([IO.Path]::GetTempPath()) $id
+$group = Join-Path ([Environment]::GetFolderPath('Programs')) 'Esora'
+if (Test-Path -LiteralPath "$group\絵空 Esora.lnk") { throw 'Existing Esora shortcut' }
+$flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+$log = Join-Path (Split-Path $PSScriptRoot) 'build/installer-test.log'
+$installFlags = $flags + @('/MERGETASKS="!desktopicon"', ('/DIR="' + $dir + '"'), ('/LOG="' + $log + '"'))
+$uninstaller = "$dir\unins000.exe"
+try {
+    foreach ($pass in 1, 2) {
+        $p = Start-Process -FilePath $setup.FullName -ArgumentList $installFlags -WindowStyle Hidden -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "Install exited with $($p.ExitCode)" }
+        if (!(Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath "$group\絵空 Esora.lnk")) {
+            Get-Content -LiteralPath $log -Tail 32
+            throw "Missing uninstall registration or shortcut: $key, $group"
+        }
+        foreach ($path in "$dir\esora.exe", $uninstaller) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            if ($sig.SignerCertificate.Thumbprint -ne $signer.Thumbprint -or $sig.Status -eq 'HashMismatch') {
+                throw "Unexpected signature on $path"
+            }
+        }
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            foreach ($entry in $archive.Entries) {
+                if (!$entry.Name) { continue }
+                $stream = $entry.Open()
+                try { $expected = (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
+                if ((Get-FileHash -LiteralPath (Join-Path $dir $entry.FullName)).Hash -ne $expected) {
+                    throw "Content mismatch: $($entry.FullName)"
+                }
+            }
+            Write-Host "Install pass $pass verified $($archive.Entries.Count) entries and signed executables"
+        } finally { $archive.Dispose() }
+        if ($pass -eq 1) { Set-Content -LiteralPath "$dir\LICENSE" -Value 'test replacement' }
+    }
+} finally {
+    if (Test-Path -LiteralPath $uninstaller) {
+        $p = Start-Process -FilePath $uninstaller -ArgumentList $flags -WindowStyle Hidden -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "Uninstall exited with $($p.ExitCode)" }
+    }
+}
+if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath "$group\絵空 Esora.lnk")) {
+    throw 'Incomplete uninstall'
+}
+Write-Host 'Uninstall verified'

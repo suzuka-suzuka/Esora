@@ -1,0 +1,88 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - '.github/workflows/windows-release.yml'
+      - 'installer/**'
+      - 'scripts/release.ps1'
+      - 'scripts/test-installer.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    outputs:
+      commit: ${{ steps.verify.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - name: Analyze, test, build and sign
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME }
+          ./scripts/release.ps1 -Tag $tag
+      - name: Verify installation, upgrade and uninstall
+        id: verify
+        shell: pwsh
+        run: |
+          $setup = Get-Item build/dist/*/*-setup.exe
+          ./scripts/test-installer.ps1 -Installer $setup.FullName
+          "folder=$($setup.Directory.FullName)" >> $env:GITHUB_OUTPUT
+          "commit=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: ${{ steps.verify.outputs.folder }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+          path: dist
+      - name: Publish verified assets for a new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          base="Esora-$tag-windows-x64"
+          sha256sum --check SHA256SUMS.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$BUILT_COMMIT"
+          cat > notes.md <<EOF
+          ## 下载与安装
+
+          适用于 Windows 10 / 11 x64。
+
+          - **安装版** [${base}-setup.exe](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/${base}-setup.exe) 支持覆盖安装，卸载时保留设置和图库。
+          - **免安装版** [${base}.zip](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/${base}.zip) 请完整解压后运行 esora.exe。
+
+          本次构建使用临时自签名证书，Windows 可能显示“未知发布者”。请通过 SHA256SUMS.txt 核对下载文件。
+
+          EOF
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "絵空 Esora $tag" --generate-notes --notes-file notes.md \
+            "${base}-setup.exe" "${base}.zip" SHA256SUMS.txt

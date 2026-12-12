@@ -1,6 +1,9 @@
 # Miscellaneous
 /.mcp.json
 /docs/PLAN.md
+*.pfx
+*.p12
+*.key
 *.class
 *.log
 *.pyc

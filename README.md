@@ -20,10 +20,12 @@ Windows 10 或 Windows 11，64 位。
 
 ## 安装
 
-1. 在 [GitHub Releases](https://github.com/suzuka-suzuka/Esora/releases/latest) 下载文件名以 `-windows-x64.zip` 结尾的压缩包，解压到任意文件夹。
-2. 双击里面的 `esora.exe`。
+在 [GitHub Releases](https://github.com/suzuka-suzuka/Esora/releases/latest) 选择一个版本下载。
 
-整个文件夹要放在一起，不能只拷走 `esora.exe`。没有安装程序，卸载就是删掉这个文件夹（你的图和设置在别处，见下面「文件放在哪」）。
+- **安装版（推荐）** 下载 `-windows-x64-setup.exe`，按中文向导安装。默认装到当前用户的 `%LOCALAPPDATA%\Programs\Esora`，无需管理员权限。更新时先关闭 Esora，再运行新版安装包。可以在 Windows 的「已安装的应用」中卸载。
+- **免安装版** 下载 `-windows-x64.zip`，完整解压后双击 `esora.exe`。保留同目录的 DLL 和 `data` 文件夹。卸载时删除解压目录即可。
+
+两种版本共用当前 Windows 账户的设置和图库。卸载安装版会保留这些数据。安装程序使用自签名证书，Windows 可能显示「未知发布者」。请从本仓库下载，并用发布页的 `SHA256SUMS.txt` 核对文件。
 
 ## 第一次使用
 
@@ -68,13 +70,19 @@ flutter test
 flutter run -d windows
 ```
 
-打包发布版：
+在已配置 Flutter Windows 开发环境和 Windows SDK 签名工具的机器上，用 PowerShell 7.2 或以上版本打包。
 
 ```powershell
-flutter build windows --release
+./scripts/release.ps1
 ```
 
-输出在 `build\windows\x64\runner\Release\`，把这个文件夹整个打成 zip 就是发布包（VC++ 运行库已经自动带上了）。
+脚本检查依赖锁、运行静态分析和测试、编译 Windows x64 程序，并在 `build/dist/v版本号/` 生成安装包、免安装包和 SHA-256 校验文件。首次打包会下载并核验 Inno Setup 7.1.1，放在 `build/tools/`。使用 `-PackageOnly` 可直接打包已编译的 Release 目录。
+
+## 发布新版
+
+同步修改 `pubspec.yaml` 的版本和构建号、`lib/app/version.dart` 的版本，提交后推送匹配的 `v主版本.次版本.修订号` 标签。[Windows release 工作流](https://github.com/suzuka-suzuka/Esora/actions/workflows/windows-release.yml) 会构建安装版和免安装版，验证安装、覆盖安装与卸载，通过后创建 GitHub Release。手动运行工作流或向 main 推送打包脚本变更只会构建和验证，不会发布。
+
+本机打包会在当前用户的个人证书库创建并复用不可导出的自签名证书。GitHub 托管构建每次生成独立的临时证书，指纹随构建变化。两者都不会修改系统信任设置。
 
 ## 许可证
 
