@@ -23,7 +23,7 @@ Windows 10 或 Windows 11，64 位。
 在 [GitHub Releases](https://github.com/suzuka-suzuka/Esora/releases/latest) 选择一个版本下载。
 
 - **安装版（推荐）** 下载 `-windows-x64-setup.exe`，按中文向导安装。默认装到当前用户的 `%LOCALAPPDATA%\Programs\Esora`，无需管理员权限。更新时先关闭 Esora，再运行新版安装包。可以在 Windows 的「已安装的应用」中卸载。
-- **免安装版** 下载 `-windows-x64.zip`，完整解压后双击 `esora.exe`。保留同目录的 DLL 和 `data` 文件夹。卸载时删除解压目录即可。
+- **免安装版** 点击发布说明中的「免安装版」下载 ZIP，完整解压后双击 `esora.exe`。保留同目录的 DLL 和 `data` 文件夹。卸载时删除解压目录即可。
 
 两种版本共用当前 Windows 账户的设置和图库。卸载安装版会保留这些数据。安装程序使用自签名证书，Windows 可能显示「未知发布者」。请从本仓库下载，并用发布页的 `SHA256SUMS.txt` 核对文件。
 
