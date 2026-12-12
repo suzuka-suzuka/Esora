@@ -80,8 +80,12 @@ Write-Host "Signer $($cert.Subject) SHA-256 $($cert.GetCertHashString('SHA256'))
 
 # 在单独的目录签名，保留 Flutter 原始构建结果。
 $bundle = (New-Item -ItemType Directory -Path "build/bundle-$([guid]::NewGuid())").FullName
-foreach ($name in 'esora.exe', 'data', 'LICENSE', 'licenses', 'native_assets.json') {
+foreach ($name in 'esora.exe', 'data', 'LICENSE', 'licenses') {
     Copy-Item -LiteralPath "$release/$name" -Destination $bundle -Recurse
+}
+# 部分 Flutter 构建只把原生资源清单写到 data/flutter_assets 里。
+if (Test-Path -LiteralPath "$release/native_assets.json") {
+    Copy-Item -LiteralPath "$release/native_assets.json" -Destination $bundle
 }
 Copy-Item "$release/*.dll" -Destination $bundle
 foreach ($name in 'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/NOTICES.Z', 'flutter_windows.dll',
