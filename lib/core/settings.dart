@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/generation.dart';
@@ -149,12 +150,18 @@ class CanvasPrefs {
   }
 }
 
+@visibleForTesting
+bool? debugSupportsSystemProxy;
+
+/// Android 没有接入系统代理设置，手机和平板都只提供手动代理。
+bool get supportsSystemProxy => debugSupportsSystemProxy ?? !Platform.isAndroid;
+
 /// 需要记住的东西：连接信息、上次用的生成参数和几个开关。
 class AppSettings {
   AppSettings({
     this.baseUrl = '',
     this.apiKey = '',
-    this.proxyMode = ProxyMode.system,
+    ProxyMode proxyMode = ProxyMode.system,
     this.proxyAddress = '',
     this.autoCheckUpdates = true,
     this.skippedUpdate = '',
@@ -201,7 +208,10 @@ class AppSettings {
     List<String>? galleryFolders,
     this.galleryThumbSize = 160,
     this.galleryNewestFirst = true,
-  }) : galleryFavorites = galleryFavorites ?? {},
+  }) : proxyMode = !supportsSystemProxy && proxyMode == ProxyMode.system
+           ? ProxyMode.none
+           : proxyMode,
+       galleryFavorites = galleryFavorites ?? {},
        galleryFolders = galleryFolders ?? [],
        maskPrefs = maskPrefs ?? MaskPrefs(),
        modelParams = modelParams ?? {},
@@ -222,7 +232,7 @@ class AppSettings {
   /// 只在这次运行里有用，不存。
   bool apiKeyUnreadable = false;
 
-  /// 联网走不走代理：跟随系统（默认）、不用、或者用 [proxyAddress]。
+  /// Android 默认关闭代理，旧设置中的「跟随系统」也按关闭处理，保留手动地址。
   ProxyMode proxyMode;
 
   /// 手动设置的 HTTP 代理，例如 `127.0.0.1:7890`。

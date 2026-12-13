@@ -2252,7 +2252,12 @@ class _CanvasEditorState extends State<CanvasEditor> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!minimal) Padding(padding: const EdgeInsets.all(6), child: _topBar()),
+            if (!minimal)
+              Container(
+                color: touchOnly ? Palette.panel : null,
+                padding: const EdgeInsets.all(6),
+                child: _topBar(),
+              ),
             Expanded(
               key: const ValueKey('canvas-workspace'),
               child: Flex(

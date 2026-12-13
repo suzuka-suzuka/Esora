@@ -109,6 +109,7 @@ class _GalleryViewerState extends State<GalleryViewer> {
                       children: [
                         Container(
                           height: 44,
+                          color: touchOnly ? Palette.panel : null,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Row(
                             children: [

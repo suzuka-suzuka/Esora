@@ -818,8 +818,9 @@ class _Toolbar extends StatelessWidget {
     final g = gallery;
     return Container(
       padding: compact ? const EdgeInsets.all(6) : const EdgeInsets.fromLTRB(16, 10, 12, 10),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Palette.border)),
+      decoration: BoxDecoration(
+        color: touchOnly ? Palette.panel : null,
+        border: const Border(bottom: BorderSide(color: Palette.border)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {

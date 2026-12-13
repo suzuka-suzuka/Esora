@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/nai_client.dart' show AccountInfo;
 import 'package:esora/app/app.dart';
+import 'package:esora/app/palette.dart';
 import 'package:esora/app/shell.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
@@ -17,6 +18,8 @@ import 'package:esora/features/generate/history_panel.dart';
 import 'package:esora/features/generate/mobile_layout.dart';
 import 'package:esora/features/generate/touch_preview.dart';
 import 'package:esora/features/generate/widgets.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart' show SystemChrome;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -114,6 +117,72 @@ void main() {
     c.select(c.history.last);
     await t.pumpAndSettle();
   }
+
+  testWidgets('手机状态栏和各页顶栏同色，底部手势区保留原色', (t) async {
+    const padding = FakeViewPadding(top: 28, bottom: 16);
+    t.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(360, 740)
+      ..viewPadding = padding
+      ..padding = padding;
+    addTearDown(t.view.reset);
+    final folder = Directory('${temp.path}/images')..createSync();
+    final bytes = await t.runAsync(() => solidPng(64, 96));
+    File('${folder.path}/example.png').writeAsBytesSync(bytes!);
+    final screen = GlobalKey();
+    await t.pumpWidget(
+      RepaintBoundary(
+        key: screen,
+        child: EsoraApp(
+          settings: AppSettings(),
+          settingsStore: _MemorySettingsStore(temp),
+          imageStore: ImageStore(folder),
+        ),
+      ),
+    );
+    await settle(t);
+    final content = t.getRect(find.byType(AppShell));
+    final boundary = t.renderObject<RenderRepaintBoundary>(find.byKey(screen));
+    Future<void> checkColors() async {
+      expect(SystemChrome.latestStyle?.statusBarColor, Colors.transparent);
+      expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.light);
+      expect(SystemChrome.latestStyle?.systemStatusBarContrastEnforced, isFalse);
+      final pixels = await t.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = (await image.toByteData())!;
+        final width = image.width;
+        image.dispose();
+        // 在左边空白处取色，避开菜单按钮。Windows 测试宿主还有一层标题栏。
+        Color pixel(int y) {
+          final offset = (y * width + 2) * 4;
+          return Color(0xff000000 | (data.getUint32(offset) >> 8));
+        }
+
+        final top = content.top.round();
+        return [pixel(top - 14), pixel(top - 1), pixel(top + 2), pixel(content.bottom.round() + 2)];
+      });
+      expect(pixels, [Palette.panel, Palette.panel, Palette.panel, Palette.inset]);
+    }
+
+    await checkColors();
+    for (final entry in [find.byTooltip('导演工具'), find.text('新建画布')]) {
+      await t.tap(entry);
+      await settle(t);
+      await checkColors();
+      await back(t);
+    }
+    for (final page in ['应用设置', '图库']) {
+      await tap(t, find.byTooltip('菜单'));
+      await t.tap(find.descendant(of: find.byType(Drawer), matching: find.text(page)));
+      await settle(t);
+      await checkColors();
+    }
+    await t.tap(find.byType(ThumbImage).first);
+    await settle(t);
+    expect(find.byTooltip('显示参数'), findsOneWidget);
+    await checkColors();
+    await finish(t);
+  });
 
   testWidgets('左上角导航统一，关闭抽屉、切换主页面都保留当前图', (t) async {
     await start(t);
@@ -598,6 +667,39 @@ void main() {
     expect(c.baseImage!.hasMask, isTrue);
     expect(c.baseImage!.bytes, isNot(same(source)));
     expect(find.text('编辑蒙版').hitTestable(), findsOneWidget);
+    await finish(t);
+  });
+
+  testWidgets('安卓连接页只提供手动代理开关，地址独占一行，关闭后再开启保留地址', (t) async {
+    debugSupportsSystemProxy = false;
+    addTearDown(() => debugSupportsSystemProxy = null);
+    await start(t, size: const Size(320, 640));
+    await tap(t, find.text('连接绘图服务'));
+    final toggle = find.text('手动设置代理');
+    final fields = find.byType(TextField);
+    expect(find.text('跟随系统'), findsNothing);
+    expect(find.textContaining('Wi-Fi 代理'), findsOneWidget);
+    expect(c.settings.proxyMode, ProxyMode.none);
+    expect(fields, findsNWidgets(2));
+
+    await tap(t, toggle);
+    expect(c.settings.proxyMode, ProxyMode.manual);
+    expect(fields, findsNWidgets(3));
+    expect(t.getSize(fields.last).width, t.getSize(fields.first).width);
+    await t.enterText(fields.last, 'socks5://127.0.0.1:7891');
+    await t.pumpAndSettle();
+    expect(find.textContaining('不支持 SOCKS 代理'), findsOneWidget);
+    await t.enterText(fields.last, ' 127.0.0.1:7890 ');
+    await t.pumpAndSettle();
+    expect(find.textContaining('不支持 SOCKS 代理'), findsNothing);
+    expect(c.settings.proxyAddress, '127.0.0.1:7890');
+
+    await tap(t, toggle);
+    expect(c.settings.proxyMode, ProxyMode.none);
+    expect(fields, findsNWidgets(2));
+    await tap(t, toggle);
+    expect(c.settings.proxyMode, ProxyMode.manual);
+    expect(t.widget<TextField>(fields.last).controller!.text.trim(), '127.0.0.1:7890');
     await finish(t);
   });
 

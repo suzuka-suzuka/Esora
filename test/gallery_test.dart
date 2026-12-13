@@ -563,6 +563,7 @@ void main() {
       await tester.tap(find.text('不使用代理').last);
       await tester.pumpAndSettle();
       expect(settings.proxyMode, ProxyMode.none);
+      expect(find.textContaining('连接成功'), findsNothing);
       expect(find.text('所有请求直接连接，不走代理'), findsOneWidget);
       // 切走再切回来，填过的地址还在。
       expect(settings.proxyAddress, '127.0.0.1:7890');

@@ -42,7 +42,7 @@ class ProxyServer {
     if (scheme != null) {
       final name = scheme.group(1)!.toLowerCase();
       if (name.startsWith('socks')) {
-        throw const FormatException('不支持 SOCKS 代理，请填 HTTP 代理的端口（Clash、v2rayN 的混合端口也行）');
+        throw const FormatException('不支持 SOCKS 代理，请改用 HTTP 端口或混合端口');
       }
       if (name != 'http') throw const FormatException('只支持 HTTP 代理（http:// 开头或不写）');
       value = value.substring(scheme.end);

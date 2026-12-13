@@ -73,6 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
   var _section = SettingsSection.connection;
   bool _showKey = false;
   bool _testing = false;
+  int _connectionRevision = 0;
   String? _testMessage;
   bool _testOk = false;
 
@@ -115,22 +116,24 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.onChanged();
   }
 
-  void _applyConnection() {
-    if (_s.apiKeyUnreadable && _apiKey.text.trim().isNotEmpty) {
-      setState(() => _s.apiKeyUnreadable = false);
-    }
-    _s
-      ..baseUrl = _baseUrl.text.trim()
-      ..apiKey = _apiKey.text.trim();
-    widget.onChanged();
+  void _applyConnection([ProxyMode? mode]) {
+    _set(() {
+      _s
+        ..baseUrl = _baseUrl.text.trim()
+        ..apiKey = _apiKey.text.trim()
+        ..proxyAddress = _proxy.text.trim();
+      if (mode != null) _s.proxyMode = mode;
+      if (_s.apiKey.isNotEmpty) _s.apiKeyUnreadable = false;
+      // 改过连接设置后，之前的测试结果（包括还没返回的）就不再适用。
+      _connectionRevision++;
+      _testMessage = null;
+    });
   }
 
   Future<void> _test() async {
     _applyConnection();
-    setState(() {
-      _testing = true;
-      _testMessage = null;
-    });
+    final revision = _connectionRevision;
+    setState(() => _testing = true);
     NaiClient? client;
     String message;
     var ok = false;
@@ -149,7 +152,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _testing = false;
       _testOk = ok;
-      _testMessage = message;
+      _testMessage = revision == _connectionRevision ? message : null;
     });
   }
 
@@ -343,16 +346,43 @@ class _SettingsPageState extends State<SettingsPage> {
     ],
   };
 
-  /// 代理：跟随系统 / 不使用 / 手动填地址，下面一行说明现在实际怎么连。
-  List<Widget> _proxySetting() {
-    final mode = _s.proxyMode;
+  Widget _proxyAddressField() {
     String? problem;
-    if (mode == ProxyMode.manual) {
+    if (_s.proxyAddress.isNotEmpty) {
       try {
         ProxyServer.parse(_s.proxyAddress);
       } on FormatException catch (e) {
         problem = e.message;
       }
+    }
+    return TextField(
+      controller: _proxy,
+      keyboardType: TextInputType.url,
+      autocorrect: false,
+      enableSuggestions: false,
+      decoration: InputDecoration(hintText: '127.0.0.1:7890', errorText: problem, errorMaxLines: 3),
+      onChanged: (_) => _applyConnection(),
+    );
+  }
+
+  List<Widget> _proxySetting() {
+    final mode = _s.proxyMode;
+    if (!supportsSystemProxy) {
+      final manual = mode == ProxyMode.manual;
+      return [
+        _SwitchRow(
+          title: '手动设置代理',
+          subtitle: manual ? '填写 HTTP 代理地址和端口，也可以用混合端口' : '使用手机当前网络，不会自动读取 Wi-Fi 代理',
+          value: manual,
+          onChanged: (v) => _applyConnection(v ? ProxyMode.manual : ProxyMode.none),
+        ),
+        if (manual) ...[
+          const SizedBox(height: 10),
+          _proxyAddressField(),
+          const SizedBox(height: 4),
+          const HintText('需要认证时，填写 http://用户名:密码@主机:端口', color: Palette.faint),
+        ],
+      ];
     }
     return [
       const _FieldTitle('代理'),
@@ -364,21 +394,11 @@ class _SettingsPageState extends State<SettingsPage> {
             items: ProxyMode.values,
             itemLabel: (m) => m.label,
             height: 38,
-            onSelected: (m) => _set(() => _s.proxyMode = m),
+            onSelected: _applyConnection,
           ),
           if (mode == ProxyMode.manual) ...[
             const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _proxy,
-                decoration: InputDecoration(
-                  hintText: '127.0.0.1:7890',
-                  // 刚切到手动、还没填时不标红。
-                  errorText: problem == null || _s.proxyAddress.trim().isEmpty ? null : problem,
-                ),
-                onChanged: (v) => _set(() => _s.proxyAddress = v.trim()),
-              ),
-            ),
+            Expanded(child: _proxyAddressField()),
           ],
         ],
       ),

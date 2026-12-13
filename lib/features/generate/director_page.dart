@@ -807,8 +807,9 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    return Container(
       height: compact ? 52 : 61,
+      color: touchOnly ? Palette.panel : null,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
         child: Row(

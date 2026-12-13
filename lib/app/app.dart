@@ -48,6 +48,7 @@ class EsoraApp extends StatelessWidget {
         value: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.light,
+          systemStatusBarContrastEnforced: false,
           statusBarBrightness: Brightness.dark,
           systemNavigationBarColor: Colors.transparent,
           systemNavigationBarIconBrightness: Brightness.light,
@@ -55,8 +56,17 @@ class EsoraApp extends StatelessWidget {
         ),
         child: WindowFrame(
           child: ColoredBox(
-            color: Palette.inset,
-            child: SafeArea(child: child ?? const SizedBox.shrink()),
+            // 透明状态栏下延续顶栏底色，侧边和底部手势区仍用原来的深色。
+            color: Palette.panel,
+            child: SafeArea(
+              left: false,
+              right: false,
+              bottom: false,
+              child: ColoredBox(
+                color: Palette.inset,
+                child: SafeArea(top: false, child: child ?? const SizedBox.shrink()),
+              ),
+            ),
           ),
         ),
       ),
