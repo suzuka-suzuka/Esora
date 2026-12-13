@@ -1,7 +1,7 @@
 name: esora
 description: "Esora（絵空）：NovelAI 第三方绘图客户端"
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ^3.14.0

@@ -1,8 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 
+import '../api/app_updates.dart';
 import '../core/android_bridge.dart';
+import '../core/app_updater.dart';
 import '../core/image_store.dart';
 import '../core/settings.dart';
 import '../core/vibe_cache.dart';
@@ -13,6 +16,7 @@ import '../features/gallery/gallery_page.dart';
 import '../features/generate/generate_controller.dart';
 import '../features/generate/generate_page.dart';
 import '../features/settings/settings_page.dart';
+import '../features/settings/update_dialog.dart';
 import 'app_menu.dart';
 import 'palette.dart';
 import 'phone_layout.dart';
@@ -35,6 +39,7 @@ class AppShell extends StatefulWidget {
     this.vibeStore,
     this.historyStore,
     this.galleryStore,
+    this.updater,
   });
 
   final AppSettings settings;
@@ -45,12 +50,14 @@ class AppShell extends StatefulWidget {
   final VibeStore? vibeStore;
   final HistoryStore? historyStore;
   final GalleryStore? galleryStore;
+  final AppUpdater? updater;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
 class _AppShellState extends State<AppShell> {
+  late final _updater = widget.updater ?? AppUpdater(widget.settings);
   late final _controller = GenerateController(
     settings: widget.settings,
     settingsStore: widget.settingsStore,
@@ -89,11 +96,64 @@ class _AppShellState extends State<AppShell> {
     _controller.favorites = _gallery;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_gallery.loaded) _gallery.refresh();
+      if (mounted && (kReleaseMode || widget.updater != null)) {
+        _updater.clearOldPackages();
+        if (widget.settings.autoCheckUpdates) _checkOnLaunch();
+      }
     });
+  }
+
+  Future<void> _checkOnLaunch() async {
+    final AppUpdate? update;
+    try {
+      update = await _updater.check();
+    } on Exception {
+      // 启动时离线或 GitHub 限流都不打扰绘图，手动检查会显示错误。
+      return;
+    }
+    if (!mounted ||
+        update == null ||
+        !widget.settings.autoCheckUpdates ||
+        update.tag == widget.settings.skippedUpdate ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Esora ${update.tag} 可用'),
+        duration: const Duration(seconds: 12),
+        persist: false,
+        action: SnackBarAction(label: '查看更新', onPressed: () => _showUpdate(update)),
+      ),
+    );
+  }
+
+  void _showUpdate([AppUpdate? available]) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => UpdateDialog(
+        updater: _updater,
+        available: available,
+        onSkip: (tag) {
+          widget.settings.skippedUpdate = tag;
+          _controller.settingsChanged();
+        },
+        beforeInstall: () async {
+          if (_controller.busy || _controller.runningBatches) {
+            throw const UpdateException('还有生成任务，请等任务结束后再安装');
+          }
+          await _controller.flush();
+          await widget.settingsStore.save(widget.settings);
+        },
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _updater.cancel();
     _gallery.dispose();
     _controller.dispose();
     super.dispose();
@@ -176,6 +236,7 @@ class _AppShellState extends State<AppShell> {
         onChanged: _controller.settingsChanged,
         clientFactory: widget.clientFactory,
         back: _settingsBack,
+        onCheckUpdates: _showUpdate,
       ),
     };
     return Offstage(

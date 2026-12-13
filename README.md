@@ -25,16 +25,27 @@ NovelAI 第三方绘图客户端，支持 Windows 和 Android，使用简体中�
 
 ### Windows
 
-- **安装版（推荐）** 下载 `-windows-x64-setup.exe`，按中文向导安装。默认装到当前用户的 `%LOCALAPPDATA%\Programs\Esora`，无需管理员权限。更新时先关闭 Esora，再运行新版安装包。可以在 Windows 的「已安装的应用」中卸载。
+- **安装版（推荐）** 下载 `-windows-x64-setup.exe`，按中文向导安装。默认装到当前用户的 `%LOCALAPPDATA%\Programs\Esora`，无需管理员权限。可以在 Windows 的「已安装的应用」中卸载。
 - **免安装版** 点击发布说明中的「免安装版」下载 ZIP，完整解压后双击 `esora.exe`。保留同目录的 DLL 和 `data` 文件夹。卸载时删除解压目录即可。
 
 两种版本共用当前 Windows 账户的设置和图库。卸载安装版会保留这些数据。安装程序使用自签名证书，Windows 可能显示「未知发布者」。请从本仓库下载，并用发布页的 `SHA256SUMS.txt` 核对文件。
 
 ### Android
 
-下载以 `-android.apk` 结尾的安装包，在手机上打开安装。后续更新直接安装新版 APK 即可。卸载会清除应用设置，重装后需要重新填写密钥。
+大多数手机可以下载 `-android-arm64-v8a.apk`，不确定架构时选 `-android.apk` 通用版。只需安装一个。卸载会清除应用设置，重装后需要重新填写密钥。
 
 点左上角菜单可以切换生成页、图库和设置。点预览图打开大图，双指缩放，长按历史图片可以选择复用的参数。
+
+## 自动更新
+
+正式版启动后会在后台检查 [GitHub 上的最新正式版](https://github.com/suzuka-suzuka/Esora/releases/latest)。点「查看更新」可以查看改动、下载大小，也可以跳过这次更新。在「设置 → 关于」可以关闭启动检查或随时手动检查，包括已经跳过的版本。检查和下载沿用「连接」中的代理设置，不会把绘图服务的地址、密钥或提示词发给 GitHub。
+
+点「下载更新」后才会下载，中途可以取消。Esora 会核对文件大小和 GitHub 提供的 SHA-256。生成任务和批量任务结束后，保存好正在编辑的内容，再确认安装。
+
+- **Windows** 点「安装并重启」后自动关闭 Esora，在原目录更新并重新打开。免安装版也用同一个更新程序，只替换该目录内的程序文件，保留免安装方式。
+- **Android** 优先下载与当前架构匹配的 APK，缺少对应包时选通用版。点「安装更新」后按系统提示确认。首次使用可能需要在系统设置中允许 Esora 安装应用，返回后再点一次「安装更新」。
+
+v0.2.0 及更早版本需要先手动更新一次。Windows 安装版先退出再运行新版安装包，免安装版完整解压新版 ZIP，Android 直接覆盖安装同签名的新版 APK，无需卸载。
 
 ## 第一次使用
 
@@ -71,7 +82,6 @@ Windows 版使用 DPAPI，Android 版使用 Android Keystore，保存时会加�
 - 目前只提供简体中文界面。Android 版暂不支持向图库添加自选文件夹。
 - 存图文件夹的位置还不能改。
 - 官方账号只能用持久令牌，不支持用邮箱和密码登录。
-- 没有自动更新，新版本要自己下载。
 
 ## 开发
 
@@ -103,7 +113,12 @@ flutter build apk --release
 
 本机打包会在当前用户的个人证书库创建并复用不可导出的自签名证书。GitHub 托管构建每次生成独立的临时证书，指纹随构建变化。两者都不会修改系统信任设置。
 
-Android APK 需要在配置好正式签名的机器上单独构建。用 Android SDK 的 `apksigner verify --print-certs` 复核签名后，将 `build/app/outputs/flutter-apk/app-release.apk` 改名为 `Esora-v版本号-android.apk`，附到同版本 Release 并注明 SHA-256。不要上传签名配置或密钥文件。
+Android APK 需要在配置好正式签名的机器上单独构建。用 `flutter build apk --release` 构建通用包，用 `flutter build apk --release --split-per-abi` 构建分架构包。每次发布都要递增构建号，四个包使用同一构建号、包名和签名。用 Android SDK 的 `apksigner verify --print-certs` 复核签名后，将 `build/app/outputs/flutter-apk/` 中的安装包按下列文件名附到同版本 Release，并注明 SHA-256。不要上传签名配置或密钥文件。
+
+- 通用包用 `Esora-v版本号-android.apk`。
+- 分架构包用 `Esora-v版本号-android-arm64-v8a.apk`、`Esora-v版本号-android-armeabi-v7a.apk`、`Esora-v版本号-android-x86_64.apk`。
+
+客户端按标签和文件名匹配更新，使用 GitHub Release 资产的 `digest` 校验。Android 包尚未上传时手机不会提示安装 Windows 版本。发布说明中的「## 本次更新」一节会显示在更新对话框里。
 
 ## 许可证
 

@@ -48,11 +48,13 @@ class SettingsPage extends StatefulWidget {
     required this.onChanged,
     this.clientFactory = defaultClientFactory,
     this.back,
+    this.onCheckUpdates,
   });
 
   final AppSettings settings;
   final ImageStore imageStore;
   final VoidCallback onChanged;
+  final VoidCallback? onCheckUpdates;
 
   /// 外壳把返回键先交给这一页（手机上从某一类回到分类列表）。
   final SettingsBack? back;
@@ -332,7 +334,13 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     ],
-    SettingsSection.about => [const _About()],
+    SettingsSection.about => [
+      _About(
+        autoCheck: _s.autoCheckUpdates,
+        onAutoCheck: (value) => _set(() => _s.autoCheckUpdates = value),
+        onCheck: widget.onCheckUpdates,
+      ),
+    ],
   };
 
   /// 代理：跟随系统 / 不使用 / 手动填地址，下面一行说明现在实际怎么连。
@@ -874,17 +882,28 @@ class _FilenameTemplateSettingState extends State<_FilenameTemplateSetting> {
 
 /// 「关于」：名字、版本、设置和数据放在哪、错误日志。
 class _About extends StatelessWidget {
-  const _About();
+  const _About({required this.autoCheck, required this.onAutoCheck, required this.onCheck});
+
+  final bool autoCheck;
+  final ValueChanged<bool> onAutoCheck;
+  final VoidCallback? onCheck;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('絵空 Esora $appVersion', style: TextStyle(fontSize: 15)),
-        const SizedBox(height: 4),
-        const HintText('NovelAI 第三方绘图客户端', color: Palette.faint),
-        const SizedBox(height: 16),
+        _SettingRow(
+          title: '絵空 Esora $appVersion',
+          subtitle: 'NovelAI 第三方绘图客户端',
+          trailing: OutlinedButton(onPressed: onCheck, child: const Text('检查更新')),
+        ),
+        _SwitchRow(
+          title: '启动时自动检查更新',
+          subtitle: '从 GitHub 检查正式版，有新版本时提醒，确认后才下载',
+          value: autoCheck,
+          onChanged: onAutoCheck,
+        ),
         FutureBuilder(
           future: getApplicationSupportDirectory(),
           builder: (context, snapshot) {

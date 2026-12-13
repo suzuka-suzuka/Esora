@@ -156,6 +156,8 @@ class AppSettings {
     this.apiKey = '',
     this.proxyMode = ProxyMode.system,
     this.proxyAddress = '',
+    this.autoCheckUpdates = true,
+    this.skippedUpdate = '',
     GenerationParams? params,
     this.streamPreview = true,
     this.tagSuggestions = true,
@@ -225,6 +227,10 @@ class AppSettings {
 
   /// 手动设置的 HTTP 代理，例如 `127.0.0.1:7890`。
   String proxyAddress;
+
+  /// 只控制启动时的提醒。手动检查仍会显示跳过的版本。
+  bool autoCheckUpdates;
+  String skippedUpdate;
 
   GenerationParams params;
 
@@ -366,6 +372,8 @@ class AppSettings {
     'apiKey': apiKey,
     'proxyMode': proxyMode.name,
     'proxyAddress': proxyAddress,
+    'autoCheckUpdates': autoCheckUpdates,
+    'skippedUpdate': skippedUpdate,
     'params': params.toJson(),
     'streamPreview': streamPreview,
     'tagSuggestions': tagSuggestions,
@@ -424,6 +432,8 @@ class AppSettings {
       apiKey: json['apiKey'] is String ? json['apiKey'] as String : '',
       proxyMode: ProxyMode.values.asNameMap()[json['proxyMode']] ?? ProxyMode.system,
       proxyAddress: json['proxyAddress'] is String ? json['proxyAddress'] as String : '',
+      autoCheckUpdates: json['autoCheckUpdates'] != false,
+      skippedUpdate: json['skippedUpdate'] is String ? json['skippedUpdate'] as String : '',
       params: params is Map<String, Object?> ? GenerationParams.fromJson(params) : null,
       streamPreview: json['streamPreview'] != false,
       tagSuggestions: json['tagSuggestions'] != false,

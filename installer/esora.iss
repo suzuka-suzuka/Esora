@@ -26,6 +26,8 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
+Uninstallable=not PortableUpdate
+CreateUninstallRegKey=not PortableUpdate
 SignTool=esora
 SignedUninstaller=yes
 
@@ -39,8 +41,47 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\絵空 Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\絵空 Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\絵空 Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Check: not PortableUpdate
+Name: "{userdesktop}\絵空 Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not PortableUpdate
 
 [Run]
 Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,絵空 Esora}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RestartAfterUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:ESORAUPDATE|0}') = '1';
+end;
+
+function InitializeSetup: Boolean;
+var
+  Target: String;
+begin
+  Result := True;
+  if not IsUpdate then Exit;
+  Target := ExpandConstant('{param:DIR|}');
+  Result := (Target <> '') and FileExists(AddBackslash(Target) + 'esora.exe')
+    and FileExists(AddBackslash(Target) + 'data\app.so');
+  if not Result then
+    MsgBox('找不到要更新的 Esora，请手动运行安装程序。', mbError, MB_OK);
+end;
+
+// 只有从已登记的安装目录发起更新时才维护卸载信息和快捷方式。
+// 免安装版即使和安装版同时存在，也只替换自己的文件。
+function PortableUpdate: Boolean;
+var
+  Installed: String;
+begin
+  Result := IsUpdate;
+  if not Result then Exit;
+  if RegQueryStringValue(HKCU,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\{85524E41-B348-4429-8C77-91C3E667DF09}_is1',
+      'InstallLocation', Installed) then
+    Result := CompareText(AddBackslash(Installed), AddBackslash(ExpandConstant('{param:DIR|}'))) <> 0;
+end;
+
+function RestartAfterUpdate: Boolean;
+begin
+  Result := IsUpdate and (ExpandConstant('{param:ESORARESTART|0}') = '1');
+end;

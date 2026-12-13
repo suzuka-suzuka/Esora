@@ -18,9 +18,11 @@ $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
 $log = Join-Path (Split-Path $PSScriptRoot) 'build/installer-test.log'
 $installFlags = $flags + @('/MERGETASKS="!desktopicon"', ('/DIR="' + $dir + '"'), ('/LOG="' + $log + '"'))
 $uninstaller = "$dir\unins000.exe"
+$portable = "$dir portable"
 try {
     foreach ($pass in 1, 2) {
-        $p = Start-Process -FilePath $setup.FullName -ArgumentList $installFlags -WindowStyle Hidden -Wait -PassThru
+        $installArgs = if ($pass -eq 1) { $installFlags } else { $installFlags + '/ESORAUPDATE=1' }
+        $p = Start-Process -FilePath $setup.FullName -ArgumentList $installArgs -WindowStyle Hidden -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "Install exited with $($p.ExitCode)" }
         if (!(Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath "$group\絵空 Esora.lnk")) {
             Get-Content -LiteralPath $log -Tail 32
@@ -46,7 +48,22 @@ try {
         } finally { $archive.Dispose() }
         if ($pass -eq 1) { Set-Content -LiteralPath "$dir\LICENSE" -Value 'test replacement' }
     }
+    # 安装版和免安装版并存。更新后者不能转成安装版或改写前者的卸载位置。
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $portable)
+    Set-Content -LiteralPath "$portable\LICENSE" -Value 'test replacement'
+    $portableArgs = $flags + @('/ESORAUPDATE=1', ('"/DIR=' + $portable + '"'))
+    $p = Start-Process -FilePath $setup.FullName -ArgumentList $portableArgs -WindowStyle Hidden -Wait -PassThru
+    $registered = (Get-ItemProperty -LiteralPath $key).InstallLocation.TrimEnd('\')
+    if ($p.ExitCode -ne 0 -or $registered -ne $dir -or (Test-Path -LiteralPath "$portable\unins000.exe") -or
+        (Get-FileHash -LiteralPath "$portable\LICENSE").Hash -ne (Get-FileHash -LiteralPath "$dir\LICENSE").Hash) {
+        throw 'Portable update failed or changed the installed copy'
+    }
+    Write-Host 'Portable update verified'
 } finally {
+    if ((Test-Path -LiteralPath $portable) -and
+        (Resolve-Path -LiteralPath $portable).Path -eq (Join-Path ([IO.Path]::GetTempPath()) "$id portable")) {
+        Remove-Item -LiteralPath $portable -Recurse -Force
+    }
     if (Test-Path -LiteralPath $uninstaller) {
         $p = Start-Process -FilePath $uninstaller -ArgumentList $flags -WindowStyle Hidden -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "Uninstall exited with $($p.ExitCode)" }

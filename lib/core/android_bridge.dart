@@ -66,6 +66,12 @@ abstract final class AndroidBridge {
   /// 打开系统的分享面板。
   static Future<bool> share(String path) async => await _call<bool>('share', path) ?? false;
 
+  /// 校验 APK 并打开系统安装器。未授权时先打开此应用的安装来源设置。
+  static Future<String?> installUpdate(String path) => _call<String>('installUpdate', path);
+
+  static Future<bool> openReleases(String url) async =>
+      await _call<bool>('openReleases', url) ?? false;
+
   static Future<T?> _call<T>(String method, [Object? arguments]) async {
     try {
       return await _channel.invokeMethod<T>(method, arguments);

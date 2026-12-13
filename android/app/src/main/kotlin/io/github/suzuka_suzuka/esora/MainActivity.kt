@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -69,6 +70,10 @@ class MainActivity : FlutterActivity() {
                     "requestPhotoAccess" -> requestPhotoAccess(result)
                     "trash" -> trash(call.arguments as List<String>, result)
                     "share" -> share(call.arguments as String, result)
+                    "installUpdate" -> installUpdate(call.arguments as String, result)
+                    "openReleases" -> result.success(runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String)))
+                    }.isSuccess)
                     else -> result.notImplemented()
                 }
             }
@@ -82,6 +87,43 @@ class MainActivity : FlutterActivity() {
                 null
             }
             main.post { result.success(value) }
+        }
+    }
+
+    // 只把缓存中同包名、同签名且构建号更高的 APK 交给系统。安装仍需用户确认。
+    @Suppress("DEPRECATION")
+    private fun installUpdate(path: String, result: MethodChannel.Result) {
+        io.execute {
+            val apk = runCatching {
+                val file = File(path).canonicalFile
+                require(file.parentFile == File(cacheDir, "esora-updates").canonicalFile &&
+                    file.extension == "apk")
+                val flags = PackageManager.GET_SIGNING_CERTIFICATES
+                val current = packageManager.getPackageInfo(packageName, flags)
+                val next = requireNotNull(packageManager.getPackageArchiveInfo(file.path, flags))
+                val signers = requireNotNull(current.signingInfo).apkContentsSigners.toSet()
+                require(next.packageName == packageName && next.longVersionCode > current.longVersionCode &&
+                    signers.isNotEmpty() && next.signingInfo?.apkContentsSigners?.toSet() == signers)
+                FileProvider.getUriForFile(this, "$packageName.provider", file)
+            }.getOrNull()
+            main.post {
+                if (apk == null) {
+                    result.success("invalid")
+                } else try {
+                    if (!packageManager.canRequestPackageInstalls()) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                        result.success("permission")
+                    } else {
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(apk, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                        result.success("opened")
+                    }
+                } catch (_: Exception) {
+                    result.success(null)
+                }
+            }
         }
     }
 

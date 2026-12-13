@@ -21,10 +21,7 @@ android {
         // Android 11 起能不要权限直接把图写进相册（Pictures/Esora），也有系统回收站。
         minSdk = 30
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // gradle.properties 关闭了分架构 APK 的版本号偏移。
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
