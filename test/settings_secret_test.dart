@@ -12,13 +12,13 @@ class _FakeBox implements SecretBox {
   int seals = 0;
 
   @override
-  String? seal(String plain) {
+  Future<String?> seal(String plain) async {
     seals++;
     return failSeal ? null : 'x:${plain.split('').reversed.join()}';
   }
 
   @override
-  String? open(String sealed) =>
+  Future<String?> open(String sealed) async =>
       failOpen || !sealed.startsWith('x:') ? null : sealed.substring(2).split('').reversed.join();
 }
 
@@ -79,7 +79,10 @@ void main() {
 
   test('解不开时密钥为空并标出来，其他设置照常', () async {
     final box = _FakeBox();
-    await SettingsStore(file, secrets: box).save(AppSettings(baseUrl: 'https://r', apiKey: 'skr_a'));
+    await SettingsStore(
+      file,
+      secrets: box,
+    ).save(AppSettings(baseUrl: 'https://r', apiKey: 'skr_a'));
     box.failOpen = true;
     final settings = await SettingsStore(file, secrets: box).load();
     expect(settings.apiKey, '');
@@ -111,25 +114,38 @@ void main() {
     expect((await SettingsStore(file).load()).apiKey, 'skr_a');
   });
 
+  test('连着保存几次：一次写完再写下一次，最后文件里是最后一次的内容', () async {
+    final store = SettingsStore(file, secrets: _FakeBox());
+    final settings = AppSettings(apiKey: 'skr_1');
+    final saves = <Future<void>>[];
+    for (var i = 1; i <= 5; i++) {
+      settings.apiKey = 'skr_$i';
+      saves.add(store.save(settings));
+    }
+    await Future.wait(saves);
+    expect(onDisk()['apiKeyEncrypted'], 'x:5_rks');
+    expect(File('${file.path}.tmp').existsSync(), false);
+  });
+
   group('DPAPI', () {
     test('加密再解开得到原文，每次加密结果不同', () {
       final box = DpapiSecretBox();
-      final a = box.seal('skr_密钥🔑')!;
-      final b = box.seal('skr_密钥🔑')!;
+      final a = box.sealSync('skr_密钥🔑')!;
+      final b = box.sealSync('skr_密钥🔑')!;
       expect(a, isNot(contains('skr_')));
       expect(a, isNot(b));
-      expect(box.open(a), 'skr_密钥🔑');
-      expect(box.open(b), 'skr_密钥🔑');
-      expect(box.open(box.seal('')!), '');
+      expect(box.openSync(a), 'skr_密钥🔑');
+      expect(box.openSync(b), 'skr_密钥🔑');
+      expect(box.openSync(box.sealSync('')!), '');
     });
 
     test('被改过或不是加密结果时解不开', () {
       final box = DpapiSecretBox();
-      final sealed = base64Decode(box.seal('skr_abc')!);
+      final sealed = base64Decode(box.sealSync('skr_abc')!);
       sealed[sealed.length - 1] ^= 0xFF;
-      expect(box.open(base64Encode(sealed)), isNull);
-      expect(box.open('不是 base64'), isNull);
-      expect(box.open(base64Encode(utf8.encode('skr_abc'))), isNull);
+      expect(box.openSync(base64Encode(sealed)), isNull);
+      expect(box.openSync('不是 base64'), isNull);
+      expect(box.openSync(base64Encode(utf8.encode('skr_abc'))), isNull);
     });
   }, skip: !Platform.isWindows);
 }

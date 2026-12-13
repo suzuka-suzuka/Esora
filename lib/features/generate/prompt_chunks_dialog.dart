@@ -142,7 +142,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('删除所有提示词片段？'),
-        content: const Text('确定要删除所有提示词片段吗？删了不能恢复。\n提示词里引用它们的地方会换成片段的内容。'),
+        content: const Text('确定要删除所有提示词片段吗？删了不能恢复\n提示词里引用它们的地方会换成片段的内容'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
           FilledButton(
@@ -163,7 +163,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
     if (insertChunkReference(chunk.label)) {
       widget.onInserted?.call();
     } else {
-      showMessage(context, '先点一下提示词框，再点片段插入。');
+      showMessage(context, '先点一下提示词框，再点片段插入');
     }
   }
 
@@ -244,61 +244,60 @@ class _PromptChunksViewState extends State<PromptChunksView> {
   Widget _chunksTab() {
     final categories = _s.chunkCategories;
     final empty = _s.chunks.isEmpty && categories.isEmpty;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            const Text(
-              '提示词里写 !macro:名字! 引用，也可以打 @ 选；点片段插到光标处，拖动可以排序。',
-              style: TextStyle(fontSize: 12, color: Palette.muted),
-            ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextButton.icon(
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 16),
-                  label: const Text('新建分类'),
-                  onPressed: () => _editCategory(),
-                ),
-                TextButton.icon(
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('新建片段'),
-                  onPressed: () => _editChunk(),
-                ),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Flexible(
-          child: empty
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 32),
-                  child: Center(child: HintText('还没有自定义片段，点「新建片段」添加。')),
-                )
-              : ListView(
-                  shrinkWrap: true,
-                  children: [for (final cat in categories) _section(cat), _section(null)],
-                ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Spacer(),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: Palette.warning),
-              onPressed: _s.chunks.isEmpty && categories.isEmpty ? null : _deleteAll,
-              child: const Text('全部删除'),
-            ),
-          ],
-        ),
+    final content = <Widget>[
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          const Text(
+            '点片段插入提示词，拖动可排序。也可以输入 @ 选择片段，或用 !macro:名字! 引用',
+            style: TextStyle(fontSize: 12, color: Palette.muted),
+          ),
+          Wrap(
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.create_new_folder_outlined, size: 16),
+                label: const Text('新建分类'),
+                onPressed: () => _editCategory(),
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('新建片段'),
+                onPressed: () => _editChunk(),
+              ),
+            ],
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      if (empty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 32),
+          child: Center(child: HintText('还没有自定义片段，点「新建片段」添加')),
+        )
+      else ...[
+        for (final cat in categories) _section(cat),
+        _section(null),
       ],
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          const Spacer(),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Palette.warning),
+            onPressed: _s.chunks.isEmpty && categories.isEmpty ? null : _deleteAll,
+            child: const Text('全部删除'),
+          ),
+        ],
+      ),
+    ];
+    return ListView(
+      key: const PageStorageKey('prompt-chunks'),
+      shrinkWrap: true,
+      primary: false,
+      children: content,
     );
   }
 
@@ -561,95 +560,99 @@ class _ChunkEditorState extends State<_ChunkEditor> {
   @override
   Widget build(BuildContext context) {
     final problem = _problem;
+    final available = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
+    final compact = available < 330;
     final title = widget.isCategory ? (_existing ? '编辑分类' : '新建分类') : (_existing ? '编辑片段' : '新建片段');
     Widget label(String text) => Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 4),
       child: Text(text, style: const TextStyle(fontSize: 13, color: Palette.muted)),
     );
     return AlertDialog(
-      title: Text(title),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      scrollable: true,
+      title: compact ? null : Text(title),
+      contentPadding: compact ? const EdgeInsets.fromLTRB(16, 0, 16, 8) : null,
+      actionsPadding: compact ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2) : null,
       content: SizedBox(
         width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              label('名字'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!compact) label('名字') else const SizedBox(height: 10),
+            TextField(
+              controller: _name,
+              autofocus: !_existing,
+              decoration: InputDecoration(hintText: widget.isCategory ? '分类名…' : '例如：我的画风标签'),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (!widget.isCategory) ...[
+              label('内容'),
               TextField(
-                controller: _name,
-                autofocus: !_existing,
-                decoration: InputDecoration(hintText: widget.isCategory ? '分类名…' : '例如：我的画风标签'),
+                controller: _content,
+                minLines: 3,
+                maxLines: 8,
+                decoration: const InputDecoration(hintText: '这个片段要展开成的标签或内容…'),
                 onChanged: (_) => setState(() {}),
               ),
-              if (!widget.isCategory) ...[
-                label('内容'),
-                TextField(
-                  controller: _content,
-                  minLines: 3,
-                  maxLines: 8,
-                  decoration: const InputDecoration(hintText: '这个片段要展开成的标签或内容…'),
-                  onChanged: (_) => setState(() {}),
-                ),
-                label('分类'),
-                NaiDropdown<String?>(
-                  value: _categoryId,
-                  items: [null, for (final c in widget.categories) c.id],
-                  itemLabel: (id) =>
-                      id == null ? '未分类' : widget.categories.firstWhere((c) => c.id == id).label,
-                  onSelected: (id) => setState(() => _categoryId = id),
-                ),
-              ],
-              label('颜色'),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final hex in chunkSwatches)
-                    InkWell(
-                      onTap: () => _setColor(hex),
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        decoration: BoxDecoration(
-                          color: chunkColor(hex),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: _color == hex ? Palette.accent : Palette.border,
-                            width: _color == hex ? 2 : 1,
-                          ),
+              label('分类'),
+              NaiDropdown<String?>(
+                value: _categoryId,
+                items: [null, for (final c in widget.categories) c.id],
+                itemLabel: (id) =>
+                    id == null ? '未分类' : widget.categories.firstWhere((c) => c.id == id).label,
+                onSelected: (id) => setState(() => _categoryId = id),
+              ),
+            ],
+            label('颜色'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final hex in chunkSwatches)
+                  InkWell(
+                    onTap: () => _setColor(hex),
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: chunkColor(hex),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: _color == hex ? Palette.accent : Palette.border,
+                          width: _color == hex ? 2 : 1,
                         ),
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: chunkColor(_color),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 110,
-                    child: TextField(
-                      controller: _hex,
-                      decoration: const InputDecoration(isDense: true, hintText: '#RRGGBB'),
-                      onChanged: (v) {
-                        final hex = v.startsWith('#') ? v : '#$v';
-                        if (isChunkColor(hex)) setState(() => _color = hex.toUpperCase());
-                      },
-                    ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: chunkColor(_color),
+                    borderRadius: BorderRadius.circular(4),
                   ),
-                ],
-              ),
-            ],
-          ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 110,
+                  child: TextField(
+                    controller: _hex,
+                    decoration: const InputDecoration(isDense: true, hintText: '#RRGGBB'),
+                    onChanged: (v) {
+                      final hex = v.startsWith('#') ? v : '#$v';
+                      if (isChunkColor(hex)) setState(() => _color = hex.toUpperCase());
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
       actions: [

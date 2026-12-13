@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/nai_client.dart' show TagSuggestion;
 import '../../app/palette.dart';
+import '../../core/touch.dart';
 import 'generate_controller.dart';
 
 /// 带权重高亮的输入框控制器：`{}` 加强、`[]` 减弱、`1.5::文字::` 数字权重，
@@ -185,7 +186,6 @@ Color chunkColor(String hex) =>
 
 class _PromptFieldState extends State<PromptField> {
   late final _focus = FocusNode(onKeyEvent: _onKey);
-  final _link = LayerLink();
   final _portal = OverlayPortalController();
   List<_Suggestion> _items = const [];
   int _index = 0;
@@ -425,53 +425,74 @@ class _PromptFieldState extends State<PromptField> {
       ..chunkColors = {
         for (final c in widget.generator.settings.chunks) c.label: chunkColor(c.color),
       };
-    return CompositedTransformTarget(
-      link: _link,
-      child: OverlayPortal(
-        controller: _portal,
-        overlayChildBuilder: _overlay,
-        child: TextField(
-          controller: widget.controller,
-          focusNode: _focus,
-          enabled: widget.enabled,
-          autofocus: widget.autofocus,
-          minLines: widget.expands ? null : widget.minLines,
-          maxLines: widget.expands ? null : widget.maxLines,
-          expands: widget.expands,
-          textAlignVertical: TextAlignVertical.top,
-          style: const TextStyle(fontSize: 15, height: 1.45),
-          decoration: InputDecoration(
-            filled: false,
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            disabledBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(vertical: 2),
-            hintText: widget.hintText,
-            hintMaxLines: 3,
-          ),
-          onChanged: widget.onChanged,
+    return OverlayPortal.overlayChildLayoutBuilder(
+      controller: _portal,
+      overlayChildBuilder: _overlay,
+      child: TextField(
+        controller: widget.controller,
+        focusNode: _focus,
+        onTapOutside: touchOnly ? (_) => _focus.unfocus() : null,
+        scrollPadding: EdgeInsets.all(touchOnly ? 48 : 20),
+        enabled: widget.enabled,
+        autofocus: widget.autofocus,
+        minLines: widget.expands ? null : widget.minLines,
+        maxLines: widget.expands ? null : widget.maxLines,
+        expands: widget.expands,
+        textAlignVertical: TextAlignVertical.top,
+        style: const TextStyle(fontSize: 15, height: 1.45),
+        decoration: InputDecoration(
+          filled: false,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 2),
+          hintText: widget.hintText,
+          hintMaxLines: 3,
         ),
+        onChanged: widget.onChanged,
       ),
     );
   }
 
-  Widget _overlay(BuildContext context) {
-    return CompositedTransformFollower(
-      link: _link,
-      targetAnchor: Alignment.bottomLeft,
-      offset: const Offset(-4, 4),
-      showWhenUnlinked: false,
+  Widget _overlay(BuildContext context, OverlayChildLayoutInfo layout) {
+    // 以 Overlay 的可见范围为准。输入框所属的 Scaffold 已经扣过键盘高度。
+    final size = layout.overlaySize;
+    final field = MatrixUtils.transformRect(
+      layout.childPaintTransform,
+      Offset.zero & layout.childSize,
+    );
+    final keyboard = MediaQuery.viewInsetsOf(Overlay.of(context).context).bottom;
+    final visibleHeight = max(0.0, size.height - keyboard);
+    if (visibleHeight < 48 || field.top >= visibleHeight || field.bottom <= 0) {
+      return const SizedBox.shrink();
+    }
+    final width = min(360.0, max(0.0, size.width - 16));
+    final left = (field.left - 4).clamp(8.0, max(8.0, size.width - width - 8)).toDouble();
+    final above = field.top - 4;
+    final below = visibleHeight - field.bottom - 4;
+    final up = below < 140 && above > below;
+    // 横屏时输入框可能占满可用高度，至少留出一行可点击的建议。
+    final room = max(48.0, up ? above : below).clamp(0.0, visibleHeight).toDouble();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        left,
+        up ? 0 : visibleHeight - room,
+        0,
+        up ? size.height - room : keyboard,
+      ),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: up ? Alignment.bottomLeft : Alignment.topLeft,
         child: TextFieldTapRegion(
           child: Material(
             elevation: 8,
             color: Palette.raised,
             borderRadius: BorderRadius.circular(4),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 220, maxWidth: 360, maxHeight: 300),
+              constraints: BoxConstraints.tightFor(width: width)
+                  .copyWith(maxHeight: min(300.0, room)),
               child: ListView.builder(
+                primary: false,
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 shrinkWrap: true,
                 itemCount: _items.length,
@@ -481,6 +502,7 @@ class _PromptFieldState extends State<PromptField> {
                   return InkWell(
                     onTap: () => _accept(s),
                     child: Container(
+                      constraints: BoxConstraints(minHeight: touchOnly ? 40 : 0),
                       color: on ? Palette.hover : null,
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                       child: Row(

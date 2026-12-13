@@ -10,22 +10,19 @@ enum ModelFamily { v3, v4, v45, v5 }
 
 /// 顺序和官网下拉菜单一致；官网打开时默认选 V5 Curated。
 enum ImageModel {
-  v5Curated('nai-diffusion-5-curated', 'V5 Curated', '最新模型，用精选图片训练。推荐直播时使用。', ModelFamily.v5),
-  v5Full('nai-diffusion-5-full', 'V5 Full', '最新、最好的模型。', ModelFamily.v5),
-  v45Curated('nai-diffusion-4-5-curated', 'V4.5 Curated', 'V4.5 的精选图片版。已不推荐使用。', ModelFamily.v45),
-  v45Full('nai-diffusion-4-5-full', 'V4.5 Full', 'V4.5 模型。已不推荐使用。', ModelFamily.v45),
-  v4Curated('nai-diffusion-4-curated-preview', 'V4 Curated', 'V4 的精选图片版。已不推荐使用。', ModelFamily.v4),
-  v4Full('nai-diffusion-4-full', 'V4 Full', 'V4 模型。已不推荐使用。', ModelFamily.v4),
-  animeV3('nai-diffusion-3', 'Anime V3', '上一代模型。已不推荐使用。', ModelFamily.v3),
-  furryV3('nai-diffusion-furry-3', 'Furry V3', '上一代模型。已不推荐使用。', ModelFamily.v3);
+  v5Curated('nai-diffusion-5-curated', 'V5 Curated', ModelFamily.v5),
+  v5Full('nai-diffusion-5-full', 'V5 Full', ModelFamily.v5),
+  v45Curated('nai-diffusion-4-5-curated', 'V4.5 Curated', ModelFamily.v45),
+  v45Full('nai-diffusion-4-5-full', 'V4.5 Full', ModelFamily.v45),
+  v4Curated('nai-diffusion-4-curated-preview', 'V4 Curated', ModelFamily.v4),
+  v4Full('nai-diffusion-4-full', 'V4 Full', ModelFamily.v4),
+  animeV3('nai-diffusion-3', 'Anime V3', ModelFamily.v3),
+  furryV3('nai-diffusion-furry-3', 'Furry V3', ModelFamily.v3);
 
-  const ImageModel(this.id, this.label, this.description, this.family);
+  const ImageModel(this.id, this.label, this.family);
 
   final String id;
   final String label;
-
-  /// 官网下拉菜单里每个模型下面的一句说明。
-  final String description;
   final ModelFamily family;
 
   bool get isV5 => family == ModelFamily.v5;
@@ -553,15 +550,15 @@ const maxVibes = 16;
 
 /// 导演工具，顺序照官网导演工具页的工具栏。
 enum DirectorTool {
-  removeBackground('移除背景', 'bg-removal', '去掉背景，只留下人物。'),
-  lineArt('线稿', 'lineart', '把图描成线稿。'),
-  sketch('草图', 'sketch', '把图还原成草图阶段。'),
-  colorize('上色', 'colorize', '给草图或线稿上色。可以用提示词引导上色，还能对画面做些小改动。'),
-  emotion('表情', 'emotion', '改变人物的表情。'),
-  declutter('去杂物', 'declutter', '去掉画在图上的文字、对话框之类的杂物。'),
+  removeBackground('移除背景', 'bg-removal', '去掉背景，只留下人物'),
+  lineArt('线稿', 'lineart', '把图描成线稿'),
+  sketch('草图', 'sketch', '把图还原成草图阶段'),
+  colorize('上色', 'colorize', '给草图或线稿上色。可以用提示词引导上色，还能对画面做些小改动'),
+  emotion('表情', 'emotion', '改变人物的表情'),
+  declutter('去杂物', 'declutter', '去掉画在图上的文字、对话框之类的杂物'),
 
   /// 官网的 Pixel Snap：在本机算，不花点数。
-  pixelSnap('像素修整', 'pixel-snap', '整理 AI 画的像素画，对齐成一格一格的像素。');
+  pixelSnap('像素修整', 'pixel-snap', '整理 AI 画的像素画，对齐成一格一格的像素');
 
   const DirectorTool(this.label, this.id, this.description);
 

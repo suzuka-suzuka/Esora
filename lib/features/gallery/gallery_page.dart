@@ -6,8 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../api/models.dart';
+import '../../app/app_menu.dart';
 import '../../app/palette.dart';
+import '../../app/phone_layout.dart';
+import '../../core/touch.dart';
 import '../../core/image_store.dart';
+import '../../core/save_location.dart';
 import '../generate/generate_controller.dart';
 import '../generate/import_flow.dart' show showMessage;
 import '../generate/widgets.dart';
@@ -28,12 +32,16 @@ class GalleryPage extends StatefulWidget {
     required this.gallery,
     required this.controller,
     required this.onOpenGenerate,
+    this.onPickImage,
     this.active = true,
   });
 
   final GalleryController gallery;
   final GenerateController controller;
   final VoidCallback onOpenGenerate;
+
+  /// 从参考图面板进来时点一下就选图，普通图库仍然打开大图。
+  final ValueChanged<String>? onPickImage;
   final bool active;
 
   @override
@@ -80,8 +88,53 @@ class _GalleryPageState extends State<GalleryPage> {
     if (mounted && item != null) _reveal(item);
   }
 
-  void _tap(GalleryItem item) {
+  void _startSelection(GalleryItem item) {
     _focus.requestFocus();
+    if (_g.hasExplicitSelection) {
+      _g.tap(item, toggle: true);
+    } else {
+      _g.startSelection(item);
+    }
+  }
+
+  Widget _selectionBar() {
+    final items = _g.selection;
+    final favorite = items.every(_g.isFavorite);
+    return ColoredBox(
+      color: Palette.panel,
+      child: Row(
+        children: [
+          IconButton(tooltip: '取消选择', icon: const Icon(Icons.close), onPressed: _g.clearSelection),
+          Expanded(
+            child: Text('已选 ${items.length} 张', maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          IconButton(tooltip: '全选', icon: const Icon(Icons.select_all), onPressed: _g.selectAll),
+          IconButton(
+            tooltip: favorite ? '取消收藏' : '收藏',
+            icon: Icon(favorite ? Icons.star : Icons.star_outline),
+            onPressed: () => toggleFavoriteIn(context, _g, items),
+          ),
+          IconButton(
+            tooltip: '移到回收站',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => deleteFromGallery(context, _g, widget.controller, items),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _tap(GalleryItem item) {
+    if (widget.onPickImage case final pick?) {
+      FocusScope.of(context).unfocus();
+      pick(item.path);
+      return;
+    }
+    _focus.requestFocus();
+    if (_narrow && _g.hasExplicitSelection) {
+      _g.tap(item, toggle: true);
+      return;
+    }
     final keys = HardwareKeyboard.instance;
     final toggle = keys.isControlPressed || keys.isMetaPressed;
     final range = keys.isShiftPressed;
@@ -95,8 +148,12 @@ class _GalleryPageState extends State<GalleryPage> {
     _lastTap = key;
     _lastTapTime = now;
     _g.tap(item, toggle: toggle, range: range);
-    if (isDouble) _openViewer();
+    // 窄到右边没有详情栏时（手机），点一下就看大图。
+    if (isDouble || (_narrow && !toggle && !range)) _openViewer();
   }
+
+  /// 右边放不下详情栏。
+  bool _narrow = false;
 
   void _step(int delta) {
     final item = _g.step(delta);
@@ -187,7 +244,14 @@ class _GalleryPageState extends State<GalleryPage> {
     } else if (key == LogicalKeyboardKey.arrowDown) {
       _stepRow(1);
     } else if (key == LogicalKeyboardKey.enter && event is KeyDownEvent) {
-      _openViewer();
+      if (widget.onPickImage == null) {
+        _openViewer();
+      } else if (_g.focused case final item?) {
+        _tap(item);
+      }
+    } else if (widget.onPickImage != null) {
+      if (key != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+      widget.onOpenGenerate();
     } else if (key == LogicalKeyboardKey.delete && event is KeyDownEvent) {
       deleteFromGallery(context, _g, widget.controller, _g.selection);
     } else if (key == LogicalKeyboardKey.keyA && ctrl && event is KeyDownEvent) {
@@ -207,8 +271,11 @@ class _GalleryPageState extends State<GalleryPage> {
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
-          final sidebar = width >= 900;
-          final detail = width >= 640;
+          final picking = widget.onPickImage != null;
+          final phone = picking || usePhoneWorkspace(MediaQuery.sizeOf(context), width);
+          final sidebar = !phone && width >= 900;
+          final detail = !phone && width >= 640;
+          _narrow = !detail;
           return ColoredBox(
             color: Palette.background,
             child: Row(
@@ -219,7 +286,15 @@ class _GalleryPageState extends State<GalleryPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _Toolbar(gallery: _g, search: _search),
+                      if (!picking && _narrow && _g.hasExplicitSelection)
+                        _selectionBar()
+                      else
+                        _Toolbar(
+                          gallery: _g,
+                          search: _search,
+                          compact: !sidebar,
+                          onCancelPick: picking ? widget.onOpenGenerate : null,
+                        ),
                       Expanded(
                         child: Focus(focusNode: _focus, onKeyEvent: _onKey, child: _grid()),
                       ),
@@ -250,15 +325,21 @@ class _GalleryPageState extends State<GalleryPage> {
     }
     if (_g.total == 0) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.photo_library_outlined, size: 40, color: Palette.raised),
-            const SizedBox(height: 12),
-            const Text('还没有图', style: TextStyle(color: Palette.muted)),
-            const SizedBox(height: 4),
-            HintText(_g.imageStore.root.path, color: Palette.faint),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.photo_library_outlined, size: 40, color: Palette.raised),
+              const SizedBox(height: 12),
+              const Text('还没有图', style: TextStyle(color: Palette.muted)),
+              const SizedBox(height: 4),
+              if (touchOnly)
+                const HintText('生成的图片会自动出现在这里', color: Palette.faint)
+              else
+                HintText(_g.imageStore.root.path, color: Palette.faint),
+            ],
+          ),
         ),
       );
     }
@@ -270,7 +351,7 @@ class _GalleryPageState extends State<GalleryPage> {
     }
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final now = DateTime.now();
-    final multi = _g.selection.length > 1;
+    final multi = _g.hasExplicitSelection;
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = _layoutFor(
@@ -298,6 +379,7 @@ class _GalleryPageState extends State<GalleryPage> {
                     gallery: _g,
                     multi: multi,
                     onTap: _tap,
+                    onLongPress: _narrow && widget.onPickImage == null ? _startSelection : null,
                   ),
                 },
               ),
@@ -471,8 +553,10 @@ class _RowView extends StatelessWidget {
     required this.gallery,
     required this.multi,
     required this.onTap,
+    this.onLongPress,
   });
 
+  final void Function(GalleryItem item)? onLongPress;
   final _ThumbRow row;
   final int bucket;
   final GalleryController gallery;
@@ -495,10 +579,11 @@ class _RowView extends StatelessWidget {
             key: ValueKey(item.path),
             item: item,
             bucket: bucket,
-            selected: gallery.isSelected(item),
+            selected: (multi || onLongPress == null) && gallery.isSelected(item),
             multi: multi,
             favorite: gallery.isFavorite(item),
             onTap: () => onTap(item),
+            onLongPress: onLongPress == null ? null : () => onLongPress!(item),
           ),
         ),
       );
@@ -525,8 +610,10 @@ class _Thumb extends StatelessWidget {
     required this.multi,
     required this.favorite,
     required this.onTap,
+    this.onLongPress,
   });
 
+  final VoidCallback? onLongPress;
   final GalleryItem item;
   final int bucket;
   final bool selected;
@@ -545,6 +632,7 @@ class _Thumb extends StatelessWidget {
       label: item.name,
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           child: ClipRRect(
@@ -611,16 +699,125 @@ class _Thumb extends StatelessWidget {
 
 /// 顶上一条：搜索、按模型和方式筛、排序、缩略图大小、刷新。放不下时换行。
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.gallery, required this.search});
+  const _Toolbar({
+    required this.gallery,
+    required this.search,
+    required this.compact,
+    this.onCancelPick,
+  });
+
+  final bool compact;
+  final VoidCallback? onCancelPick;
 
   final GalleryController gallery;
   final TextEditingController search;
+
+  void _showFilters(BuildContext context) {
+    FocusScope.of(context).unfocus();
+    final g = gallery;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Palette.panel,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.85,
+        child: ListenableBuilder(
+          listenable: g,
+          builder: (context, _) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('筛选图库', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        g.scope = const GalleryScope.all();
+                        g.model = null;
+                        g.kind = null;
+                        search.clear();
+                        g.query = '';
+                      },
+                      child: const Text('重置'),
+                    ),
+                    IconButton(
+                      tooltip: '关闭筛选',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _Sidebar(
+                  gallery: g,
+                  header: [
+                    Wrap(spacing: 8, runSpacing: 8, children: _filters(44)),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const SizedBox(width: 10),
+                        const Icon(Icons.photo_size_select_large, size: 18),
+                        const SizedBox(width: 8),
+                        const Text('缩略图大小'),
+                        Expanded(child: _sizeSlider()),
+                      ],
+                    ),
+                    const Divider(),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('查看 ${g.visible.length} 张图片'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _filters(double height) => [
+    NaiDropdown<ImageModel?>(
+      value: gallery.model,
+      items: [null, ...gallery.models],
+      itemLabel: (m) => m?.label ?? '全部模型',
+      height: height,
+      onSelected: (m) => gallery.model = m,
+    ),
+    NaiDropdown<GalleryKind?>(
+      value: gallery.kind,
+      items: const [null, ...GalleryKind.values],
+      itemLabel: (k) => k?.label ?? '全部方式',
+      height: height,
+      onSelected: (k) => gallery.kind = k,
+    ),
+  ];
+
+  Widget _sizeSlider() => Slider(
+    value: gallery.thumbSize.toDouble(),
+    min: 96,
+    max: 320,
+    onChanged: (v) => gallery.setThumbSize(v.round(), save: false),
+    onChangeEnd: (v) => gallery.setThumbSize(v.round()),
+  );
 
   @override
   Widget build(BuildContext context) {
     final g = gallery;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      padding: compact ? const EdgeInsets.all(6) : const EdgeInsets.fromLTRB(16, 10, 12, 10),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Palette.border)),
       ),
@@ -633,7 +830,11 @@ class _Toolbar extends StatelessWidget {
               controller: search,
               onChanged: (v) => g.query = v,
               decoration: InputDecoration(
-                hintText: '搜提示词、种子、文件名',
+                hintText: onCancelPick != null
+                    ? '选择参考图'
+                    : compact
+                    ? '搜索图库'
+                    : '搜提示词、种子、文件名',
                 prefixIcon: const Icon(Icons.search, size: 18),
                 prefixIconConstraints: const BoxConstraints(minWidth: 34),
                 suffixIcon: g.query.isEmpty
@@ -649,41 +850,18 @@ class _Toolbar extends StatelessWidget {
               ),
             ),
           );
-          final filters = [
-            NaiDropdown<ImageModel?>(
-              value: g.model,
-              items: [null, ...g.models],
-              itemLabel: (m) => m?.label ?? '全部模型',
-              height: 32,
-              onSelected: (m) => g.model = m,
-            ),
-            NaiDropdown<GalleryKind?>(
-              value: g.kind,
-              items: const [null, ...GalleryKind.values],
-              itemLabel: (k) => k?.label ?? '全部方式',
-              height: 32,
-              onSelected: (k) => g.kind = k,
-            ),
-          ];
+          final filters = _filters(32);
           final sizeSlider = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.photo_size_select_large, size: 16, color: Palette.faint),
-              SizedBox(
-                width: 110,
-                child: Slider(
-                  value: g.thumbSize.toDouble(),
-                  min: 96,
-                  max: 320,
-                  onChanged: (v) => g.setThumbSize(v.round(), save: false),
-                  onChangeEnd: (v) => g.setThumbSize(v.round()),
-                ),
-              ),
+              SizedBox(width: 110, child: _sizeSlider()),
             ],
           );
           final actions = [
             FlatIconButton(
               icon: g.newestFirst ? Icons.arrow_downward : Icons.arrow_upward,
+              size: compact ? 44 : 32,
               tooltip: g.newestFirst ? '最新在前' : '最早在前',
               onPressed: () => g.newestFirst = !g.newestFirst,
             ),
@@ -697,18 +875,59 @@ class _Toolbar extends StatelessWidget {
                 ),
               )
             else
-              FlatIconButton(icon: Icons.refresh, tooltip: '重新读文件夹', onPressed: g.refresh),
+              FlatIconButton(
+                icon: Icons.refresh,
+                size: compact ? 44 : 32,
+                tooltip: '重新读文件夹',
+                onPressed: g.refresh,
+              ),
           ];
-          if (width < 700) {
+          final menu = onCancelPick != null
+              ? FlatIconButton(
+                  icon: Icons.arrow_back,
+                  tooltip: '返回参考图',
+                  size: 44,
+                  iconSize: 22,
+                  onPressed: onCancelPick,
+                )
+              : AppMenuButton.maybe(context, size: compact ? 44 : 32);
+          if (compact) {
+            final active = g.scope.kind != ScopeKind.all || g.model != null || g.kind != null;
+            return Row(
+              children: [
+                ?menu,
+                Expanded(child: searchBox),
+                if (width > 460) ...[
+                  const SizedBox(width: 8),
+                  HintText('${g.visible.length} 张', color: Palette.faint),
+                ],
+                IconButton(
+                  tooltip: '筛选图库',
+                  onPressed: () => _showFilters(context),
+                  icon: Badge(isLabelVisible: active, child: const Icon(Icons.tune, size: 20)),
+                ),
+                ...actions,
+              ],
+            );
+          }
+          if (width < 820 || MediaQuery.textScalerOf(context).scale(14) > 16) {
             return Wrap(
               spacing: 8,
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
-              children: [searchBox, ...filters, ...actions],
+              children: [
+                ?menu,
+                searchBox,
+                ...filters,
+                HintText('${g.visible.length} 张', color: Palette.faint),
+                sizeSlider,
+                ...actions,
+              ],
             );
           }
           return Row(
             children: [
+              if (menu != null) ...[menu, const SizedBox(width: 8)],
               searchBox,
               const SizedBox(width: 8),
               filters[0],
@@ -729,7 +948,9 @@ class _Toolbar extends StatelessWidget {
 
 /// 左边栏：全部、收藏、按月份和日期、按文件夹。
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.gallery});
+  const _Sidebar({required this.gallery, this.header = const []});
+
+  final List<Widget> header;
 
   final GalleryController gallery;
 
@@ -759,6 +980,7 @@ class _Sidebar extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
         children: [
+          ...header,
           _SideItem(
             icon: Icons.photo_library_outlined,
             label: '全部',
@@ -773,13 +995,15 @@ class _Sidebar extends StatelessWidget {
             tooltip: g.favoritesPath,
             selected: scope.kind == ScopeKind.favorites,
             onTap: () => g.scope = const GalleryScope.favorites(),
-            trailing: FlatIconButton(
-              icon: Icons.folder_open_outlined,
-              tooltip: '打开收藏文件夹',
-              size: 24,
-              iconSize: 14,
-              onPressed: () => openFolder(Directory(g.favoritesPath)),
-            ),
+            trailing: canOpenFolders
+                ? FlatIconButton(
+                    icon: Icons.folder_open_outlined,
+                    tooltip: '打开收藏文件夹',
+                    size: 24,
+                    iconSize: 14,
+                    onPressed: () => openFolder(Directory(g.favoritesPath)),
+                  )
+                : null,
           ),
           const _SideLabel('日期'),
           for (final m in g.months) ...[
@@ -822,14 +1046,15 @@ class _Sidebar extends StatelessWidget {
                 onPressed: () => g.removeFolder(f),
               ),
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => _addFolder(context),
-              icon: const Icon(Icons.add, size: 18, color: Palette.muted),
-              label: const Text('添加文件夹', style: TextStyle(color: Palette.muted)),
+          if (canPickFolders)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _addFolder(context),
+                icon: const Icon(Icons.add, size: 18, color: Palette.muted),
+                label: const Text('添加文件夹', style: TextStyle(color: Palette.muted)),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -879,7 +1104,12 @@ class _SideItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         onTap: onTap,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(indent ? 26 : 10, 7, trailing == null ? 10 : 4, 7),
+          padding: EdgeInsets.fromLTRB(
+            indent ? 26 : 10,
+            touchOnly ? 13 : 7,
+            trailing == null ? 10 : 4,
+            touchOnly ? 13 : 7,
+          ),
           child: Row(
             children: [
               if (icon != null) ...[

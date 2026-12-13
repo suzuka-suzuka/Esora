@@ -131,7 +131,8 @@ Future<VrmAvatar> _loadAvatar(Uint8List bytes) async {
 
 /// flutter_scene 的实现。
 class SceneModel3DEngine implements Model3DEngine {
-  final _scene = Scene();
+  // Scene 构造时就会访问 GPU。在 init 的异步错误处理范围内创建它。
+  late final Scene _scene;
   final _camera = PerspectiveCamera(fovRadiansY: 30 * degrees2Radians, fovNear: 0.02, fovFar: 500);
   final _loaded = <String, _Loaded>{};
   int _version = 0;
@@ -140,6 +141,7 @@ class SceneModel3DEngine implements Model3DEngine {
 
   @override
   Future<void> init() async {
+    _scene = Scene();
     await Scene.initializeStaticResources();
     _scene.antiAliasingMode = AntiAliasingMode.msaa;
     // 默认 GPU 还没画完上一帧时会重复上一张图（给连续动画用的节流）。

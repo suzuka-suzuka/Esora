@@ -3,7 +3,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../api/nai_client.dart';
 import '../../api/proxy.dart';
+import '../../app/app_menu.dart';
 import '../../app/palette.dart';
+import '../../app/phone_layout.dart';
 import '../../app/version.dart';
 import '../../core/error_log.dart';
 import '../../core/filename_template.dart';
@@ -29,6 +31,14 @@ enum SettingsSection {
   final IconData icon;
 }
 
+/// 外壳的返回键先交给设置页：手机上在某一类里时回到分类列表，返回 true 表示处理了。
+class SettingsBack {
+  bool Function()? onBack;
+  VoidCallback? openConnection;
+
+  bool handle() => onBack?.call() ?? false;
+}
+
 /// 设置页：左边分类，右边这一类的设置。改了马上写进 [settings]，由 [onChanged] 负责保存和刷新界面。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -37,11 +47,15 @@ class SettingsPage extends StatefulWidget {
     required this.imageStore,
     required this.onChanged,
     this.clientFactory = defaultClientFactory,
+    this.back,
   });
 
   final AppSettings settings;
   final ImageStore imageStore;
   final VoidCallback onChanged;
+
+  /// 外壳把返回键先交给这一页（手机上从某一类回到分类列表）。
+  final SettingsBack? back;
 
   /// 「测试连接」用它建客户端（带上代理设置）。
   final ClientFactory clientFactory;
@@ -63,7 +77,30 @@ class _SettingsPageState extends State<SettingsPage> {
   AppSettings get _s => widget.settings;
 
   @override
+  void initState() {
+    super.initState();
+    widget.back?.onBack = _onBack;
+    widget.back?.openConnection = _openConnection;
+  }
+
+  void _openConnection() {
+    setState(() {
+      _section = SettingsSection.connection;
+      _phoneDetail = _narrow;
+    });
+  }
+
+  bool _onBack() {
+    if (!_narrow || !_phoneDetail) return false;
+    FocusScope.of(context).unfocus();
+    setState(() => _phoneDetail = false);
+    return true;
+  }
+
+  @override
   void dispose() {
+    if (widget.back?.onBack == _onBack) widget.back?.onBack = null;
+    if (widget.back?.openConnection == _openConnection) widget.back?.openConnection = null;
     _baseUrl.dispose();
     _apiKey.dispose();
     _proxy.dispose();
@@ -120,9 +157,11 @@ class _SettingsPageState extends State<SettingsPage> {
       color: Palette.background,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 640;
+          final narrow = usePhoneWorkspace(MediaQuery.sizeOf(context), constraints.maxWidth);
+          _narrow = narrow;
           final content = SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(narrow ? 16 : 40, 28, narrow ? 16 : 40, 40),
+            key: PageStorageKey(_section),
+            padding: EdgeInsets.fromLTRB(narrow ? 16 : 40, narrow ? 16 : 28, narrow ? 16 : 40, 40),
             child: Align(
               alignment: Alignment.topLeft,
               child: ConstrainedBox(
@@ -130,26 +169,21 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      _section.label,
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 16),
+                    // 手机上标题在顶栏里。
+                    if (!narrow) ...[
+                      Text(
+                        _section.label,
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     ..._sectionBody(),
                   ],
                 ),
               ),
             ),
           );
-          if (narrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _SectionTabs(selected: _section, onSelected: (s) => setState(() => _section = s)),
-                Expanded(child: content),
-              ],
-            );
-          }
+          if (narrow) return _phone(content);
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -161,6 +195,62 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
+
+  /// 手机上点进了某一类（否则是分类列表）。
+  bool _narrow = false;
+  bool _phoneDetail = false;
+
+  /// 手机：先是一列分类，点进去是这一类的设置，左上角和返回键回到列表。
+  Widget _phone(Widget content) {
+    // 返回键由外壳先交给 [_onBack]（见 [SettingsBack]）。
+    return _phoneDetail
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PhoneHeader(
+                leading: IconButton(
+                  tooltip: '返回',
+                  icon: const Icon(Icons.arrow_back, size: 22),
+                  onPressed: _onBack,
+                ),
+                title: _section.label,
+              ),
+              Expanded(child: content),
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PhoneHeader(leading: AppMenuButton.maybe(context, size: 44), title: '应用设置'),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  children: [
+                    for (final section in SettingsSection.values)
+                      _PhoneSectionTile(
+                        section: section,
+                        hint: _sectionHint(section),
+                        onTap: () => setState(() {
+                          _section = section;
+                          _phoneDetail = true;
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+  }
+
+  /// 分类列表里写在名字下面的一句（现在的状态）。
+  String? _sectionHint(SettingsSection section) => switch (section) {
+    SettingsSection.connection =>
+      _s.isConnectionSet
+          ? (Uri.tryParse(_s.baseUrl.trim())?.host ?? _s.baseUrl.trim())
+          : '还没填服务地址和密钥',
+    SettingsSection.about => '版本 $appVersion',
+    _ => null,
+  };
 
   List<Widget> _sectionBody() => switch (_section) {
     SettingsSection.connection => _connection(),
@@ -223,10 +313,12 @@ class _SettingsPageState extends State<SettingsPage> {
       _SettingRow(
         title: '存图文件夹',
         subtitle: widget.imageStore.root.path,
-        trailing: OutlinedButton(
-          onPressed: () => openFolder(widget.imageStore.root),
-          child: const Text('打开'),
-        ),
+        trailing: canOpenFolders
+            ? OutlinedButton(
+                onPressed: () => openFolder(widget.imageStore.root),
+                child: const Text('打开'),
+              )
+            : const SizedBox.shrink(),
       ),
       _FilenameTemplateSetting(settings: _s, onChanged: () => _set(() {})),
       _SettingRow(
@@ -427,47 +519,71 @@ class _SectionList extends StatelessWidget {
 }
 
 /// 窄窗口：分类排成一行标签。
-class _SectionTabs extends StatelessWidget {
-  const _SectionTabs({required this.selected, required this.onSelected});
+/// 手机设置页的顶栏：左边菜单或返回，右边标题。
+class _PhoneHeader extends StatelessWidget {
+  const _PhoneHeader({required this.leading, required this.title});
 
-  final SettingsSection selected;
-  final ValueChanged<SettingsSection> onSelected;
+  final Widget? leading;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 48,
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: const BoxDecoration(
         color: Palette.panel,
         border: Border(bottom: BorderSide(color: Palette.border)),
       ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: Row(
         children: [
-          for (final s in SettingsSection.values)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Material(
-                color: s == selected ? Palette.raised : Colors.transparent,
-                borderRadius: BorderRadius.circular(6),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => onSelected(s),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        s.label,
-                        style: TextStyle(color: s == selected ? Palette.accent : Palette.muted),
-                      ),
+          if (leading != null) leading! else const SizedBox(width: 10),
+          const SizedBox(width: 6),
+          Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 手机设置页分类列表里的一行：图标、名字（下面一句状态）、右箭头。
+class _PhoneSectionTile extends StatelessWidget {
+  const _PhoneSectionTile({required this.section, required this.hint, required this.onTap});
+
+  final SettingsSection section;
+  final String? hint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: Row(
+          children: [
+            Icon(section.icon, size: 22, color: Palette.muted),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(section.label, style: const TextStyle(fontSize: 16)),
+                  if (hint case final hint?) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: Palette.faint),
                     ),
-                  ),
-                ),
+                  ],
+                ],
               ),
             ),
-        ],
+            const Icon(Icons.chevron_right, size: 22, color: Palette.faint),
+          ],
+        ),
       ),
     );
   }
@@ -500,23 +616,35 @@ class _SettingRow extends StatelessWidget {
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Palette.border)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: const TextStyle(fontSize: 14)),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(subtitle!, style: const TextStyle(fontSize: 12, color: Palette.faint)),
-                ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stack =
+              trailing is! Switch &&
+              (constraints.maxWidth < 450 || MediaQuery.textScalerOf(context).scale(14) > 17);
+          final labels = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 14)),
+              if (subtitle != null) ...[
+                const SizedBox(height: 3),
+                Text(subtitle!, style: const TextStyle(fontSize: 12, color: Palette.faint)),
               ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          trailing,
-        ],
+            ],
+          );
+          if (stack) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [labels, const SizedBox(height: 8), trailing],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: labels),
+              const SizedBox(width: 16),
+              trailing,
+            ],
+          );
+        },
       ),
     );
   }
@@ -585,9 +713,11 @@ class _LayoutSetting extends StatelessWidget {
         : defaultLayoutId;
     return _SettingRow(
       title: '页面布局',
-      subtitle: '生成页怎么排各个面板',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
+      subtitle: '调整宽屏生成页的面板排列。手机窄屏使用固定布局',
+      trailing: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           NaiDropdown<String>(
             value: value,
@@ -599,7 +729,6 @@ class _LayoutSetting extends StatelessWidget {
               onChanged();
             },
           ),
-          const SizedBox(width: 8),
           OutlinedButton(onPressed: () => _edit(context), child: const Text('编辑布局')),
         ],
       ),
@@ -708,7 +837,7 @@ class _FilenameTemplateSettingState extends State<_FilenameTemplateSetting> {
           child: SelectableText(
             '标记写成 {标记}，可以用 | 接过滤器，例如 {prompt|first:40|pre:-}。'
             '没有值的标记什么都不输出，它的 pre / suf 也跳过。过滤器从左到右依次生效，'
-            '所以 {prompt|tags:4|tags:-2} 是跳过前两个标签、取接下来两个。\n\n'
+            '所以 {prompt|tags:4|tags:-2} 是跳过前两个标签、取接下来两个\n\n'
             '标记\n'
             '{prompt} 提示词（没用截取类过滤器时最多 80 个字）\n'
             '{seed} 种子\n'
@@ -768,18 +897,25 @@ class _About extends StatelessWidget {
                 _SettingRow(
                   title: '设置和数据文件夹',
                   subtitle: dir?.path ?? '',
-                  trailing: OutlinedButton(
-                    onPressed: dir == null ? null : () => openFolder(dir),
-                    child: const Text('打开'),
-                  ),
+                  trailing: canOpenFolders
+                      ? OutlinedButton(
+                          onPressed: dir == null ? null : () => openFolder(dir),
+                          child: const Text('打开'),
+                        )
+                      : const SizedBox.shrink(),
                 ),
                 _SettingRow(
                   title: '错误日志',
                   subtitle: hasLog ? '反馈问题时可以附上这个文件' : '还没有记录过错误',
-                  trailing: OutlinedButton(
-                    onPressed: hasLog ? () => revealInExplorer(log.path) : null,
-                    child: const Text('在文件夹中显示'),
-                  ),
+                  trailing: canShareFiles
+                      ? OutlinedButton(
+                          onPressed: hasLog ? () => shareFile(log.path) : null,
+                          child: const Text('分享'),
+                        )
+                      : OutlinedButton(
+                          onPressed: hasLog ? () => revealInExplorer(log.path) : null,
+                          child: const Text('在文件夹中显示'),
+                        ),
                 ),
               ],
             );

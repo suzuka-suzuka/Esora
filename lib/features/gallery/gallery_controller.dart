@@ -501,6 +501,18 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
     ];
   }
 
+  /// 区分点开预览的图片和用户长按或框选的图片。
+  bool get hasExplicitSelection => _selected.isNotEmpty;
+
+  void startSelection(GalleryItem item) {
+    final key = galleryPathKey(item.path);
+    _selected
+      ..clear()
+      ..add(key);
+    _focused = _anchor = key;
+    _notify();
+  }
+
   bool isSelected(GalleryItem item) {
     final key = galleryPathKey(item.path);
     return _selected.isNotEmpty ? _selected.contains(key) : _focused == key;

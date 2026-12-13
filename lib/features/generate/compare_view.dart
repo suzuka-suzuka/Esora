@@ -476,17 +476,57 @@ class _CompareViewState extends State<CompareView> {
       },
       child: Listener(
         onPointerDown: (_) => _focus.requestFocus(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Toolbar(controller: c, refPin: refPin, onMode: _setMode, onToggleSync: _toggleSync),
-            const SizedBox(height: 8),
-            Expanded(child: panes),
-            if (_s.compareDiff) ...[
-              const SizedBox(height: 8),
-              _DiffPanel(diff: entry == null ? null : diffParams(refEntry, entry)),
-            ],
-          ],
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            // 矮窗口内避免差异列表把两张对比图压成一条。
+            final compact = bounds.maxHeight < 240;
+            final diff = entry == null ? null : diffParams(refEntry, entry);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Toolbar(
+                  controller: c,
+                  refPin: refPin,
+                  onMode: _setMode,
+                  onToggleSync: _toggleSync,
+                  showDiff: !compact
+                      ? null
+                      : () => showModalBottomSheet<void>(
+                          context: context,
+                          backgroundColor: Palette.panel,
+                          isScrollControlled: true,
+                          showDragHandle: true,
+                          builder: (context) => SafeArea(
+                            top: false,
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: MediaQuery.sizeOf(context).height * .52,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.fromLTRB(12, 0, 12, 6),
+                                    child: Text(
+                                      '参数差异',
+                                      style: TextStyle(fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  Expanded(child: _DiffPanel(diff: diff)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(child: panes),
+                if (_s.compareDiff && !compact) ...[
+                  const SizedBox(height: 8),
+                  _DiffPanel(diff: diff),
+                ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -514,8 +554,10 @@ class _Toolbar extends StatelessWidget {
     required this.refPin,
     required this.onMode,
     required this.onToggleSync,
+    this.showDiff,
   });
 
+  final VoidCallback? showDiff;
   final GenerateController controller;
   final PinnedImage refPin;
   final ValueChanged<String> onMode;
@@ -544,8 +586,10 @@ class _Toolbar extends StatelessWidget {
       height: 44,
       child: Row(
         children: [
-          const Icon(Icons.push_pin, size: 16, color: Palette.accent),
-          const SizedBox(width: 8),
+          if (MediaQuery.sizeOf(context).width > 360) ...[
+            const Icon(Icons.push_pin, size: 16, color: Palette.accent),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -580,10 +624,16 @@ class _Toolbar extends StatelessWidget {
             wipe ? null : onToggleSync,
           ),
           const SizedBox(width: 8),
-          toggle(Icons.difference_outlined, '参数差异', s.compareDiff, () {
-            s.compareDiff = !s.compareDiff;
-            c.settingsChanged();
-          }),
+          toggle(
+            Icons.difference_outlined,
+            '参数差异',
+            s.compareDiff && showDiff == null,
+            showDiff ??
+                () {
+                  s.compareDiff = !s.compareDiff;
+                  c.settingsChanged();
+                },
+          ),
           toggle(Icons.close, '退出对比', false, c.toggleCompare),
         ],
       ),

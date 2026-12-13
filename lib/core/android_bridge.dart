@@ -1,0 +1,78 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// 和 Android 原生代码说话（`android/app/src/main/kotlin/.../MainActivity.kt`，通道 `esora/android`）。
+///
+/// 只在 Android 上调用；Windows 上这些事各有自己的办法（DPAPI、资源管理器、回收站）。
+abstract final class AndroidBridge {
+  static const _channel = MethodChannel('esora/android');
+
+  /// 用 Android Keystore 里的密钥加密（AES-GCM），失败时返回 null。
+  static Future<String?> seal(String plain) => _call<String>('seal', plain);
+
+  /// 解开 [seal] 的结果；解不开（重装过、数据被改过）时返回 null。
+  static Future<String?> open(String sealed) => _call<String>('open', sealed);
+
+  /// 系统相册的 Pictures 文件夹，一般是 `/storage/emulated/0/Pictures`。
+  static Future<String?> picturesDir() => _call<String>('picturesDir');
+
+  /// 系统的「下载」文件夹。
+  static Future<String?> downloadsDir() => _call<String>('downloadsDir');
+
+  /// 让系统相册马上看到新存的图。
+  static Future<void> scanFiles(List<String> paths) async {
+    if (paths.isEmpty) return;
+    await _call<void>('scanFiles', paths);
+  }
+
+  /// 有没有读相册的权限（看得到不是 Esora 自己存的图，比如重装前存的）。
+  static Future<bool> hasPhotoAccess() async => await _call<bool>('hasPhotoAccess') ?? false;
+
+  /// 弹系统的权限框，返回给没给。
+  static Future<bool> requestPhotoAccess() async =>
+      await _call<bool>('requestPhotoAccess') ?? false;
+
+  /// 相册只授权读取用户所选的图片。临时副本仅在 [use] 期间有效。
+  static Future<T?> withPhotos<T>({
+    required bool multiple,
+    required Future<T> Function(List<String> paths) use,
+  }) async {
+    final cache = await getTemporaryDirectory();
+    final dir = await cache.createTemp('esora-photos-');
+    try {
+      final paths = await _channel.invokeListMethod<String>('pickPhotos', {
+        'multiple': multiple,
+        'directory': dir.path,
+      });
+      if (paths == null || paths.isEmpty) return null;
+      return await use(paths);
+    } finally {
+      try {
+        await dir.delete(recursive: true);
+      } on FileSystemException {
+        // 系统也可能已回收缓存。
+      }
+    }
+  }
+
+  /// 移到系统回收站（相册里能还原 30 天），系统会先让用户确认。返回没移走的文件。
+  static Future<List<String>> trash(List<String> paths) async {
+    final failed = await _channel.invokeListMethod<String>('trash', paths);
+    return failed ?? paths;
+  }
+
+  /// 打开系统的分享面板。
+  static Future<bool> share(String path) async => await _call<bool>('share', path) ?? false;
+
+  static Future<T?> _call<T>(String method, [Object? arguments]) async {
+    try {
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+}

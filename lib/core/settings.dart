@@ -470,7 +470,8 @@ class AppSettings {
           : 'checker',
       historyScrollLock: json['historyScrollLock'] == true,
       streamUnprocessed: json['streamUnprocessed'] == true,
-      msPerStepMegapixel: json['msPerStepMegapixel'] is num && (json['msPerStepMegapixel'] as num) > 0
+      msPerStepMegapixel:
+          json['msPerStepMegapixel'] is num && (json['msPerStepMegapixel'] as num) > 0
           ? (json['msPerStepMegapixel'] as num).toDouble()
           : 300,
       straightAlpha: json['straightAlpha'] != false,
@@ -570,7 +571,7 @@ class SettingsStore {
     for (final field in _secretFields) {
       final sealed = data.remove('${field}Encrypted');
       if (sealed is String) {
-        final plain = box?.open(sealed);
+        final plain = await box?.open(sealed);
         if (plain == null) {
           unreadable.add(field);
         } else {
@@ -581,8 +582,7 @@ class SettingsStore {
         if (data[field] case final String value when _isSecret(field, value)) plaintext = true;
       }
     }
-    final settings = AppSettings.fromJson(data)
-      ..apiKeyUnreadable = unreadable.contains('apiKey');
+    final settings = AppSettings.fromJson(data)..apiKeyUnreadable = unreadable.contains('apiKey');
     if (plaintext) {
       try {
         await save(settings);
@@ -593,37 +593,44 @@ class SettingsStore {
     return settings;
   }
 
-  Map<String, Object?> _encode(AppSettings settings) {
+  Future<Map<String, Object?>> _encode(AppSettings settings) async {
     final json = settings.toJson();
     final box = secrets;
     if (box == null) return json;
-    String? seal(String field, Object? value) {
+    Future<String?> seal(String field, Object? value) async {
       if (value is! String || !_isSecret(field, value)) return null;
       final cached = _sealed[field];
       if (cached != null && cached.$1 == value) return cached.$2;
-      final sealed = box.seal(value);
+      final sealed = await box.seal(value);
       if (sealed != null) _sealed[field] = (value, sealed);
       return sealed;
     }
 
+    final sealed = {
+      for (final field in _secretFields) field: ?await seal(field, json[field]),
+    };
     // 加密失败的项照旧明文写，免得密钥丢了。
     return {
       for (final MapEntry(:key, :value) in json.entries)
-        if (_secretFields.contains(key) ? seal(key, value) : null case final sealed?)
-          '${key}Encrypted': sealed
-        else
-          key: value,
+        if (sealed[key] case final s?) '${key}Encrypted': s else key: value,
     };
   }
 
+  /// 上一次还没写完的保存：一次只写一个，免得两次保存同时写临时文件。
+  Future<void> _saving = Future.value();
+
   /// 先写临时文件再替换，避免写一半断电把设置弄坏。
-  Future<void> save(AppSettings settings) async {
+  Future<void> save(AppSettings settings) {
+    final next = _saving.catchError((_) {}).then((_) => _write(settings));
+    _saving = next;
+    return next;
+  }
+
+  Future<void> _write(AppSettings settings) async {
+    final content = const JsonEncoder.withIndent('  ').convert(await _encode(settings));
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.tmp');
-    await temp.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(_encode(settings)),
-      flush: true,
-    );
+    await temp.writeAsString(content, flush: true);
     await temp.rename(file.path);
   }
 }

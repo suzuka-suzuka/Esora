@@ -43,8 +43,22 @@ class EsoraApp extends StatelessWidget {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: buildTheme(),
       shortcuts: appShortcuts,
-      builder: (context, child) => WindowFrame(
-        child: child ?? const SizedBox.shrink(),
+      // 手机上让开状态栏、刘海和底部手势条（桌面上这些都是 0）；状态栏图标用浅色。
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.light,
+          statusBarBrightness: Brightness.dark,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarContrastEnforced: false,
+        ),
+        child: WindowFrame(
+          child: ColoredBox(
+            color: Palette.inset,
+            child: SafeArea(child: child ?? const SizedBox.shrink()),
+          ),
+        ),
       ),
       home: AppShell(
         settings: settings,

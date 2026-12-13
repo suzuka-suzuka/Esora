@@ -1705,7 +1705,7 @@ class _BoardMenu extends StatelessWidget {
         !await _confirm(
           context,
           '删掉「${_name(board)}」？',
-          '板上的 ${_contents(board)}会一起删掉，不能撤销。图片文件和历史不受影响。',
+          '板上的 ${_contents(board)}会一起删掉，不能撤销。图片文件和历史不受影响',
           '删掉',
         )) {
       return;
@@ -1718,7 +1718,7 @@ class _BoardMenu extends StatelessWidget {
     if (!await _confirm(
       context,
       '清空「${_name(board)}」？',
-      '板上的 ${_contents(board)}都会拿掉，图片文件和历史不受影响。',
+      '板上的 ${_contents(board)}都会拿掉，图片文件和历史不受影响',
       '清空',
     )) {
       return;

@@ -610,7 +610,7 @@ class GenerateController extends ChangeNotifier {
       if (!meter.overflows) {
         _tooLong.remove(key);
       } else if (!usage.estimated && _tooLong.add(key)) {
-        _tell('$name太长，超出的部分会被截掉。现在用了 ${meter.counts.join(' + ')} / ${meter.limit} 个词元。');
+        _tell('$name太长，超出的部分会被截掉。现在用了 ${meter.counts.join(' + ')} / ${meter.limit} 个词元');
       }
     }
 
@@ -623,7 +623,7 @@ class GenerateController extends ChangeNotifier {
     if (!p.model.hasCharacters) {
       for (final (key, text) in [('prompt', p.prompt), ('negative', p.negativePrompt)]) {
         if (longestRandomOptions(text).split('|').length > 5) {
-          _tellOnce('promptMixTooMany-$key', '提示词混合最多 6 段，多出来的「|」会被忽略。');
+          _tellOnce('promptMixTooMany-$key', '提示词混合最多 6 段，多出来的「|」会被忽略');
         }
       }
     }
@@ -898,6 +898,13 @@ class GenerateController extends ChangeNotifier {
       return false;
     }
     return setBaseImage(bytes, source: entry);
+  }
+
+  /// 手机共用一个预览区。明确选用基础图后退出历史、对比和钉图板预览。
+  void previewBaseImage() {
+    if (baseImage == null) return;
+    if (comparing) toggleCompare();
+    deselect();
   }
 
   void removeBaseImage() {
@@ -2610,7 +2617,7 @@ class GenerateController extends ChangeNotifier {
     }
     params.highEffortOnly = preciseRefs.isNotEmpty;
     if (params.model.hasEffort && params.effort == Effort.medium && params.highEffortOnly) {
-      _tellOnce('preciseHighEffort', '精准参考要用标准档：有精准参考图时按标准档生成，删掉精准参考图就回到节省档。');
+      _tellOnce('preciseHighEffort', '精准参考要用标准档：有精准参考图时按标准档生成，删掉精准参考图就回到节省档');
     }
     super.notifyListeners();
   }

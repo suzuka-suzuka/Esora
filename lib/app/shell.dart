@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../core/android_bridge.dart';
 import '../core/image_store.dart';
 import '../core/settings.dart';
 import '../core/vibe_cache.dart';
@@ -10,12 +13,15 @@ import '../features/gallery/gallery_page.dart';
 import '../features/generate/generate_controller.dart';
 import '../features/generate/generate_page.dart';
 import '../features/settings/settings_page.dart';
+import 'app_menu.dart';
 import 'palette.dart';
+import 'phone_layout.dart';
 
 /// 导航栏上的页面。
 enum AppPage { generate, gallery, settings }
 
 /// 应用外壳：最左边一条导航栏（生成 / 图库 / 设置），右边是当前页面。
+/// 手机上（窄于 [AppMenu.breakpoint]）没有导航栏，各页顶栏的菜单按钮拉出抽屉。
 ///
 /// 生成页一直留着（切走再回来，正在生成的、输入框里的都还在）；图库和设置第一次点开时才建。
 class AppShell extends StatefulWidget {
@@ -64,6 +70,17 @@ class _AppShellState extends State<AppShell> {
 
   AppPage _page = AppPage.generate;
   final _visited = <AppPage>{AppPage.generate};
+  final _scaffold = GlobalKey<ScaffoldState>();
+  ValueChanged<String>? _onGalleryPick;
+
+  /// 窗口宽度跨过 [AppMenu.breakpoint] 时外面一层换了（抽屉 / 导航栏），页面本身要原样留着。
+  final _pagesKey = GlobalKey();
+
+  /// 返回键先问设置页要不要自己处理（手机上从某一类回到分类列表）。
+  final _settingsBack = SettingsBack();
+
+  /// Android：这次运行里问过读相册的权限没有（系统拒绝两次后就不再弹框了）。
+  bool _askedPhotoAccess = false;
 
   @override
   void initState() {
@@ -86,6 +103,7 @@ class _AppShellState extends State<AppShell> {
     if (page == _page) return;
     final leaving = _page;
     setState(() {
+      if (leaving == AppPage.gallery) _onGalleryPick = null;
       _page = page;
       _visited.add(page);
     });
@@ -96,13 +114,41 @@ class _AppShellState extends State<AppShell> {
         ..refreshAccount();
     }
     // 每次打开图库都看一眼文件夹里有没有新图（只读新的和改过的）。
-    if (page == AppPage.gallery) _gallery.refresh();
+    if (page == AppPage.gallery) {
+      _gallery.refresh();
+      _askPhotoAccess();
+    }
+  }
+
+  /// Android：第一次打开图库时要读相册的权限。不给也能看 Esora 自己存的图，
+  /// 给了才看得到重装前存的那些（重装后系统不再把它们算作 Esora 的文件）。
+  Future<void> _askPhotoAccess() async {
+    if (!Platform.isAndroid || _askedPhotoAccess) return;
+    _askedPhotoAccess = true;
+    if (await AndroidBridge.hasPhotoAccess()) return;
+    if (await AndroidBridge.requestPhotoAccess() && mounted) _gallery.refresh();
+  }
+
+  void _openMenu() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _scaffold.currentState?.openDrawer();
+  }
+
+  void _pickFromGallery(ValueChanged<String> onPicked) {
+    _onGalleryPick = (path) {
+      _go(AppPage.generate);
+      onPicked(path);
+    };
+    _go(AppPage.gallery);
   }
 
   /// 没连接时点点数、点生成：关掉盖在上面的页面（导演工具、画布），切到设置。
   void _openSettings() {
     Navigator.of(context).popUntil((route) => route.isFirst);
     _go(AppPage.settings);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _page == AppPage.settings) _settingsBack.openConnection?.call();
+    });
   }
 
   Widget _pageView(AppPage page) {
@@ -121,6 +167,7 @@ class _AppShellState extends State<AppShell> {
         gallery: _gallery,
         controller: _controller,
         active: active,
+        onPickImage: _onGalleryPick,
         onOpenGenerate: () => _go(AppPage.generate),
       ),
       AppPage.settings => SettingsPage(
@@ -128,6 +175,7 @@ class _AppShellState extends State<AppShell> {
         imageStore: widget.imageStore,
         onChanged: _controller.settingsChanged,
         clientFactory: widget.clientFactory,
+        back: _settingsBack,
       ),
     };
     return Offstage(
@@ -138,7 +186,54 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.sizeOf(context).width < 760;
+    final window = MediaQuery.sizeOf(context);
+    final width = window.width;
+    final drawer = width < AppMenu.breakpoint || isShortLandscape(window);
+    final compact = width < 760;
+    AppMenuItem item(AppPage p, IconData icon, String label) =>
+        (icon: icon, label: label, selected: p == _page, onTap: () => _go(p));
+    final menu = AppDrawer(
+      items: [
+        item(AppPage.generate, Icons.auto_awesome_outlined, '生成'),
+        item(AppPage.gallery, Icons.photo_library_outlined, '图库'),
+        item(AppPage.settings, Icons.settings_outlined, '应用设置'),
+      ],
+    );
+    final pages = Stack(
+      key: _pagesKey,
+      children: [for (final page in AppPage.values) Positioned.fill(child: _pageView(page))],
+    );
+    // 抽屉打开时由 Scaffold 自己处理返回，底下的页面和面板保持原样。
+    final menuOpen = drawer && (_scaffold.currentState?.isDrawerOpen ?? false);
+    return PopScope(
+      canPop: menuOpen || _page == AppPage.generate,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || menuOpen) return;
+        if (_page == AppPage.settings && _settingsBack.handle()) return;
+        if (_page == AppPage.gallery && _onGalleryPick == null && _gallery.hasExplicitSelection) {
+          _gallery.clearSelection();
+          return;
+        }
+        _go(AppPage.generate);
+      },
+      child: drawer
+          ? Scaffold(
+              key: _scaffold,
+              backgroundColor: Palette.background,
+              drawer: _onGalleryPick == null ? menu : null,
+              onDrawerChanged: (_) => setState(() {}),
+              body: AppMenu(
+                open: _openMenu,
+                pickFromGallery: _pickFromGallery,
+                isOpen: menuOpen,
+                child: pages,
+              ),
+            )
+          : _withRail(compact, pages),
+    );
+  }
+
+  Widget _withRail(bool compact, Widget pages) {
     return Scaffold(
       backgroundColor: Palette.inset,
       body: Row(
@@ -153,14 +248,7 @@ class _AppShellState extends State<AppShell> {
               ),
               child: ClipRRect(
                 borderRadius: const BorderRadius.only(topLeft: Radius.circular(10)),
-                child: ColoredBox(
-                  color: Palette.background,
-                  child: Stack(
-                    children: [
-                      for (final page in AppPage.values) Positioned.fill(child: _pageView(page)),
-                    ],
-                  ),
-                ),
+                child: ColoredBox(color: Palette.background, child: pages),
               ),
             ),
           ),
@@ -187,11 +275,7 @@ class _ContentCornerBorderPainter extends CustomPainter {
     final path = Path()
       ..moveTo(0.5, size.height)
       ..lineTo(0.5, radius)
-      ..arcToPoint(
-        Offset(radius, 0.5),
-        radius: Radius.circular(radius - 0.5),
-        clockwise: true,
-      )
+      ..arcToPoint(Offset(radius, 0.5), radius: Radius.circular(radius - 0.5), clockwise: true)
       ..lineTo(size.width, 0.5);
     canvas.drawPath(path, paint);
   }

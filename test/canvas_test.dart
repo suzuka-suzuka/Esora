@@ -6,8 +6,10 @@ import 'package:esora/core/canvas_pixels.dart';
 import 'package:esora/core/inpaint.dart' show encodePng;
 import 'package:esora/core/mask_grid.dart';
 import 'package:esora/core/settings.dart';
+import 'package:esora/core/touch.dart';
 import 'package:esora/features/generate/canvas_document.dart';
 import 'package:esora/features/generate/canvas_editor.dart';
+import 'package:esora/features/generate/widgets.dart' show SquareButton;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -285,6 +287,61 @@ void main() {
       }
     }
 
+    testWidgets('手机宽度：撤销、重做在顶上那条，底部工具条可以左右滑', (tester) async {
+      tester.view.physicalSize = const Size(392, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final whitePng = encodePng(_solid(64, 64, [255, 255, 255, 255]), 64, 64);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => openCanvasMaskEditor(
+                    context,
+                    image: whitePng,
+                    baseImageProvider: MemoryImage(whitePng),
+                    width: 64,
+                    height: 64,
+                    maskCanvasWidth: 64,
+                    maskCanvasHeight: 64,
+                    canvasPrefs: CanvasPrefs(),
+                    maskPrefs: MaskPrefs(brushSize: 2),
+                  ),
+                  child: const Text('打开蒙版模式'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开蒙版模式'));
+      await settle(tester);
+      VoidCallback? undo() => tester
+          .widget<SquareButton>(
+            find.ancestor(of: find.byIcon(Icons.undo), matching: find.byType(SquareButton)),
+          )
+          .onPressed;
+      expect(find.byTooltip('撤销').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('撤销（Ctrl+Z）'), findsNothing, reason: '底部工具条里不再重复放');
+      expect(find.byTooltip('重做').hitTestable(), findsOneWidget);
+      expect(undo(), isNull);
+
+      const center = Offset(196, 425);
+      await drag(tester, center - const Offset(40, 0), center + const Offset(40, 0));
+      expect(undo(), isNotNull);
+      await tester.tap(find.byTooltip('撤销'));
+      await tester.pump();
+      expect(undo(), isNull);
+
+      // 底部工具条比屏幕宽，横着滑到最右边能看到蒙版尺寸。
+      expect(find.byType(SingleChildScrollView), findsWidgets);
+      await tester.tap(find.byTooltip('关闭（不保存）'));
+      await settle(tester);
+    });
+
     testWidgets('画一笔后保存：画到的地方是黑色，别处透明', (tester) async {
       final save = await pumpEditor(tester, CanvasPrefs(drawSize: 10));
       await open(tester);
@@ -358,6 +415,63 @@ void main() {
       expect(_px(px!, 64, 41, 40), [0, 0, 0, 255]);
       expect(_px(px, 64, 11, 10)[3], 0);
     });
+
+    SquareButton squareButton(WidgetTester tester, IconData icon) => tester.widget<SquareButton>(
+      find.ancestor(of: find.byIcon(icon), matching: find.byType(SquareButton)),
+    );
+
+    for (final cut in [false, true]) {
+      testWidgets(cut ? '选区：点「剪切到新图层」，原来的地方清空' : '选区：点「复制到新图层」，原来的地方还在', (tester) async {
+        final save = await pumpEditor(tester, CanvasPrefs(drawSize: 10, brushTip: BrushTip.square));
+        await open(tester);
+        await drag(tester, canvasPoint(tester, 10, 10), canvasPoint(tester, 12, 10));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+        await tester.pump();
+        final icon = cut ? Icons.content_cut : Icons.library_add_outlined;
+        expect(squareButton(tester, icon).onPressed, isNull, reason: '没有选区时不能点');
+        await drag(tester, canvasPoint(tester, 2, 2), canvasPoint(tester, 20, 20));
+        expect(squareButton(tester, icon).onPressed, isNotNull);
+        await tester.tap(find.byIcon(icon));
+        await tester.pump();
+        // 新图层在最上面并选中：再框一次把它挪走，看原来的图层上还剩什么。
+        await drag(tester, canvasPoint(tester, 2, 2), canvasPoint(tester, 20, 20));
+        await drag(tester, canvasPoint(tester, 10, 10), canvasPoint(tester, 40, 40));
+        final png = await save();
+        final px = await tester.runAsync(() => _decodePixels(png!));
+        expect(_px(px!, 64, 41, 40), [0, 0, 0, 255], reason: '新图层上的那块挪过去了');
+        expect(_px(px, 64, 11, 10)[3], cut ? 0 : 255);
+      });
+    }
+
+    for (final touch in [false, true]) {
+      testWidgets(touch ? '仿制（手机）：选了工具先点画布设来源，再涂抹复制' : '仿制（电脑）：点「设来源」按钮再点画布，也能设来源', (tester) async {
+        debugTouchOnly = touch;
+        addTearDown(() => debugTouchOnly = null);
+        final save = await pumpEditor(tester, CanvasPrefs(drawSize: 10, brushTip: BrushTip.square));
+        await open(tester);
+        await drag(tester, canvasPoint(tester, 10, 10), canvasPoint(tester, 12, 10));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+        await tester.pump();
+        if (touch) {
+          expect(find.text('点要复制处'), findsOneWidget);
+        } else {
+          expect(find.text('Alt+点击设置来源'), findsOneWidget);
+          await tester.tap(find.byIcon(Icons.my_location));
+          await tester.pump();
+          expect(find.text('点画布上要复制的地方'), findsOneWidget);
+        }
+        expect(squareButton(tester, Icons.my_location).selected, isTrue);
+        await tester.tapAt(canvasPoint(tester, 11, 10));
+        await tester.pump();
+        expect(squareButton(tester, Icons.my_location).selected, isFalse);
+        expect(find.text(touch ? '涂抹复制' : 'Alt+点击换来源'), findsOneWidget);
+        await drag(tester, canvasPoint(tester, 41, 40), canvasPoint(tester, 43, 40));
+        final png = await save();
+        final px = await tester.runAsync(() => _decodePixels(png!));
+        expect(_px(px!, 64, 42, 40)[3], greaterThan(200), reason: '从来源那块复制过来');
+        expect(_px(px, 64, 11, 10)[3], 255, reason: '设来源那一下没有画东西');
+      });
+    }
 
     testWidgets('画布蒙版模式：涂蒙版、切到绘图图层画一笔、统一撤销并同时保存蒙版和图', (tester) async {
       tester.view.physicalSize = const Size(1200, 900);

@@ -325,7 +325,7 @@ extension PinActions on GenerateController {
       return;
     }
     if (board.pins.length >= pinBoardLimit) {
-      _fail('这块钉图板已经钉满 $pinBoardLimit 张了。先拿掉一张，或者新建一块板。');
+      _fail('这块钉图板已经钉满 $pinBoardLimit 张了。先拿掉一张，或者新建一块板');
       return;
     }
     final height = max(

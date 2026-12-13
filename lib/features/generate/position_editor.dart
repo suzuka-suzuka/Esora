@@ -128,149 +128,205 @@ class _PositionEditorState extends State<PositionEditor> {
         ? overlappingCharacters(chars, freeform: !grid)
         : const <int>{};
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(height: 64, child: Center(child: _tabs(chars))),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                var w = constraints.maxWidth;
-                var h = w / aspect;
-                if (h > constraints.maxHeight) {
-                  h = constraints.maxHeight;
-                  w = h * aspect;
-                }
-                final size = Size(w, h);
-                final order = [
-                  for (var i = 0; i < chars.length; i++)
-                    if (i != _selected) i,
-                  _selected,
-                ];
-                return Center(
-                  child: SizedBox.fromSize(
-                    key: const ValueKey('position-canvas'),
-                    size: size,
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.precise,
-                      child: GestureDetector(
-                        onPanDown: (d) => _onDown(d.localPosition, size),
-                        onPanUpdate: (d) => _moveTo(d.localPosition, size),
-                        onTapUp: (d) => _onTap(d.localPosition, size),
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: Palette.panel,
-                                  border: Border.all(color: Palette.border, width: 0.8),
-                                ),
-                              ),
-                            ),
-                            if (base != null)
-                              Positioned.fill(
-                                child: Opacity(
-                                  opacity: 0.7,
-                                  child: Image(
-                                    image: base.image,
-                                    fit: BoxFit.fill,
-                                    gaplessPlayback: true,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final short = box.maxHeight < 340;
+        final compact = short || box.maxWidth < 620;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!short)
+              SizedBox(
+                height: compact ? 52 : 64,
+                child: Center(child: _tabs(chars)),
+              ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    var w = constraints.maxWidth;
+                    var h = w / aspect;
+                    if (h > constraints.maxHeight) {
+                      h = constraints.maxHeight;
+                      w = h * aspect;
+                    }
+                    final size = Size(w, h);
+                    final order = [
+                      for (var i = 0; i < chars.length; i++)
+                        if (i != _selected) i,
+                      _selected,
+                    ];
+                    return Center(
+                      child: SizedBox.fromSize(
+                        key: const ValueKey('position-canvas'),
+                        size: size,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.precise,
+                          child: GestureDetector(
+                            onPanDown: (d) => _onDown(d.localPosition, size),
+                            onPanUpdate: (d) => _moveTo(d.localPosition, size),
+                            onTapUp: (d) => _onTap(d.localPosition, size),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Positioned.fill(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Palette.panel,
+                                      border: Border.all(color: Palette.border, width: 0.8),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            if (base != null && base.focused)
-                              Positioned.fill(
-                                child: CustomPaint(
-                                  painter: _FocusPainter(base.focusArea!, base.mask!),
-                                ),
-                              ),
-                            Positioned.fill(
-                              child: CustomPaint(
-                                painter: grid
-                                    ? _GuidePainter(
-                                        const [0.2, 0.4, 0.6, 0.8],
-                                        const [0.2, 0.4, 0.6, 0.8],
-                                      )
-                                    : _GuidePainter.of(
-                                        _guideLines(
-                                          _guide,
-                                          _c.settings.gridColumns,
-                                          _c.settings.gridRows,
-                                        ),
+                                if (base != null)
+                                  Positioned.fill(
+                                    child: Opacity(
+                                      opacity: 0.7,
+                                      child: Image(
+                                        image: base.image,
+                                        fit: BoxFit.fill,
+                                        gaplessPlayback: true,
                                       ),
-                              ),
-                            ),
-                            for (final i in order)
-                              Positioned(
-                                left: chars[i].x * w - _markerSize / 2,
-                                top: chars[i].y * h - _markerSize / 2,
-                                child: _Marker(
-                                  index: i,
-                                  character: chars[i],
-                                  selected: i == _selected,
-                                  overlapping: overlap.contains(i),
+                                    ),
+                                  ),
+                                if (base != null && base.focused)
+                                  Positioned.fill(
+                                    child: CustomPaint(
+                                      painter: _FocusPainter(base.focusArea!, base.mask!),
+                                    ),
+                                  ),
+                                Positioned.fill(
+                                  child: CustomPaint(
+                                    painter: grid
+                                        ? _GuidePainter(
+                                            const [0.2, 0.4, 0.6, 0.8],
+                                            const [0.2, 0.4, 0.6, 0.8],
+                                          )
+                                        : _GuidePainter.of(
+                                            _guideLines(
+                                              _guide,
+                                              _c.settings.gridColumns,
+                                              _c.settings.gridRows,
+                                            ),
+                                          ),
+                                  ),
                                 ),
-                              ),
-                          ],
+                                for (final i in order)
+                                  Positioned(
+                                    left: chars[i].x * w - _markerSize / 2,
+                                    top: chars[i].y * h - _markerSize / 2,
+                                    child: _Marker(
+                                      index: i,
+                                      character: chars[i],
+                                      selected: i == _selected,
+                                      overlapping: overlap.contains(i),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                );
-              },
+                    );
+                  },
+                ),
+              ),
             ),
-          ),
-        ),
-        SizedBox(
-          height: 64,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Row(
-              children: [
-                if (!grid) ...[
-                  const Text('参考线', style: TextStyle(fontSize: 14, color: Palette.muted)),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 240,
-                    child: Segmented<_Guide>(
-                      values: _Guide.values,
-                      selected: _guide,
-                      label: (g) => g.label,
-                      height: 36,
-                      onChanged: (g) => _setGuide(() => _c.settings.positionGrid = g.name),
-                    ),
-                  ),
-                  if (_guide == _Guide.grid) ...[
-                    const SizedBox(width: 10),
-                    _Stepper(
-                      tooltip: '列数',
-                      value: _c.settings.gridColumns,
-                      onChanged: (v) => _setGuide(() => _c.settings.gridColumns = v),
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4),
-                      child: Text('×', style: TextStyle(color: Palette.muted)),
-                    ),
-                    _Stepper(
-                      tooltip: '行数',
-                      value: _c.settings.gridRows,
-                      onChanged: (v) => _setGuide(() => _c.settings.gridRows = v),
+            SizedBox(
+              height: compact ? 52 : 64,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 24),
+                child: Row(
+                  children: [
+                    if (!grid && compact)
+                      SquareButton(
+                        icon: Icons.grid_4x4,
+                        tooltip: '参考线',
+                        selected: _guide != _Guide.none,
+                        onPressed: _showGuides,
+                      )
+                    else if (!grid) ...[
+                      const Text('参考线', style: TextStyle(fontSize: 14, color: Palette.muted)),
+                      const SizedBox(width: 8),
+                      SizedBox(width: 240, child: _guideOptions()),
+                      if (_guide == _Guide.grid) ...[const SizedBox(width: 10), _gridSize()],
+                    ],
+                    if (short) Expanded(child: Center(child: _tabs(chars))) else const Spacer(),
+                    FilledButton(
+                      onPressed: () => _c.setEditingPositions(false),
+                      child: const Text('完成'),
                     ),
                   ],
-                ],
-                const Spacer(),
-                FilledButton(
-                  onPressed: () => _c.setEditingPositions(false),
-                  child: const Text('完成'),
                 ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _guideOptions() => Segmented<_Guide>(
+    values: _Guide.values,
+    selected: _guide,
+    label: (g) => g.label,
+    height: 40,
+    onChanged: (g) => _setGuide(() => _c.settings.positionGrid = g.name),
+  );
+
+  Widget _gridSize() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _Stepper(
+        tooltip: '列数',
+        value: _c.settings.gridColumns,
+        onChanged: (v) => _setGuide(() => _c.settings.gridColumns = v),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 4),
+        child: Text('×', style: TextStyle(color: Palette.muted)),
+      ),
+      _Stepper(
+        tooltip: '行数',
+        value: _c.settings.gridRows,
+        onChanged: (v) => _setGuide(() => _c.settings.gridRows = v),
+      ),
+    ],
+  );
+
+  void _showGuides() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Palette.panel,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 440),
+      builder: (context) => ListenableBuilder(
+        listenable: _c,
+        builder: (context, _) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Text('参考线', style: TextStyle(fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: '关闭参考线设置',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                _guideOptions(),
+                if (_guide == _Guide.grid) ...[const SizedBox(height: 14), _gridSize()],
               ],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 
@@ -445,7 +501,7 @@ class _Stepper extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Container(
-        height: 36,
+        height: 42,
         decoration: BoxDecoration(
           color: Palette.panel,
           borderRadius: BorderRadius.circular(4),
@@ -457,16 +513,16 @@ class _Stepper extends StatelessWidget {
             FlatIconButton(
               icon: Icons.remove,
               tooltip: '',
-              size: 30,
-              iconSize: 14,
+              size: 38,
+              iconSize: 17,
               onPressed: value <= 2 ? null : () => onChanged(value - 1),
             ),
             SizedBox(width: 22, child: Text('$value', textAlign: TextAlign.center)),
             FlatIconButton(
               icon: Icons.add,
               tooltip: '',
-              size: 30,
-              iconSize: 14,
+              size: 38,
+              iconSize: 17,
               onPressed: value >= 12 ? null : () => onChanged(value + 1),
             ),
           ],

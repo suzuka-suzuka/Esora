@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
+import '../../app/phone_layout.dart';
 import '../../core/image_store.dart';
 import '../../core/local_image.dart';
 import '../generate/generate_controller.dart';
@@ -91,10 +92,21 @@ class _ItemDetail extends StatelessWidget {
     }
   }
 
+  VoidCallback? _onBaseReady(BuildContext context) {
+    final window = MediaQuery.sizeOf(context);
+    return usePhoneWorkspace(window, window.width) ? controller.previewBaseImage : null;
+  }
+
   Future<void> _reuse(BuildContext context) async {
     final bytes = await _read(context);
     if (bytes == null || !context.mounted) return;
-    if (await showImageImportDialog(context, controller, bytes, filename: item.name)) {
+    if (await showImageImportDialog(
+      context,
+      controller,
+      bytes,
+      filename: item.name,
+      onBaseReady: _onBaseReady(context),
+    )) {
       onOpenGenerate();
     }
   }
@@ -217,7 +229,16 @@ class _ItemDetail extends StatelessWidget {
         Row(
           children: [
             for (final (i, (label, action)) in <(String, Future<bool> Function(Uint8List))>[
-              ('用作基础图', controller.setBaseImage),
+              (
+                '用作基础图',
+                (bytes) async {
+                  if (!context.mounted) return false;
+                  final show = _onBaseReady(context);
+                  final saved = await controller.setBaseImage(bytes);
+                  if (saved) show?.call();
+                  return saved;
+                },
+              ),
               ('Vibe 迁移', controller.addVibeImage),
               ('精准参考', (b) => controller.addPreciseImage(b, filename: item.name)),
             ].indexed) ...[
@@ -238,11 +259,18 @@ class _ItemDetail extends StatelessWidget {
         Wrap(
           spacing: 4,
           children: [
-            TextButton.icon(
-              onPressed: () => revealInExplorer(item.path),
-              icon: const Icon(Icons.folder_open_outlined, size: 18),
-              label: const Text('在文件夹中显示'),
-            ),
+            if (canShareFiles)
+              TextButton.icon(
+                onPressed: () => shareFile(item.path),
+                icon: const Icon(Icons.share_outlined, size: 18),
+                label: const Text('分享'),
+              )
+            else if (canOpenFolders)
+              TextButton.icon(
+                onPressed: () => revealInExplorer(item.path),
+                icon: const Icon(Icons.folder_open_outlined, size: 18),
+                label: const Text('在文件夹中显示'),
+              ),
             TextButton.icon(
               onPressed: () => deleteFromGallery(context, gallery, controller, [item]),
               style: TextButton.styleFrom(foregroundColor: Palette.danger),
@@ -323,11 +351,12 @@ Future<void> deleteFromGallery(
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
+      scrollable: true,
       title: const Text('移到回收站？'),
       content: Text(
         items.length == 1
-            ? '「${items.single.name}」会移到回收站，可以从回收站还原。'
-            : '这 ${items.length} 张图会移到回收站，可以从回收站还原。',
+            ? '「${items.single.name}」会移到回收站，可以从回收站还原'
+            : '这 ${items.length} 张图会移到回收站，可以从回收站还原',
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),

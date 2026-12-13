@@ -235,7 +235,7 @@ Future<void> confirmUpscale(BuildContext context, GenerateController c, HistoryE
     await _confirm(
       context,
       title: '放大',
-      body: '${e.width} × ${e.height} 太大了，不能再放大。',
+      body: '${e.width} × ${e.height} 太大了，不能再放大',
       cost: null,
       action: null,
     );

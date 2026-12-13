@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:esora/api/generation.dart';
 import 'package:esora/core/image_store.dart';
+import 'package:esora/core/save_location.dart';
 import 'package:esora/core/settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -73,5 +74,17 @@ void main() {
         'webp',
       );
     });
+  });
+
+  test('另存为到「下载」时重名加序号', () {
+    final dir = Directory.systemTemp.createTempSync('esora_save_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final sep = Platform.pathSeparator;
+    expect(freeFilePath(dir.path, 'a.png'), '${dir.path}${sep}a.png');
+    File('${dir.path}${sep}a.png').writeAsStringSync('x');
+    expect(freeFilePath(dir.path, 'a.png'), '${dir.path}${sep}a (2).png');
+    File('${dir.path}${sep}a (2).png').writeAsStringSync('x');
+    expect(freeFilePath(dir.path, 'a.png'), '${dir.path}${sep}a (3).png');
+    expect(freeFilePath(dir.path, 'noext'), '${dir.path}${sep}noext');
   });
 }

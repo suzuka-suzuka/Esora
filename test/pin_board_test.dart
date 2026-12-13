@@ -521,7 +521,7 @@ void main() {
     expect(find.byTooltip('删掉这块板'), findsNothing);
     await tester.tap(find.text('清空这块板'));
     await tester.pumpAndSettle();
-    expect(find.text('板上的 2 张图和 1 张便签都会拿掉，图片文件和历史不受影响。'), findsOneWidget);
+    expect(find.text('板上的 2 张图和 1 张便签都会拿掉，图片文件和历史不受影响'), findsOneWidget);
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();
     expect(c.activeBoard.items, isEmpty);

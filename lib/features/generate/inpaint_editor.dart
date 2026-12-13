@@ -8,15 +8,16 @@ import '../../api/models.dart' show generationSizeFor, maxPixels;
 import '../../app/palette.dart';
 import '../../core/mask_grid.dart';
 import '../../core/settings.dart';
+import '../../core/touch.dart';
 import 'canvas_editor.dart';
 import 'generate_controller.dart';
 import 'widgets.dart';
 
 /// 打开局部重绘（画布的蒙版模式），点「保存并关闭」后把蒙版、聚焦区域和可能改过的图层交给 [controller]。
 /// 蒙版按当前画布尺寸分格：画布 W × H 时是 (W/8) × (H/8) 格，和官网一样。
-Future<void> openInpaintEditor(BuildContext context, GenerateController controller) async {
+Future<bool> openInpaintEditor(BuildContext context, GenerateController controller) async {
   final base = controller.baseImage;
-  if (base == null) return;
+  if (base == null) return false;
   final p = controller.params;
   final result = await openCanvasMaskEditor(
     context,
@@ -35,7 +36,7 @@ Future<void> openInpaintEditor(BuildContext context, GenerateController controll
   // 编辑期间基础图被换掉的话，这次编辑就不用了。
   if (result != null && identical(controller.baseImage, base)) {
     if (result.imageBytes != null) {
-      await controller.setBaseImage(result.imageBytes!, keepCanvasSize: true);
+      if (!await controller.setBaseImage(result.imageBytes!, keepCanvasSize: true)) return false;
     }
     // 拖画布边改过大小（扩图）：生成尺寸跟着改（官网也是），超过像素上限时等比缩到上限内。
     final w = result.mask.width * 8, h = result.mask.height * 8;
@@ -47,7 +48,9 @@ Future<void> openInpaintEditor(BuildContext context, GenerateController controll
       });
     }
     controller.setMask(result.mask, focusArea: result.focusArea);
+    return true;
   }
+  return false;
 }
 
 /// 官网蒙版可选的 10 种颜色，默认第一种。
@@ -320,84 +323,104 @@ class MaskDisplayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MenuAnchor(
-      menuChildren: [
-        StatefulBuilder(
-          builder: (context, setLocal) {
-            void change(void Function(MaskPrefs p) f) {
-              onChanged(f);
-              setLocal(() {});
-            }
+    final options = StatefulBuilder(
+      builder: (context, setLocal) {
+        void change(void Function(MaskPrefs p) f) {
+          onChanged(f);
+          setLocal(() {});
+        }
 
-            return Padding(
-              padding: const EdgeInsets.all(12),
-              child: SizedBox(
-                width: 270,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
+        return Padding(
+          padding: const EdgeInsets.all(12),
+          child: SizedBox(
+            width: 270,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('蒙版颜色', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    const Text('蒙版颜色', style: TextStyle(fontSize: 13, color: Palette.muted)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final (i, color) in maskColors.indexed)
-                          InkWell(
-                            onTap: () => change((p) => p.color = i),
-                            child: Container(
-                              width: 20,
-                              height: 20,
-                              decoration: BoxDecoration(
-                                color: color,
-                                borderRadius: BorderRadius.circular(3),
-                                border: Border.all(
-                                  color: prefs.color == i ? Palette.text : Colors.transparent,
-                                  width: 2,
-                                ),
-                              ),
+                    for (final (i, color) in maskColors.indexed)
+                      InkWell(
+                        onTap: () => change((p) => p.color = i),
+                        child: Container(
+                          width: touchOnly ? 36 : 20,
+                          height: touchOnly ? 36 : 20,
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(3),
+                            border: Border.all(
+                              color: prefs.color == i ? Palette.text : Colors.transparent,
+                              width: 2,
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    NumberSlider(
-                      label: '蒙版不透明度（%）',
-                      value: prefs.opacity.toDouble(),
-                      min: 10,
-                      max: 100,
-                      step: 5,
-                      onChanged: (v) => change((p) => p.opacity = v.round()),
-                    ),
-                    const SizedBox(height: 8),
-                    CheckRow(
-                      label: '描边',
-                      value: prefs.border,
-                      onChanged: (v) => change((p) => p.border = v),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text('蒙版花纹', style: TextStyle(fontSize: 13, color: Palette.muted)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      children: [
-                        for (final pattern in MaskPattern.values)
-                          ChoiceChip(
-                            label: Text(pattern.label, style: const TextStyle(fontSize: 12)),
-                            selected: prefs.pattern == pattern,
-                            onSelected: (_) => change((p) => p.pattern = pattern),
-                          ),
-                      ],
-                    ),
+                        ),
+                      ),
                   ],
                 ),
-              ),
-            );
-          },
+                const SizedBox(height: 12),
+                NumberSlider(
+                  label: '蒙版不透明度（%）',
+                  value: prefs.opacity.toDouble(),
+                  min: 10,
+                  max: 100,
+                  step: 5,
+                  onChanged: (v) => change((p) => p.opacity = v.round()),
+                ),
+                const SizedBox(height: 8),
+                CheckRow(
+                  label: '描边',
+                  value: prefs.border,
+                  onChanged: (v) => change((p) => p.border = v),
+                ),
+                const SizedBox(height: 8),
+                const Text('蒙版花纹', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final pattern in MaskPattern.values)
+                      ChoiceChip(
+                        label: Text(pattern.label, style: const TextStyle(fontSize: 12)),
+                        selected: prefs.pattern == pattern,
+                        onSelected: (_) => change((p) => p.pattern = pattern),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (touchOnly) {
+      return FlatIconButton(
+        icon: Icons.palette_outlined,
+        tooltip: '蒙版显示设置',
+        size: 44,
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Palette.panel,
+          showDragHandle: true,
+          builder: (context) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+              child: SingleChildScrollView(child: options),
+            ),
+          ),
         ),
-      ],
+      );
+    }
+    return MenuAnchor(
+      consumeOutsideTap: true,
+      menuChildren: [options],
       builder: (context, menu, _) => FlatIconButton(
         icon: Icons.palette_outlined,
         tooltip: '蒙版显示设置',

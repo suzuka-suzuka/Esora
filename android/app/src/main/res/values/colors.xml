@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 和 lib/app/palette.dart 的 Palette.inset 一致：启动时和界面底下的颜色。 -->
+    <color name="esora_background">#0E0F21</color>
+</resources>

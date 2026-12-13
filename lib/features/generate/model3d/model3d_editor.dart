@@ -156,8 +156,11 @@ class Model3DEditor extends ChangeNotifier {
           _notify();
         },
         onError: (Object e) {
-          slot.error = '3D 图层用不了：$e';
-          onMessage(slot.error!);
+          if (_disposed) return;
+          slot.error = e.toString().contains('Impeller')
+              ? '当前渲染模式不支持 3D 模型。切回普通图层可继续绘图'
+              : '3D 图层用不了：$e';
+          if (_workingLayer == l.id) onMessage(slot.error!);
           _notify();
         },
       );
@@ -648,6 +651,45 @@ class Model3DEditor extends ChangeNotifier {
     } else {
       m.bones[key] = next;
     }
+  }
+
+  // ------------------------------------------------------------------ 触屏
+
+  /// 两指操作镜头以来动过（抬手时要存一步）。
+  bool _touchMoved = false;
+
+  /// 第二根手指按下：第一根手指的拖动作废（拖了一半的变换退回去），改成两指操作镜头。
+  /// 第一根手指已经转过的镜头留着，抬手时一起存。
+  void touchStart() {
+    final d = _drag;
+    _drag = null;
+    _touchMoved = false;
+    if (d != null && d.moved) {
+      if (d.kind == _DragKind.gizmo && d.before != null) {
+        _working = d.before;
+        _changed();
+      } else {
+        _touchMoved = true;
+      }
+    }
+    _notify();
+  }
+
+  /// 两指：中点移动 [pan] 像素平移镜头；两指距离变成原来的 [scale] 倍，
+  /// 张开拉近、捏合拉远（和滚轮一样往看的那一点靠近）。
+  void touchMove(Offset pan, double scale, View3D v) {
+    final s = state;
+    if (s == null || !ready) return;
+    s.camera.pan(pan.dx, pan.dy, v.canvas.height * v.scale);
+    if (scale > 0 && scale != 1) s.camera.zoom(-math.log(scale) / math.log(1.1));
+    _touchMoved = true;
+    _changed();
+  }
+
+  /// 两指都抬起来：动过就存进图层，记一步撤销。
+  void touchEnd() {
+    if (_touchMoved && state != null && ready) _commit();
+    _touchMoved = false;
   }
 
   /// 滚轮：相机拉近拉远。

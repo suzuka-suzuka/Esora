@@ -13,6 +13,7 @@ import '../../app/palette.dart';
 import '../../core/image_ops.dart';
 import '../../core/image_store.dart';
 import '../../core/png_metadata.dart';
+import '../../core/save_location.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart';
 import 'widgets.dart';
@@ -164,14 +165,15 @@ Future<void> _saveFile(
   String label,
   List<String> extensions,
 ) async {
-  final location = await getSaveLocation(
+  final path = await chooseSaveLocation(
     suggestedName: name,
     acceptedTypeGroups: [XTypeGroup(label: label, extensions: extensions)],
   );
-  if (location == null) return;
+  if (path == null) return;
   try {
-    await File(location.path).writeAsBytes(bytes, flush: true);
-    if (context.mounted) showMessage(context, '已保存：${location.path}');
+    await File(path).writeAsBytes(bytes, flush: true);
+    await savedFile(path);
+    if (context.mounted) showMessage(context, '已保存：$path');
   } on FileSystemException catch (e) {
     if (context.mounted) showMessage(context, '保存失败：${e.message}');
   }
@@ -196,8 +198,8 @@ class VibeCard extends StatelessWidget {
 
   /// 官网的「嵌入图片」：选一张图，把 Vibe 合集写进这张图（PNG 的 naidata 文字块）另存。
   Future<void> _embedIntoImage(BuildContext context) async {
-    final file = await openFile(acceptedTypeGroups: const [imageGroup]);
-    if (file == null) return;
+    final file = await pickImage(context);
+    if (file == null || !context.mounted) return;
     final text = await controller.exportVibeBundle();
     if (!context.mounted) return;
     if (text == null) return showMessage(context, 'Vibe 文件导出失败');
@@ -230,7 +232,7 @@ class VibeCard extends StatelessWidget {
           CardHeader(
             icon: Icons.blur_on,
             title: 'Vibe 迁移',
-            subtitle: vibes.isEmpty ? '借用图片的画风和氛围。' : null,
+            subtitle: vibes.isEmpty ? '借用图片的画风和氛围' : null,
             count: vibes.isEmpty
                 ? null
                 : _Count(enabled: enabled, total: vibes.length, max: maxVibes),
@@ -244,7 +246,7 @@ class VibeCard extends StatelessWidget {
                       child: const Text('导出合集'),
                     ),
                     Tooltip(
-                      message: '把 Vibe 文件嵌进选中的一张图里。',
+                      message: '把 Vibe 文件嵌进选中的一张图里',
                       waitDuration: Duration(milliseconds: canExport ? 0 : 500),
                       child: MenuItemButton(
                         leadingIcon: const Icon(Icons.image_outlined, size: 16),
@@ -253,7 +255,7 @@ class VibeCard extends StatelessWidget {
                       ),
                     ),
                     Tooltip(
-                      message: '只导出编码，不带原图：别的模型或别的信息提取值用不了，也没法重新编码。',
+                      message: '只导出编码，不带原图：别的模型或别的信息提取值用不了，也没法重新编码',
                       waitDuration: const Duration(milliseconds: 500),
                       child: CheckboxMenuButton(
                         value: c.exportVibesAsEncodings,
@@ -269,9 +271,15 @@ class VibeCard extends StatelessWidget {
                     onPressed: () => menu.isOpen ? menu.close() : menu.open(),
                   ),
                 ),
+              if (Platform.isAndroid)
+                FlatIconButton(
+                  icon: Icons.folder_open_outlined,
+                  tooltip: '导入 Vibe 文件或合集',
+                  onPressed: c.busy ? null : () => pickVibes(context, c, fromFiles: true),
+                ),
               SquareButton(
                 icon: Icons.add,
-                tooltip: '添加图片或 Vibe 文件',
+                tooltip: Platform.isAndroid ? '从手机相册添加图片' : '添加图片或 Vibe 文件',
                 onPressed: c.busy ? null : () => pickVibes(context, c),
               ),
             ],
@@ -284,7 +292,7 @@ class VibeCard extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Tooltip(
-                  message: '用了几张参考图时，按比例缩小各张的参考强度，免得加起来超过推荐值。',
+                  message: '用了几张参考图时，按比例缩小各张的参考强度，免得加起来超过推荐值',
                   waitDuration: const Duration(milliseconds: 500),
                   child: CheckRow(
                     label: '标准化参考强度',
@@ -301,7 +309,7 @@ class VibeCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   '第 4 张以后每张 Vibe 每张图加收 2 点'
-                  '（现在共 ${max(0, enabled - 4) * 2 * c.params.nSamples} 点）。',
+                  '（现在共 ${max(0, enabled - 4) * 2 * c.params.nSamples} 点）',
                   style: const TextStyle(fontSize: 13, color: Palette.muted),
                 ),
               ),
@@ -457,13 +465,13 @@ class _VibeTile extends StatelessWidget {
                 },
         ),
         if (!v.worksFor(wire))
-          const _Notice('这张 Vibe 是给别的模型用的，生成时会跳过。')
+          const _Notice('这张 Vibe 是给别的模型用的，生成时会跳过')
         else if (v.image == null && !model.encodesVibes)
-          _Notice('这张只有编码，${model.label} 要用原图，生成时会跳过。'),
+          _Notice('这张只有编码，${model.label} 要用原图，生成时会跳过'),
         if (model.encodesVibes && v.image != null && !encoded)
           const Padding(
             padding: EdgeInsets.only(top: 8),
-            child: Text('需要编码，下次生成时会花 2 点。', style: TextStyle(fontSize: 13, color: Palette.muted)),
+            child: Text('需要编码，下次生成时会花 2 点', style: TextStyle(fontSize: 13, color: Palette.muted)),
           ),
       ],
     );
@@ -546,7 +554,7 @@ class PreciseCard extends StatelessWidget {
           CardHeader(
             icon: Icons.person_search_outlined,
             title: '精准参考',
-            subtitle: refs.isEmpty ? '照着参考图画角色或画风。' : null,
+            subtitle: refs.isEmpty ? '照着参考图画角色或画风' : null,
             actions: [
               if (refs.isNotEmpty)
                 FlatIconButton(
@@ -560,17 +568,23 @@ class PreciseCard extends StatelessWidget {
                     ['zip'],
                   ),
                 ),
+              if (Platform.isAndroid)
+                FlatIconButton(
+                  icon: Icons.folder_open_outlined,
+                  tooltip: '导入精准参考 ZIP 包',
+                  onPressed: c.busy ? null : () => pickPrecise(context, c, fromFiles: true),
+                ),
               SquareButton(
                 icon: Icons.add,
-                tooltip: '添加参考图（也可以选打包下载的 zip）',
+                tooltip: Platform.isAndroid ? '从手机相册添加参考图' : '添加参考图（也可以选打包下载的 zip）',
                 onPressed: c.busy ? null : () => pickPrecise(context, c),
               ),
             ],
           ),
           if (!model.isV5 && refs.any((r) => r.type == ReferenceType.costume))
-            const _Notice('这个模型不能用服装参考，会跳过。'),
+            const _Notice('这个模型不能用服装参考，会跳过'),
           if (c.action == GenerateAction.infill && model.hasPreciseInInpaint && styleStrength > 0.8)
-            const _Notice('局部重绘时风格参考的强度太高，可能会变形。'),
+            const _Notice('局部重绘时风格参考的强度太高，可能会变形'),
           if (notice != null) _Notice(notice),
           for (final r in refs) _PreciseTile(key: ObjectKey(r), controller: c, reference: r),
         ],

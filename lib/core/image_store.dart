@@ -3,14 +3,21 @@ import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'android_bridge.dart';
+
 /// 把生成的图片原样存进按日期分的文件夹，不重新编码，图里的生成参数会保留。
 class ImageStore {
   ImageStore(this.root);
 
   final Directory root;
 
-  /// 默认是 `<文档>\Esora\images`。
+  /// Windows 上是 `<文档>\Esora\images`；Android 上是系统相册的 `Pictures/Esora`，
+  /// 相册里看得到，卸载 Esora 也不会删。
   static Future<ImageStore> open() async {
+    if (Platform.isAndroid) {
+      final pictures = await AndroidBridge.picturesDir();
+      if (pictures != null) return ImageStore(Directory(_join([pictures, 'Esora'])));
+    }
     final docs = await getApplicationDocumentsDirectory();
     return ImageStore(Directory(_join([docs.path, 'Esora', 'images'])));
   }
@@ -29,6 +36,7 @@ class ImageStore {
       file = File(_join([dir.path, '${base}_$i.$ext']));
     }
     await file.writeAsBytes(bytes, flush: true);
+    if (Platform.isAndroid) await AndroidBridge.scanFiles([file.path]);
     return file;
   }
 }
@@ -54,6 +62,15 @@ String imageExtension(Uint8List bytes) {
 }
 
 String _join(List<String> parts) => parts.join(Platform.pathSeparator);
+
+/// 能不能在系统的文件管理器里打开文件夹（只有 Windows 能；手机上这些按钮不显示）。
+bool get canOpenFolders => Platform.isWindows;
+
+/// 手机上「在文件夹中显示」换成「分享」。
+bool get canShareFiles => Platform.isAndroid;
+
+/// 打开系统的分享面板。
+Future<void> shareFile(String path) => AndroidBridge.share(path);
 
 /// 在资源管理器里打开文件所在位置并选中它。
 Future<void> revealInExplorer(String path) async {

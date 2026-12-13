@@ -5,7 +5,9 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/palette.dart';
+import '../../../core/save_location.dart';
 import '../../../core/settings.dart';
+import '../../../core/touch.dart';
 import '../widgets.dart';
 import 'layout_preview.dart';
 import 'page_layout.dart';
@@ -179,7 +181,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
         _previewSettings.layoutOverlay.clear();
       });
     } on FormatException {
-      _toast('这个文件不是有效的 JSON。');
+      _toast('这个文件不是有效的 JSON');
     }
   }
 
@@ -189,17 +191,17 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
       _toast('这个布局不能导出：${problems.first.message}');
       return;
     }
-    final location = await getSaveLocation(
+    final path = await chooseSaveLocation(
       suggestedName: 'esora-layout.json',
       acceptedTypeGroups: const [
         XTypeGroup(label: '布局', extensions: ['json']),
       ],
     );
-    if (location == null) return;
+    if (path == null) return;
     try {
-      await File(location.path)
-          .writeAsString(const JsonEncoder.withIndent('  ').convert(_layout.toJson()));
-      _toast('已导出：${location.path}');
+      await File(path).writeAsString(const JsonEncoder.withIndent('  ').convert(_layout.toJson()));
+      await savedFile(path);
+      _toast('已导出：$path');
     } on FileSystemException catch (e) {
       _toast('导出失败：${e.message}');
     }
@@ -228,7 +230,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('放弃修改？'),
-        content: const Text('这次的修改还没保存。'),
+        content: const Text('这次的修改还没保存'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('继续编辑')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('放弃')),
@@ -240,6 +242,94 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
 
   // ------------------------------------------------------------ 界面
 
+  int _tab = 0;
+
+  void _restore(PageLayout layout) {
+    setState(() {
+      _layout = layout.copy();
+      _selected = null;
+      _previewSettings.layoutOverlay.clear();
+    });
+  }
+
+  /// 这里编辑的是宽屏布局。小屏按任务切换，预览仍按真实的桌面宽度渲染。
+  Widget _compactEditor() {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Scaffold(
+      backgroundColor: Palette.background,
+      appBar: keyboard
+          ? null
+          : AppBar(
+              title: const FittedBox(fit: BoxFit.scaleDown, child: Text('布局编辑器')),
+              actions: [
+                PopupMenuButton<String>(
+                  tooltip: '布局选项',
+                  onSelected: (value) {
+                    if (value == 'import') {
+                      _import();
+                    } else if (value == 'export') {
+                      _export();
+                    } else {
+                      _restore(builtInLayouts.firstWhere((l) => l.id == value));
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(value: 'import', child: Text('导入')),
+                    const PopupMenuItem(value: 'export', child: Text('导出')),
+                    const PopupMenuDivider(),
+                    for (final l in builtInLayouts)
+                      PopupMenuItem(value: l.id, child: Text('恢复为 ${layoutName(l)}')),
+                  ],
+                ),
+                TextButton(onPressed: _save, child: const Text('保存')),
+              ],
+            ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!keyboard)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Segmented<int>(
+                height: 46,
+                values: const [0, 1, 2, 3],
+                label: (i) => const ['结构', '添加', '属性', '预览'][i],
+                selected: _tab,
+                onChanged: (i) => setState(() => _tab = i),
+              ),
+            ),
+          Expanded(
+            child: switch (_tab) {
+              1 => _palette(compact: true),
+              2 => _inspector(),
+              3 => InteractiveViewer(
+                maxScale: 8,
+                child: Center(
+                  child: FittedBox(
+                    child: SizedBox(
+                      width: 1280,
+                      height: 720,
+                      child: MediaQuery.withNoTextScaling(
+                        child: LayoutPreview(
+                          key: const ValueKey('layout-live-preview'),
+                          layout: _layout,
+                          previewSettings: _previewSettings,
+                          selected: _selected,
+                          onSelect: (n) => setState(() => _selected = n),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              _ => _canvas(compact: true),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -247,83 +337,78 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _cancel();
       },
-      child: Scaffold(
-        backgroundColor: Palette.background,
-        appBar: AppBar(
-          title: const Text('布局编辑器'),
-          actions: [
-            SizedBox(
-              width: 240,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Segmented<_PreviewMode>(
-                  values: _PreviewMode.values,
-                  selected: _previewMode,
-                  height: 32,
-                  label: (m) => switch (m) {
-                    _PreviewMode.structure => '结构',
-                    _PreviewMode.split => '分屏预览',
-                    _PreviewMode.full => '整页预览',
-                  },
-                  onChanged: (m) => setState(() => _previewMode = m),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            MenuAnchor(
-              menuChildren: [
-                for (final l in builtInLayouts)
-                  MenuItemButton(
-                    onPressed: () => setState(() {
-                      _layout = l.copy();
-                      _selected = null;
-                      _previewSettings.layoutOverlay.clear();
-                    }),
-                    child: Text(layoutName(l)),
+      child: MediaQuery.sizeOf(context).width < 980
+          ? _compactEditor()
+          : Scaffold(
+              backgroundColor: Palette.background,
+              appBar: AppBar(
+                title: const Text('布局编辑器'),
+                actions: [
+                  SizedBox(
+                    width: 240,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Segmented<_PreviewMode>(
+                        values: _PreviewMode.values,
+                        selected: _previewMode,
+                        height: 32,
+                        label: (m) => switch (m) {
+                          _PreviewMode.structure => '结构',
+                          _PreviewMode.split => '分屏预览',
+                          _PreviewMode.full => '整页预览',
+                        },
+                        onChanged: (m) => setState(() => _previewMode = m),
+                      ),
+                    ),
                   ),
-              ],
-              builder: (context, menu, _) => TextButton.icon(
-                icon: const Icon(Icons.restart_alt, size: 18),
-                label: const Text('恢复默认'),
-                onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-              ),
-            ),
-            TextButton.icon(
-              icon: const Icon(Icons.file_open_outlined, size: 18),
-              label: const Text('导入'),
-              onPressed: _import,
-            ),
-            TextButton.icon(
-              icon: const Icon(Icons.save_alt, size: 18),
-              label: const Text('导出'),
-              onPressed: _export,
-            ),
-            const SizedBox(width: 8),
-            TextButton(onPressed: _cancel, child: const Text('取消')),
-            const SizedBox(width: 4),
-            FilledButton(onPressed: _save, child: const Text('保存布局')),
-            const SizedBox(width: 12),
-          ],
-        ),
-        body: _previewMode == _PreviewMode.full
-            ? _fullPreviewBody()
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(width: 270, child: _palette()),
-                  const VerticalDivider(width: 1, color: Palette.border),
-                  Expanded(child: _canvas()),
-                  const VerticalDivider(width: 1, color: Palette.border),
-                  SizedBox(width: 310, child: _inspector()),
+                  const SizedBox(width: 8),
+                  MenuAnchor(
+                    menuChildren: [
+                      for (final l in builtInLayouts)
+                        MenuItemButton(onPressed: () => _restore(l), child: Text(layoutName(l))),
+                    ],
+                    builder: (context, menu, _) => TextButton.icon(
+                      icon: const Icon(Icons.restart_alt, size: 18),
+                      label: const Text('恢复默认'),
+                      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    ),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.file_open_outlined, size: 18),
+                    label: const Text('导入'),
+                    onPressed: _import,
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.save_alt, size: 18),
+                    label: const Text('导出'),
+                    onPressed: _export,
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(onPressed: _cancel, child: const Text('取消')),
+                  const SizedBox(width: 4),
+                  FilledButton(onPressed: _save, child: const Text('保存布局')),
+                  const SizedBox(width: 12),
                 ],
               ),
-      ),
+              body: _previewMode == _PreviewMode.full
+                  ? _fullPreviewBody()
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(width: 270, child: _palette()),
+                        const VerticalDivider(width: 1, color: Palette.border),
+                        Expanded(child: _canvas()),
+                        const VerticalDivider(width: 1, color: Palette.border),
+                        SizedBox(width: 310, child: _inspector()),
+                      ],
+                    ),
+            ),
     );
   }
 
   // ------------------------------------------------------------ 左：元素和容器
 
-  Widget _palette() {
+  Widget _palette({bool compact = false}) {
     final placed = _layout.placedElements.toSet();
     Widget item(
       Object key,
@@ -367,7 +452,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
         padding: const EdgeInsets.only(bottom: 6),
         child: Draggable<_Drag>(
           data: _Drag(_newNode(key)),
-          maxSimultaneousDrags: placedAlready ? 0 : 1,
+          maxSimultaneousDrags: placedAlready || compact ? 0 : 1,
           feedback: _DragFeedback(name),
           child: Opacity(opacity: placedAlready ? 0.55 : 1, child: tile),
         ),
@@ -392,11 +477,11 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             children: _containersTab
                 ? [
-                    item('group', '分组', '看不见的容器，把里面的东西竖着叠起来。'),
-                    item('section', '小节', '带标题的一组相关设置。'),
-                    item('collapsible', '可折叠小节', '带标题、可以折起来的一组。折起来时显示摘要。'),
-                    item('row', '行', '把元素左右排开。'),
-                    item('tabs', '标签页', '分成几页，一次只显示一页。'),
+                    item('group', '分组', '看不见的容器，把里面的东西竖着叠起来'),
+                    item('section', '小节', '带标题的一组相关设置'),
+                    item('collapsible', '可折叠小节', '带标题、可以折起来的一组。折起来时显示摘要'),
+                    item('row', '行', '把元素左右排开'),
+                    item('tabs', '标签页', '分成几页，一次只显示一页'),
                   ]
                 : [
                     for (final cat in ElementCategory.values) ...[
@@ -433,12 +518,15 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
                             (_paletteSelected as ElementInfo).singleton &&
                             placed.contains((_paletteSelected as ElementInfo).id))
                     ? null
-                    : _addSelectedPalette,
+                    : () {
+                        _addSelectedPalette();
+                        if (compact) setState(() => _tab = 0);
+                      },
                 child: const Text('加到布局'),
               ),
               const SizedBox(height: 6),
-              const Text(
-                '加在布局里选中的东西后面；没选中就加在第一个面板的最后。也可以直接拖进去。',
+              Text(
+                compact ? '加在选中项后面。没有选中项时加到第一个面板末尾' : '加在布局里选中的东西后面；没选中就加在第一个面板的最后。也可以直接拖进去',
                 style: TextStyle(fontSize: 12, color: Palette.muted),
               ),
             ],
@@ -504,13 +592,15 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
     );
   }
 
-  Widget _canvas() {
+  Widget _canvas({bool compact = false}) {
     final structure = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           child: SingleChildScrollView(
+            key: const PageStorageKey('layout-vertical'),
             child: SingleChildScrollView(
+              key: const PageStorageKey('layout-horizontal'),
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.all(16),
               child: Row(
@@ -540,12 +630,15 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
               ),
             ),
             alignment: Alignment.center,
-            child: const Text('拖到这里移除', style: TextStyle(color: Palette.muted)),
+            child: Text(
+              touchOnly ? '长按后拖到这里移除' : '拖到这里移除',
+              style: const TextStyle(color: Palette.muted),
+            ),
           ),
         ),
       ],
     );
-    if (_previewMode != _PreviewMode.split) return structure;
+    if (compact || _previewMode != _PreviewMode.split) return structure;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -728,15 +821,26 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
       LayoutTabs _ => (Icons.tab_outlined, '标签页'),
     };
     final required = n is LayoutElement && (elementInfo(n.id)?.required ?? false);
-    final header = Draggable<_Drag>(
-      data: _Drag(n, _parentOf(n)),
-      feedback: _DragFeedback(label),
-      childWhenDragging: Opacity(opacity: 0.4, child: _tileHeader(icon, label, selected, required)),
-      child: InkWell(
-        onTap: () => setState(() => _selected = n),
-        child: _tileHeader(icon, label, selected, required),
-      ),
+    final tile = InkWell(
+      onTap: () => setState(() => _selected = n),
+      child: _tileHeader(icon, label, selected, required),
     );
+    final data = _Drag(n, _parentOf(n));
+    final feedback = _DragFeedback(label);
+    final placeholder = Opacity(opacity: 0.4, child: _tileHeader(icon, label, selected, required));
+    final header = touchOnly
+        ? LongPressDraggable<_Drag>(
+            data: data,
+            feedback: feedback,
+            childWhenDragging: placeholder,
+            child: tile,
+          )
+        : Draggable<_Drag>(
+            data: data,
+            feedback: feedback,
+            childWhenDragging: placeholder,
+            child: tile,
+          );
     final children = switch (n) {
       LayoutGroup g => _list(g.items),
       LayoutRow r => _list(r.items),
@@ -803,7 +907,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
   Widget _inspector() {
     final s = _selected;
     final children = switch (s) {
-      null => [const Text('在布局里或左边选一样东西。', style: TextStyle(color: Palette.muted))],
+      null => [const Text('先在布局结构中选择要编辑的面板或元素', style: TextStyle(color: Palette.muted))],
       LayoutElement e => _elementProps(e),
       LayoutGroup g => _groupProps(g),
       LayoutRow r => _rowProps(r),
@@ -1104,7 +1208,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
 
   List<Widget> _stageProps(LayoutStage s) => [
     _heading('舞台'),
-    const Text('放图片区的一列，占满面板之外的宽度。', style: TextStyle(fontSize: 13, color: Palette.muted)),
+    const Text('放图片区的一列，占满面板之外的宽度', style: TextStyle(fontSize: 13, color: Palette.muted)),
     const SizedBox(height: 12),
     OutlinedButton.icon(
       icon: const Icon(Icons.tune, size: 16),
@@ -1175,6 +1279,7 @@ class _BarsDialogState extends State<_BarsDialog> {
   Widget build(BuildContext context) {
     final placed = _bars.placed;
     return AlertDialog(
+      insetPadding: const EdgeInsets.all(12),
       title: const Text('图片区工具条'),
       content: SizedBox(
         width: 720,
@@ -1182,13 +1287,16 @@ class _BarsDialogState extends State<_BarsDialog> {
         child: ListView(
           children: [
             for (final side in viewerSides) ...[
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     '${_sideNames[side]}边',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                   ),
-                  const Spacer(),
                   if (side == 'top' || side == 'bottom')
                     NaiDropdown<String>(
                       value: _bar(side).overflow ?? 'menu',
@@ -1198,7 +1306,6 @@ class _BarsDialogState extends State<_BarsDialog> {
                       onSelected: (v) =>
                           setState(() => _bar(side).overflow = v == 'menu' ? null : v),
                     ),
-                  const SizedBox(width: 10),
                   CheckRow(
                     label: '只在选中图片时显示',
                     value: _bar(side).hideWithoutImage,
@@ -1259,8 +1366,8 @@ class _BarsDialogState extends State<_BarsDialog> {
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: Palette.border, width: 0.8),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         for (final (wi, w) in g.indexed)
                           InputChip(

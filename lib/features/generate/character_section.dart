@@ -15,7 +15,9 @@ IconData genderIcon(CharacterGender g) => switch (g) {
 
 /// 角色提示词：标题卡片（添加角色、位置模式），下面每个角色一张卡。
 class CharacterSection extends StatelessWidget {
-  const CharacterSection({super.key, required this.controller});
+  const CharacterSection({super.key, required this.controller, this.onStartPositioning});
+
+  final VoidCallback? onStartPositioning;
 
   final GenerateController controller;
 
@@ -41,10 +43,7 @@ class CharacterSection extends StatelessWidget {
                       children: [
                         Text('角色提示词', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                         SizedBox(height: 2),
-                        Text(
-                          '给画面里的角色分别写提示词。',
-                          style: TextStyle(fontSize: 13, color: Palette.muted),
-                        ),
+                        Text('给画面里的角色分别写提示词', style: TextStyle(fontSize: 13, color: Palette.muted)),
                       ],
                     ),
                   ),
@@ -101,7 +100,10 @@ class CharacterSection extends StatelessWidget {
                       tooltip: controller.editingPositions ? '结束摆放' : '在图上摆放角色位置',
                       width: 40,
                       selected: controller.editingPositions,
-                      onPressed: () => controller.setEditingPositions(!controller.editingPositions),
+                      onPressed: () {
+                        if (!controller.editingPositions) onStartPositioning?.call();
+                        controller.setEditingPositions(!controller.editingPositions);
+                      },
                     ),
                   ],
                 ),
@@ -112,7 +114,7 @@ class CharacterSection extends StatelessWidget {
         if (controller.charactersOverlap)
           const Padding(
             padding: EdgeInsets.only(top: 6),
-            child: HintText('角色叠在一起容易出图质量差。调整一下位置，或者改成「AI 选择」。', color: Palette.warning),
+            child: HintText('角色叠在一起容易出图质量差。调整一下位置，或者改成「AI 选择」', color: Palette.warning),
           ),
         if (p.characters.length > max)
           Padding(

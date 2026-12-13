@@ -200,11 +200,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('手机宽度：底部设置/生成/历史，可拉起提示词/参考图/片段面板，设置整页展开', (tester) async {
+  testWidgets('手机宽度：底部参数/生成/历史，可拉起提示词/参考图/片段面板，参数整页展开', (tester) async {
     await pumpPage(tester, const Size(400, 800));
     expect(find.text('生成 1 张图'), findsOneWidget);
     expect(find.text('点击输入提示词…'), findsOneWidget);
-    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('参数'), findsOneWidget);
+    expect(find.byTooltip('重置输入'), findsOneWidget);
+    expect(find.byTooltip('导演工具'), findsOneWidget);
+    expect(find.byTooltip('取消选中图片'), findsNothing);
     expect(find.text('历史'), findsOneWidget);
     expect(find.text('提示词'), findsNothing);
 
@@ -224,13 +227,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新建片段'), findsOneWidget);
 
-    // 点底部「设置」打开整页设置，再关掉。
-    await tester.tap(find.text('设置'));
+    // 点底部「参数」打开整页参数，再关掉。
+    await tester.tap(find.text('参数'));
     await tester.pumpAndSettle();
+    expect(find.text('生成参数'), findsOneWidget);
     expect(find.text('图片设置'), findsOneWidget);
     expect(find.text('AI 设置'), findsOneWidget);
     expect(find.text('采样器'), findsOneWidget);
-    await tester.tap(find.byTooltip('关闭设置'));
+    await tester.tap(find.byTooltip('关闭生成参数'));
     await tester.pumpAndSettle();
     expect(find.text('AI 设置'), findsNothing);
 
@@ -405,7 +409,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新'), findsOneWidget);
     expect(find.text('旧版'), findsOneWidget);
-    expect(find.text(ImageModel.v45Full.description), findsOneWidget);
+    expect(find.text(ImageModel.v45Full.fullName), findsOneWidget);
     await tester.tap(find.text('NAI Diffusion V5 Full'));
     await tester.pumpAndSettle();
     expect(settings.params.model, ImageModel.v5Full);
@@ -431,7 +435,7 @@ void main() {
     final settings = await pumpPage(tester, const Size(1400, 900));
     await tester.tap(find.text('V5 Curated'));
     await tester.pumpAndSettle();
-    expect(find.text(ImageModel.v4Full.description), findsOneWidget);
+    expect(find.text(ImageModel.v4Full.fullName), findsOneWidget);
     await tester.tap(find.text('NAI Diffusion Anime V3'));
     await tester.pumpAndSettle();
     expect(settings.params.model, ImageModel.animeV3);

@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/palette.dart';
+import '../../../core/touch.dart';
 import '../widgets.dart';
 import 'gizmo.dart';
 import 'model3d_editor.dart';
@@ -47,17 +48,18 @@ class Model3DToolCard extends StatelessWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
-                width: 56,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(tool.icon, size: 18),
-                    const SizedBox(height: 2),
-                    Text(tool.label, style: const TextStyle(fontSize: 12)),
-                  ],
+              if (!touchOnly)
+                SizedBox(
+                  width: 56,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(tool.icon, size: 18),
+                      const SizedBox(height: 2),
+                      Text(tool.label, style: const TextStyle(fontSize: 12)),
+                    ],
+                  ),
                 ),
-              ),
               for (final m in models)
                 _ModelChip(
                   name: m.name,
@@ -96,10 +98,11 @@ class Model3DToolCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 2),
-          const Text(
-            '左键拖转镜头，右键拖平移，滚轮远近；W A S D Q E 移动镜头',
-            style: TextStyle(fontSize: 11, color: Palette.muted),
-          ),
+          if (editor.error == null)
+            Text(
+              touchOnly ? '单指拖动转镜头，两指移动平移，张合拉近拉远' : '左键拖转镜头，右键拖平移，滚轮远近；W A S D Q E 移动镜头',
+              style: TextStyle(fontSize: 11, color: Palette.muted),
+            ),
         ],
       ),
     );

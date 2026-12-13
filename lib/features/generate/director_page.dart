@@ -8,8 +8,10 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../../api/generation.dart';
 import '../../app/palette.dart';
+import '../../app/phone_layout.dart';
 import '../../core/pixel_snap.dart';
 import '../../core/token_counter.dart';
+import '../../core/touch.dart';
 import 'generate_controller.dart';
 import 'generate_page.dart' show AnlasPill;
 import 'history_panel.dart';
@@ -17,6 +19,7 @@ import 'image_area.dart' show TransparencyPainter;
 import 'import_flow.dart';
 import 'prompt_field.dart';
 import 'token_usage.dart' show estimateTokens;
+import 'touch_preview.dart';
 import 'widgets.dart';
 
 /// 打开导演工具页（官网是整页切换，右边仍是历史栏）。给了 [entry] 就先把它放进输入图。
@@ -60,14 +63,43 @@ class _DirectorPageState extends State<DirectorPage> {
 
   GenerateController get _c => widget.controller;
 
+  /// 手机布局只有一张大图，切换原图和结果。
+  bool _showResult = false;
+
+  /// 手机布局：整页的历史栏开着。
+  bool _historyOpen = false;
+
+  /// 上次看到的选中的历史图；变了（出了结果、在历史里点了别的）就切去看结果。
+  HistoryEntry? _lastSelected;
+
+  DirectorInput? _lastInput;
+  bool _settingsOpen = true;
+  // 键盘开合时，设置可能换到另一列，保留输入焦点和滚动位置。
+  final _settingsKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    _lastSelected = _c.selected;
+    _lastInput = _c.directorInput;
+    _c.addListener(_watchSelection);
+  }
+
+  void _watchSelection() {
+    if (!identical(_lastInput, _c.directorInput)) {
+      _lastInput = _c.directorInput;
+      _showResult = false;
+    }
+    if (!identical(_lastSelected, _c.selected)) {
+      _lastSelected = _c.selected;
+      _showResult = _lastSelected != null;
+    }
   }
 
   @override
   void dispose() {
+    _c.removeListener(_watchSelection);
     HardwareKeyboard.instance.removeHandler(_onKey);
     _colorize.dispose();
     _emotion.dispose();
@@ -101,8 +133,8 @@ class _DirectorPageState extends State<DirectorPage> {
   }
 
   Future<void> _upload() async {
-    final file = await openFile(acceptedTypeGroups: const [imageGroup]);
-    if (file == null) return;
+    final file = await pickImage(context);
+    if (file == null || !mounted) return;
     await _c.addDirectorInput(await file.readAsBytes(), name: file.name);
   }
 
@@ -127,11 +159,14 @@ class _DirectorPageState extends State<DirectorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 1000;
+    final window = MediaQuery.sizeOf(context);
+    final wide = window.width >= 1000;
+    final phone = usePhoneWorkspace(window, window.width) || (touchOnly && !wide);
     return ListenableBuilder(
       listenable: _c,
       builder: (context, _) {
         _syncPrompts();
+        if (phone) return _phone();
         return Scaffold(
           backgroundColor: Palette.background,
           body: DropTarget(
@@ -225,6 +260,220 @@ class _DirectorPageState extends State<DirectorPage> {
     );
   }
 
+  void _toggleHistory() {
+    FocusScope.of(context).unfocus();
+    if (_historyOpen) _c.clearHistorySelection();
+    setState(() => _historyOpen = !_historyOpen);
+  }
+
+  void _runTool() {
+    FocusScope.of(context).unfocus();
+    if (_historyOpen) _toggleHistory();
+    if (!_c.settings.isConnectionSet && _c.directorTool != DirectorTool.pixelSnap) {
+      widget.onOpenSettings();
+      return;
+    }
+    setState(() {
+      _showResult = true;
+      _settingsOpen = false;
+    });
+    _c.runDirectorTool();
+  }
+
+  /// 和生成页一样，历史页只覆盖工作区，底栏仍然可以切工具和返回。
+  Widget _phone() {
+    return PopScope(
+      canPop: !_historyOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || !_historyOpen) return;
+        if (_c.historySelection.isNotEmpty) {
+          _c.clearHistorySelection();
+        } else {
+          _toggleHistory();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Palette.background,
+        body: LayoutBuilder(
+          builder: (context, box) {
+            final keyboard = MediaQuery.sizeOf(context).height - box.maxHeight > 100;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _historyOpen
+                      ? HistoryPanel(
+                          controller: _c,
+                          directorMode: true,
+                          onCollapse: _toggleHistory,
+                          onReused: () {
+                            _toggleHistory();
+                            setState(() => _settingsOpen = true);
+                          },
+                          onSelected: () {
+                            _toggleHistory();
+                            setState(() => _showResult = true);
+                          },
+                        )
+                      : _phoneWorkspace(keyboard),
+                ),
+                if (box.maxHeight >= 200)
+                  ColoredBox(
+                    color: Palette.panel,
+                    child: _PhoneToolBar(
+                      controller: _c,
+                      onRun: _runTool,
+                      historyOpen: _historyOpen,
+                      onHistory: _toggleHistory,
+                      onTool: (tool) {
+                        FocusScope.of(context).unfocus();
+                        if (_historyOpen) _toggleHistory();
+                        setState(() => _settingsOpen = true);
+                        _c.setDirectorTool(tool);
+                      },
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _phoneWorkspace(bool keyboard) {
+    final c = _c;
+    final settings = _toolSettings(narrow: true);
+    final hasInput = c.directorInput != null;
+    final showResult = _showResult || !hasInput && c.selected != null;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final editing = keyboard && settings != null && _settingsOpen;
+        final sideBySide = !editing && box.maxWidth >= 600 && box.maxHeight < 520;
+        final controls = settings == null
+            ? null
+            : Material(
+                key: _settingsKey,
+                color: Palette.panel,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (box.maxHeight >= 150)
+                      InkWell(
+                        onTap: () {
+                          FocusScope.of(context).unfocus();
+                          setState(() => _settingsOpen = !_settingsOpen);
+                        },
+                        child: SizedBox(
+                          height: 40,
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 14),
+                              Text(
+                                '${c.directorTool.label}设置',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              const Spacer(),
+                              Icon(
+                                _settingsOpen ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up,
+                              ),
+                              const SizedBox(width: 12),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (_settingsOpen)
+                      Flexible(
+                        child: SingleChildScrollView(
+                          key: ValueKey(c.directorTool),
+                          padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+                          child: settings,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+        if (editing && controls != null) return controls;
+        final header = _Header(controller: c, onOpenSettings: widget.onOpenSettings, compact: true);
+        final preview = !hasInput && !showResult
+            ? _UploadTarget(onUpload: _upload)
+            : showResult
+            ? _OutputPanel(controller: c)
+            : _InputPanel(controller: c);
+        final inputs = !hasInput && !showResult
+            ? null
+            : SizedBox(
+                height: 64,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _InputStrip(
+                        controller: c,
+                        onUpload: _upload,
+                        onSelect: (i) {
+                          c.selectDirectorInput(i);
+                          setState(() => _showResult = false);
+                        },
+                      ),
+                    ),
+                    if (hasInput)
+                      SizedBox(
+                        width: 126,
+                        child: Segmented<bool>(
+                          values: const [false, true],
+                          selected: showResult,
+                          label: (r) => r ? '结果' : '原图',
+                          height: 44,
+                          onChanged: (r) => setState(() => _showResult = r),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+        if (sideBySide) {
+          // 输入列表、标题和参数都靠右，预览从顶到底独占左侧。
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Padding(padding: const EdgeInsets.fromLTRB(8, 6, 6, 0), child: preview),
+              ),
+              SizedBox(
+                width: (box.maxWidth * 0.43).clamp(288.0, 410.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (box.maxHeight >= 190) header,
+                    if (inputs != null && box.maxHeight >= 128)
+                      Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: inputs),
+                    if (controls != null) Flexible(child: controls),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (box.maxHeight >= 310) header,
+            Expanded(
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: preview),
+            ),
+            if (inputs != null && box.maxHeight >= 220)
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: inputs),
+            if (controls != null && box.maxHeight >= 140)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: box.maxHeight * 0.4),
+                child: controls,
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   String? _promptFor(DirectorTool tool) => switch (tool) {
     DirectorTool.colorize => _c.directorParams.colorizePrompt,
     DirectorTool.emotion => _c.directorParams.emotionPrompt,
@@ -232,10 +481,15 @@ class _DirectorPageState extends State<DirectorPage> {
   };
 
   /// 当前工具的设置区；没有设置的工具（移除背景、线稿、草图、去杂物）为空。
-  Widget? _toolSettings() {
+  /// [narrow]（手机）时各项竖着排。
+  Widget? _toolSettings({bool narrow = false}) {
     final c = _c;
     final p = c.directorParams;
     const title = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+    if (narrow) {
+      final narrowSettings = _narrowToolSettings(title);
+      if (narrowSettings != null || c.directorTool != DirectorTool.pixelSnap) return narrowSettings;
+    }
     switch (c.directorTool) {
       case DirectorTool.colorize:
         return Row(
@@ -282,7 +536,7 @@ class _DirectorPageState extends State<DirectorPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '只适用于动漫风格。原图最好是平静的表情。',
+              '只适用于动漫风格。原图最好是平静的表情',
               style: TextStyle(fontSize: 13, color: Palette.muted),
             ),
             const SizedBox(height: 10),
@@ -404,8 +658,8 @@ class _DirectorPageState extends State<DirectorPage> {
             _ToggleBlock(
               label: '避免过度细化',
               on: p.avoidOverRefining,
-              onText: '一直用检测到的像素大小。',
-              offText: '更细的像素大小更贴合时会改用它。',
+              onText: '一直用检测到的像素大小',
+              offText: '更细的像素大小更贴合时会改用它',
               onChanged: (v) {
                 p.avoidOverRefining = v;
                 c.directorParamsChanged();
@@ -414,10 +668,99 @@ class _DirectorPageState extends State<DirectorPage> {
             _ToggleBlock(
               label: '放大',
               on: p.upscale,
-              onText: '结果放大回接近原图的大小。',
-              offText: '结果保持对齐后的像素大小。',
+              onText: '结果放大回接近原图的大小',
+              offText: '结果保持对齐后的像素大小',
               onChanged: (v) {
                 p.upscale = v;
+                c.directorParamsChanged();
+              },
+            ),
+          ],
+        );
+      default:
+        return null;
+    }
+  }
+
+  /// 手机上上色和表情的设置竖着排（像素修整本来就是自动换行的，用宽屏那份）。
+  Widget? _narrowToolSettings(TextStyle title) {
+    final c = _c;
+    final p = c.directorParams;
+    Widget gap() => const SizedBox(height: 10);
+    switch (c.directorTool) {
+      case DirectorTool.colorize:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('去杂', style: title),
+            const SizedBox(height: 8),
+            Segmented<int>(
+              values: const [0, 1, 2, 3, 4, 5],
+              selected: p.colorizeDefry,
+              label: (v) => '$v',
+              height: 34,
+              onChanged: (v) {
+                p.colorizeDefry = v;
+                c.directorParamsChanged();
+              },
+            ),
+            gap(),
+            Text('提示词（可选）', style: title),
+            const SizedBox(height: 8),
+            _promptBox(_colorize, (v) => p.colorizePrompt = v),
+          ],
+        );
+      case DirectorTool.emotion:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              '只适用于动漫风格。原图最好是平静的表情',
+              style: TextStyle(fontSize: 13, color: Palette.muted),
+            ),
+            gap(),
+            Row(
+              children: [
+                Text('表情', style: title),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: NaiDropdown<Emotion>(
+                    value: p.emotion,
+                    items: Emotion.values,
+                    itemLabel: (x) => '${x.label}（${x.name}）',
+                    height: 38,
+                    onSelected: (x) {
+                      p.emotion = x;
+                      c.directorParamsChanged();
+                    },
+                  ),
+                ),
+              ],
+            ),
+            gap(),
+            Text('提示词（可选）', style: title),
+            const SizedBox(height: 8),
+            _promptBox(_emotion, (v) => p.emotionPrompt = v),
+            gap(),
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: '表情强度  ', style: title),
+                  TextSpan(
+                    text: emotionStrengths[p.emotionDefry],
+                    style: const TextStyle(fontSize: 14, color: Palette.muted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Segmented<int>(
+              values: const [0, 1, 2, 3, 4, 5],
+              selected: p.emotionDefry,
+              label: (v) => '$v',
+              height: 34,
+              onChanged: (v) {
+                p.emotionDefry = v;
                 c.directorParamsChanged();
               },
             ),
@@ -454,17 +797,20 @@ class _DirectorPageState extends State<DirectorPage> {
 
 /// 顶上一条：返回生成页、点数。
 class _Header extends StatelessWidget {
-  const _Header({required this.controller, required this.onOpenSettings});
+  const _Header({required this.controller, required this.onOpenSettings, this.compact = false});
 
   final GenerateController controller;
   final VoidCallback onOpenSettings;
 
+  /// 手机上矮一点、两边窄一点。
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 61,
+      height: compact ? 52 : 61,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
         child: Row(
           children: [
             Tooltip(
@@ -475,9 +821,9 @@ class _Header extends StatelessWidget {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(4),
                   onTap: () => Navigator.of(context).maybePop(),
-                  child: const SizedBox(
-                    height: 32,
-                    child: Padding(
+                  child: SizedBox(
+                    height: compact ? 44 : 32,
+                    child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -493,8 +839,13 @@ class _Header extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             const Text('导演工具', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-            const Spacer(),
-            AnlasPill(controller: controller, onOpenSettings: onOpenSettings),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: AnlasPill(controller: controller, onOpenSettings: onOpenSettings),
+              ),
+            ),
           ],
         ),
       ),
@@ -516,7 +867,7 @@ class _InputList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Tooltip(
-          message: '上传图片（也可以拖进来或 Ctrl+V 粘贴）',
+          message: touchOnly ? '上传图片' : '上传图片（也可以拖进来或 Ctrl+V 粘贴）',
           child: Material(
             color: Palette.raised,
             borderRadius: BorderRadius.circular(4),
@@ -625,6 +976,9 @@ class _ImageFrame extends StatelessWidget {
     required this.width,
     required this.height,
     this.pixelated = false,
+    this.variants,
+    this.actions = const [],
+    this.actionsFirst = false,
     this.overlays = const [],
   });
 
@@ -632,10 +986,14 @@ class _ImageFrame extends StatelessWidget {
   final int width;
   final int height;
   final bool pixelated;
+  final Widget? variants;
+  final List<Widget> actions;
+  final bool actionsFirst;
   final List<Widget> overlays;
 
   @override
   Widget build(BuildContext context) {
+    final padding = touchOnly ? 6.0 : 10.0;
     return Container(
       decoration: BoxDecoration(
         color: Palette.inset,
@@ -644,36 +1002,65 @@ class _ImageFrame extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
+        fit: StackFit.expand,
         children: [
-          Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 64),
-              child: image == null
-                  ? const Center(child: Icon(Icons.image, size: 72, color: Palette.raised))
-                  : LayoutBuilder(
-                      builder: (context, box) {
-                        final w = width.toDouble(), h = height.toDouble();
-                        final s = (box.maxWidth / w).clamp(0.0, box.maxHeight / h);
-                        return Center(
-                          child: SizedBox(
-                            width: w * s,
-                            height: h * s,
-                            child: CustomPaint(
-                              painter: TransparencyPainter('checker'),
-                              child: Image(
-                                image: image!,
-                                fit: BoxFit.fill,
-                                gaplessPlayback: true,
-                                filterQuality: pixelated
-                                    ? FilterQuality.none
-                                    : FilterQuality.medium,
+          LayoutBuilder(
+            builder: (context, frame) {
+              final tag = Expanded(
+                child: Align(
+                  alignment: actionsFirst ? Alignment.centerRight : Alignment.centerLeft,
+                  child: FittedBox(fit: BoxFit.scaleDown, child: _SizeTag(width, height)),
+                ),
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (variants != null && frame.maxHeight > 112)
+                    Padding(
+                      padding: EdgeInsets.only(top: padding),
+                      child: Center(child: variants),
+                    ),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.all(padding),
+                      child: image == null
+                          ? const Center(
+                              child: FittedBox(
+                                child: Icon(Icons.image, size: 72, color: Palette.raised),
+                              ),
+                            )
+                          : TouchPreview(
+                              key: ValueKey(image),
+                              child: Center(
+                                child: AspectRatio(
+                                  aspectRatio: width / height,
+                                  child: CustomPaint(
+                                    painter: TransparencyPainter('checker'),
+                                    child: Image(
+                                      image: image!,
+                                      fit: BoxFit.fill,
+                                      gaplessPlayback: true,
+                                      filterQuality: pixelated
+                                          ? FilterQuality.none
+                                          : FilterQuality.medium,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        );
-                      },
                     ),
-            ),
+                  ),
+                  if (actions.isNotEmpty && frame.maxHeight >= 80)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(padding, 0, padding, padding),
+                      child: Row(
+                        spacing: 6,
+                        children: [if (!actionsFirst) tag, ...actions, if (actionsFirst) tag],
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
           ...overlays,
         ],
@@ -697,32 +1084,23 @@ class _InputPanel extends StatelessWidget {
       image: input?.image,
       width: input?.width ?? 1,
       height: input?.height ?? 1,
-      overlays: [
+      actionsFirst: true,
+      actions: [
         if (input != null) ...[
-          Positioned(
-            left: 10,
-            bottom: 10,
-            child: Row(
-              children: [
-                _PanelButton(
-                  icon: Icons.copy_outlined,
-                  tooltip: '复制到剪贴板',
-                  onPressed: () async {
-                    await Pasteboard.writeImage(input.bytes);
-                    if (context.mounted) showMessage(context, '已复制图片');
-                  },
-                ),
-                const SizedBox(width: 8),
-                _PanelButton(
-                  icon: Icons.zoom_out_map,
-                  tooltip: upscale == null ? '图片太大，这里只能放大 1MP 以内的图' : '放大 4 倍',
-                  cost: upscale,
-                  onPressed: upscale == null || c.directorRunning ? null : c.upscaleDirectorInput,
-                ),
-              ],
-            ),
+          _PanelButton(
+            icon: Icons.copy_outlined,
+            tooltip: '复制到剪贴板',
+            onPressed: () async {
+              await Pasteboard.writeImage(input.bytes);
+              if (context.mounted) showMessage(context, '已复制图片');
+            },
           ),
-          Positioned(right: 10, bottom: 10, child: _SizeTag(input.width, input.height)),
+          _PanelButton(
+            icon: Icons.zoom_out_map,
+            tooltip: upscale == null ? '图片太大，这里只能放大 1MP 以内的图' : '放大 4 倍',
+            cost: upscale,
+            onPressed: upscale == null || c.directorRunning ? null : c.upscaleDirectorInput,
+          ),
         ],
       ],
     );
@@ -747,53 +1125,38 @@ class _OutputPanel extends StatelessWidget {
       width: e?.width ?? 1,
       height: e?.height ?? 1,
       pixelated: e?.tool == DirectorTool.pixelSnap.label,
-      overlays: [
-        if (e != null && e.variants.length > 1)
-          Positioned(
-            top: 10,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: SizedBox(
-                width: 80.0 * e.variants.length,
-                child: Segmented<HistoryEntry>(
-                  values: e.variants,
-                  selected: e,
-                  label: (v) => v.variant ?? '',
-                  height: 34,
-                  onChanged: c.select,
-                ),
+      variants: e == null || e.variants.length <= 1
+          ? null
+          : SizedBox(
+              width: 86.0 * e.variants.length,
+              child: Segmented<HistoryEntry>(
+                values: e.variants,
+                selected: e,
+                label: (v) => v.variant ?? '',
+                height: touchOnly ? 42 : 34,
+                onChanged: c.select,
               ),
             ),
-          ),
+      actions: [
         if (e != null) ...[
-          Positioned(left: 10, bottom: 10, child: _SizeTag(e.width, e.height)),
-          Positioned(
-            right: 10,
-            bottom: 10,
-            child: Row(
-              children: [
-                _PanelButton(
-                  icon: Icons.arrow_back,
-                  tooltip: '当成输入图',
-                  onPressed: () => c.useResultAsInput(e),
-                ),
-                const SizedBox(width: 8),
-                _PanelButton(
-                  icon: Icons.copy_outlined,
-                  tooltip: '复制到剪贴板',
-                  onPressed: () => copyImage(context, e),
-                ),
-                const SizedBox(width: 8),
-                _PanelButton(
-                  icon: Icons.download_outlined,
-                  tooltip: '另存为',
-                  onPressed: () => saveEntryAs(context, e, c),
-                ),
-              ],
-            ),
+          _PanelButton(
+            icon: Icons.arrow_back,
+            tooltip: '当成输入图',
+            onPressed: () => c.useResultAsInput(e),
+          ),
+          _PanelButton(
+            icon: Icons.copy_outlined,
+            tooltip: '复制到剪贴板',
+            onPressed: () => copyImage(context, e),
+          ),
+          _PanelButton(
+            icon: Icons.download_outlined,
+            tooltip: '另存为',
+            onPressed: () => saveEntryAs(context, e, c),
           ),
         ],
+      ],
+      overlays: [
         if (running)
           Positioned.fill(
             child: ColoredBox(
@@ -897,9 +1260,9 @@ class _PanelButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(4),
             onTap: onPressed,
             child: SizedBox(
-              height: 40,
+              height: touchOnly ? 44 : 40,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 11),
+                padding: EdgeInsets.symmetric(horizontal: touchOnly ? 14 : 11),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -969,8 +1332,6 @@ class _ToolBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final tool = c.directorTool;
-    final cost = c.directorCost(tool);
-    final disabled = c.directorRunning || c.directorInput == null;
     return Container(
       height: 66,
       padding: const EdgeInsets.fromLTRB(16, 12, 20, 12),
@@ -1030,47 +1391,242 @@ class _ToolBar extends StatelessWidget {
           const SizedBox(width: 16),
           SizedBox(
             width: 192,
-            child: Opacity(
-              opacity: disabled ? 0.5 : 1,
-              child: Material(
-                color: Palette.accent,
-                borderRadius: BorderRadius.circular(4),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: disabled ? null : c.runDirectorTool,
-                  child: SizedBox(
-                    height: 40,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 14, right: 8),
-                      child: Row(
-                        children: [
-                          const Text(
-                            '转换',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: Palette.background,
-                            ),
-                          ),
-                          const Spacer(),
-                          if (cost != null)
-                            Container(
-                              height: 24,
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: Palette.background,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: AnlasAmount('$cost', size: 13),
-                            ),
-                        ],
+            child: _TransformButton(controller: c, onRun: c.runDirectorTool),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 「转换」按钮，右边是点数。
+class _TransformButton extends StatelessWidget {
+  const _TransformButton({required this.controller, required this.onRun, this.height = 40});
+
+  final GenerateController controller;
+  final VoidCallback onRun;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final cost = c.directorCost(c.directorTool);
+    final disabled = c.directorRunning || c.directorInput == null;
+    return Opacity(
+      opacity: disabled ? 0.5 : 1,
+      child: Material(
+        color: Palette.accent,
+        borderRadius: BorderRadius.circular(4),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: disabled ? null : onRun,
+          child: SizedBox(
+            height: height,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 14, right: 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '转换',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Palette.background,
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 4),
+                  if (cost != null)
+                    Container(
+                      height: 24,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Palette.background,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: AnlasAmount('$cost', size: 13),
+                    ),
+                ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UploadTarget extends StatelessWidget {
+  const _UploadTarget({required this.onUpload});
+
+  final VoidCallback onUpload;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Palette.inset,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onUpload,
+        borderRadius: BorderRadius.circular(8),
+        child: const Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add_photo_alternate_outlined, color: Palette.muted, size: 36),
+                SizedBox(height: 8),
+                Text('上传图片', style: TextStyle(color: Palette.muted)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 手机预览下方的上传按钮和输入图（选中的有边框，右上角能删）。
+class _InputStrip extends StatelessWidget {
+  const _InputStrip({required this.controller, required this.onUpload, required this.onSelect});
+
+  final GenerateController controller;
+  final VoidCallback onUpload;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final inputs = controller.directorInputs;
+    return ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(0, 4, 6, 4),
+      itemCount: inputs.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(width: 6),
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Tooltip(
+            message: '上传图片',
+            child: Material(
+              color: Palette.raised,
+              borderRadius: BorderRadius.circular(4),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(4),
+                onTap: onUpload,
+                child: const SizedBox(width: 56, child: Icon(Icons.upload_outlined, size: 20)),
+              ),
+            ),
+          );
+        }
+        final index = i - 1;
+        final selected = index == controller.directorIndex;
+        return GestureDetector(
+          onTap: () => onSelect(index),
+          child: Container(
+            width: 56,
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: selected ? Palette.raised : Palette.inset,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: selected ? Palette.text : Palette.border,
+                width: selected ? 1 : 0.8,
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: Image(
+                    image: inputs[index].image,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  ),
+                ),
+                if (selected)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: Material(
+                      color: Palette.raised,
+                      borderRadius: BorderRadius.circular(3),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(3),
+                        onTap: () => controller.removeDirectorInput(index),
+                        child: const Tooltip(
+                          message: '移除',
+                          child: Padding(
+                            padding: EdgeInsets.all(7),
+                            child: Icon(Icons.close, size: 14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 手机布局最下面一条，照官网手机版：左边选工具（下拉），中间「转换」带点数，右边历史。
+class _PhoneToolBar extends StatelessWidget {
+  const _PhoneToolBar({
+    required this.controller,
+    required this.onRun,
+    required this.onHistory,
+    required this.historyOpen,
+    required this.onTool,
+  });
+
+  final bool historyOpen;
+  final ValueChanged<DirectorTool> onTool;
+
+  final GenerateController controller;
+  final VoidCallback onRun;
+  final VoidCallback onHistory;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final tool = c.directorTool;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+      child: Row(
+        children: [
+          SizedBox(
+            width: (MediaQuery.sizeOf(context).width * 0.32).clamp(96.0, 146.0),
+            child: NaiDropdown<DirectorTool>(
+              expand: true,
+              value: tool,
+              items: DirectorTool.values,
+              itemLabel: (t) => t.label,
+              height: 44,
+              onSelected: onTool,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _TransformButton(controller: c, onRun: onRun, height: 44),
+          ),
+          const SizedBox(width: 8),
+          SquareButton(
+            icon: Icons.history,
+            tooltip: '历史',
+            selected: historyOpen,
+            width: 44,
+            height: 44,
+            onPressed: onHistory,
           ),
         ],
       ),

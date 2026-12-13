@@ -852,45 +852,68 @@ class CardHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 42),
-      child: Row(
-        children: [
-          if (leading != null)
-            leading!
-          else if (icon != null)
-            Padding(padding: const EdgeInsets.only(left: 2), child: Icon(icon, size: 20)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stackActions =
+            actions.length >= 3 &&
+            (constraints.maxWidth < 358 ||
+                MediaQuery.textScalerOf(context).scale(16) > 19 && constraints.maxWidth < 430);
+        final heading = ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 42),
+          child: Row(
+            children: [
+              if (leading != null)
+                leading!
+              else if (icon != null)
+                Padding(padding: const EdgeInsets.only(left: 2), child: Icon(icon, size: 20)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (count != null) ...[const SizedBox(width: 6), count!],
+                      ],
                     ),
-                    if (count != null) ...[const SizedBox(width: 6), count!],
+                    if (subtitle != null)
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5, color: Palette.muted),
+                      ),
                   ],
                 ),
-                if (subtitle != null)
-                  Text(
-                    subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5, color: Palette.muted),
-                  ),
-              ],
-            ),
+              ),
+              if (!stackActions)
+                for (final (i, a) in actions.indexed) ...[if (i > 0) const SizedBox(width: 6), a],
+            ],
           ),
-          for (final (i, a) in actions.indexed) ...[if (i > 0) const SizedBox(width: 6), a],
-        ],
-      ),
+        );
+        if (!stackActions) return heading;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            heading,
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              children: actions,
+            ),
+          ],
+        );
+      },
     );
   }
 }

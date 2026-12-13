@@ -8,6 +8,7 @@ import '../../app/palette.dart';
 import '../../core/favorites.dart';
 import '../../core/image_store.dart';
 import '../../core/settings.dart';
+import '../../core/touch.dart';
 import 'canvas_editor.dart';
 import 'compare_view.dart';
 import 'director_page.dart';
@@ -19,11 +20,34 @@ import 'layout/page_layout.dart';
 import 'pin_board_view.dart';
 import 'position_editor.dart';
 import 'progress_bar.dart';
+import 'touch_preview.dart';
 import 'widgets.dart';
 
 /// 中间的图片区：上面一条浮动工具栏，中间大图，下面是尺寸、种子和固定、复制这些按钮。
 class ImageArea extends StatelessWidget {
-  const ImageArea({super.key, required this.controller, this.bars});
+  const ImageArea({
+    super.key,
+    required this.controller,
+    this.bars,
+    this.empty,
+    this.onOpenSettings,
+    this.landscapePrompt,
+    this.onBaseReady,
+    this.mobileToolbar = false,
+  });
+
+  /// 手机的导演工具在页面顶栏，图片工具条只保留图片操作。
+  final bool mobileToolbar;
+
+  /// 矮横屏把操作条和提示词集中放在预览右边。
+  final Widget? landscapePrompt;
+
+  /// 手机端用同一块区域显示历史输出和基础图，保存编辑后切到新的基础图。
+  final VoidCallback? onBaseReady;
+
+  final VoidCallback? onOpenSettings;
+
+  final Widget? empty;
 
   final GenerateController controller;
 
@@ -72,10 +96,14 @@ class ImageArea extends StatelessWidget {
         }
       }
     } else if (entry == null) {
-      main = const Center(child: Icon(Icons.auto_awesome, size: 56, color: Palette.raised));
+      main =
+          empty ?? const Center(child: Icon(Icons.auto_awesome, size: 56, color: Palette.raised));
     } else {
       final shown = controller.showingOriginal ? entry.original ?? entry : entry;
-      main = _EntryImage(shown, settings: controller.settings);
+      main = TouchPreview(
+        key: ObjectKey(shown),
+        child: _EntryImage(shown, settings: controller.settings),
+      );
     }
     // 官网生成的图和钉图板在同一块可平移的区域里，左右两边各有一条去另一边的窄条。
     // 输出画布自己画这两条（看全部时两条都有）；这里是简洁视图的左右切换。
@@ -97,16 +125,20 @@ class ImageArea extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
+        final controlsWidth = (width * 0.47).clamp(340.0, 436.0).toDouble();
         Widget? side(String name) {
           final bar = config[name];
-          if (bar == null) return null;
+          if (bar == null || (touchOnly && entry == null)) return null;
           if (bar.hideWithoutImage && entry == null) return null;
           return _ViewerBar(
             controller: controller,
             entry: entry,
             bar: bar,
             vertical: name == 'left' || name == 'right',
-            viewerWidth: width,
+            viewerWidth: landscapePrompt == null ? width : controlsWidth,
+            mobileToolbar: mobileToolbar,
+            onBaseReady: onBaseReady,
+            onOpenSettings: onOpenSettings,
           );
         }
 
@@ -114,51 +146,80 @@ class ImageArea extends StatelessWidget {
             bottom = side('bottom'),
             left = side('left'),
             right = side('right');
-        return Column(
+        final viewport = Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (top != null) top else const SizedBox(height: 16),
+            ?left,
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Stack(
                 children: [
-                  ?left,
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: main,
-                          ),
-                        ),
-                        // 官网的进度条：输出区顶部左右各留 12，看哪种视图都在。
-                        Positioned(
-                          top: 0,
-                          left: 12,
-                          right: 12,
-                          child: GenerationProgressBar(
-                            progress: controller.generationProgress,
-                            generating: controller.awaitingImages,
-                          ),
-                        ),
-                        if (error != null)
-                          Positioned(
-                            top: 0,
-                            left: 16,
-                            right: 16,
-                            child: Center(
-                              child: _ErrorToast(text: error, onClose: controller.clearError),
-                            ),
-                          ),
-                      ],
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: main,
                     ),
                   ),
-                  ?right,
+                  // 官网的进度条：输出区顶部左右各留 12，看哪种视图都在。
+                  Positioned(
+                    top: 0,
+                    left: 12,
+                    right: 12,
+                    child: GenerationProgressBar(
+                      progress: controller.generationProgress,
+                      generating: controller.awaitingImages,
+                    ),
+                  ),
+                  if (error != null)
+                    Positioned(
+                      top: 0,
+                      left: 16,
+                      right: 16,
+                      child: Center(
+                        child: _ErrorToast(text: error, onClose: controller.clearError),
+                      ),
+                    ),
                 ],
               ),
             ),
-            if (bottom != null) bottom else const SizedBox(height: 16),
+            ?right,
+          ],
+        );
+        if (landscapePrompt != null) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: viewport),
+              ),
+              SizedBox(
+                width: controlsWidth,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: SingleChildScrollView(
+                          primary: false,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [?top, ?bottom],
+                          ),
+                        ),
+                      ),
+                    ),
+                    landscapePrompt!,
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            top ?? const SizedBox(height: 16),
+            Expanded(child: viewport),
+            bottom ?? const SizedBox(height: 16),
           ],
         );
       },
@@ -358,7 +419,7 @@ class _Bar extends StatelessWidget {
       );
     }
     return Container(
-      height: 40,
+      height: touchOnly ? 48 : 40,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       decoration: decoration,
       child: Row(mainAxisSize: MainAxisSize.min, children: children),
@@ -426,15 +487,25 @@ class _BarButton extends StatelessWidget {
         onTap: onPressed,
         child: Opacity(
           opacity: enabled ? 1 : 0.35,
-          child: _vertical(context)
+          child: _vertical(context) || touchOnly
               ? SizedBox(
-                  width: 40,
-                  height: cost == null ? 34 : 46,
+                  width: touchOnly && MediaQuery.sizeOf(context).width >= 350 ? 44 : 40,
+                  height: touchOnly
+                      ? 46
+                      : cost == null
+                      ? 34
+                      : 46,
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(icon, size: 18, color: active ? Palette.accent : Palette.text),
-                      if (cost != null) AnlasAmount('$cost', size: 11),
+                      if (cost != null)
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: AnlasAmount('$cost', size: 11),
+                          ),
+                        ),
                     ],
                   ),
                 )
@@ -492,6 +563,9 @@ class _ViewerBar extends StatelessWidget {
     required this.bar,
     required this.vertical,
     required this.viewerWidth,
+    required this.mobileToolbar,
+    required this.onOpenSettings,
+    required this.onBaseReady,
   });
 
   final GenerateController controller;
@@ -499,6 +573,9 @@ class _ViewerBar extends StatelessWidget {
   final ViewerBar bar;
   final bool vertical;
   final double viewerWidth;
+  final bool mobileToolbar;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onBaseReady;
 
   /// 一个格子里的东西；当前不该显示时为空。
   Widget? _widget(BuildContext context, String id) {
@@ -510,6 +587,10 @@ class _ViewerBar extends StatelessWidget {
     if (id == 'divider') return const _BarDivider();
     if (e == null) return null;
     VoidCallback? idle(VoidCallback f) => c.busy ? null : f;
+    Future<void> showBaseIfSaved(Future<bool> changes) async {
+      if (await changes && context.mounted && c.selected == e) onBaseReady?.call();
+    }
+
     return switch (id) {
       'actions.enhance' => _BarButton(
         icon: Icons.auto_awesome_outlined,
@@ -531,14 +612,14 @@ class _ViewerBar extends StatelessWidget {
       'actions.set-init' => _BarButton(
         icon: Icons.add_photo_alternate_outlined,
         tooltip: '用作基础图',
-        onPressed: idle(() => c.useAsBaseImage(e)),
+        onPressed: idle(() => showBaseIfSaved(c.useAsBaseImage(e))),
       ),
       'actions.edit' => _BarButton(
         icon: Icons.edit_outlined,
         tooltip: '编辑图片',
         onPressed: idle(() async {
           final bytes = await e.readBytes();
-          if (context.mounted) await editInCanvas(context, c, image: bytes);
+          if (context.mounted) await showBaseIfSaved(editInCanvas(context, c, image: bytes));
         }),
       ),
       'actions.inpaint' => _BarButton(
@@ -546,14 +627,16 @@ class _ViewerBar extends StatelessWidget {
         tooltip: '局部重绘',
         onPressed: idle(() async {
           if (await c.useAsBaseImage(e) && context.mounted) {
-            await openInpaintEditor(context, c);
+            await showBaseIfSaved(openInpaintEditor(context, c));
           }
         }),
       ),
-      'actions.send-to-tools' => _BarButton(
+      'actions.send-to-tools' when !mobileToolbar => _BarButton(
         icon: Icons.auto_fix_high,
         tooltip: '导演工具',
-        onPressed: idle(() => openDirectorPage(context, c, entry: e)),
+        onPressed: idle(
+          () => openDirectorPage(context, c, entry: e, onOpenSettings: onOpenSettings),
+        ),
       ),
       'display.resolution' => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -562,7 +645,7 @@ class _ViewerBar extends StatelessWidget {
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
       ),
-      'display.settings' => _DisplaySettings(controller: c),
+      'display.settings' => _DisplaySettings(controller: c, mobile: mobileToolbar),
       'display.old-compare' => e.original == null ? null : _OldCompare(controller: c, entry: e),
       // 钉图旁边多一个「对比」（官网没有）：参照图和当前图分两格看。
       'save.pin' => Flex(
@@ -593,16 +676,25 @@ class _ViewerBar extends StatelessWidget {
         direction: vertical ? Axis.vertical : Axis.horizontal,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _BarButton(
-            icon: Icons.download_outlined,
-            tooltip: '另存为（Ctrl+S）',
-            onPressed: () => saveEntryAs(context, e, controller),
-          ),
-          _BarButton(
-            icon: Icons.folder_open_outlined,
-            tooltip: '在文件夹中显示',
-            onPressed: e.file == null ? null : () => revealInExplorer(e.file!.path),
-          ),
+          // 手机上生成的图已经在相册里了，「另存为」和「在文件夹中显示」换成一个「分享」。
+          if (canShareFiles)
+            _BarButton(
+              icon: Icons.share_outlined,
+              tooltip: '分享',
+              onPressed: e.file == null ? null : () => shareFile(e.file!.path),
+            )
+          else ...[
+            _BarButton(
+              icon: Icons.download_outlined,
+              tooltip: withShortcut('另存为', 'Ctrl+S'),
+              onPressed: () => saveEntryAs(context, e, controller),
+            ),
+            _BarButton(
+              icon: Icons.folder_open_outlined,
+              tooltip: '在文件夹中显示',
+              onPressed: e.file == null ? null : () => revealInExplorer(e.file!.path),
+            ),
+          ],
           if (c.favorites case final favorites?)
             _FavoriteButton(favorites: favorites, path: e.file?.path),
         ],
@@ -644,6 +736,29 @@ class _ViewerBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
         child: Column(
           children: [column(start), const Spacer(), column(center), const Spacer(), column(end)],
+        ),
+      );
+    }
+    if (touchOnly) {
+      // 触屏上保留完整的点击区域。费用排在图标下，旧图和自选按钮超宽才横滑。
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: box.maxWidth),
+                child: Row(
+                  mainAxisAlignment: start.isEmpty && end.isEmpty
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.spaceBetween,
+                  spacing: 6,
+                  children: [...start, ...center, ...end],
+                ),
+              ),
+            );
+          },
         ),
       );
     }
@@ -716,11 +831,13 @@ class _SeedWidget extends StatelessWidget {
         _BarButton(icon: Icons.tune, tooltip: '复用参数（不含种子）', onPressed: () => c.reuse(e)),
         GestureDetector(
           onSecondaryTap: copySeed,
+          // 手机上没有右键：长按复制，不弹提示（长按本来是弹提示的手势）。
           child: Tooltip(
-            message: '点击填入种子，右键复制',
+            message: touchOnly ? '' : '点击填入种子，右键复制',
             child: InkWell(
               borderRadius: BorderRadius.circular(4),
               onTap: () => c.reuse(e, reuseParams: false, reuseSeed: true),
+              onLongPress: touchOnly ? copySeed : null,
               child: SizedBox(
                 height: 32,
                 child: Row(
@@ -765,7 +882,7 @@ class _OldCompare extends StatelessWidget {
       child: Tooltip(
         message: '按住看${entry.tool ?? '处理'}之前的图',
         child: SizedBox(
-          height: 32,
+          height: touchOnly ? 44 : 32,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
@@ -792,9 +909,10 @@ class _OldCompare extends StatelessWidget {
 
 /// 官网图片区的「显示设置」：小图放不放大；V5 还能选透明的地方垫什么底。
 class _DisplaySettings extends StatelessWidget {
-  const _DisplaySettings({required this.controller});
+  const _DisplaySettings({required this.controller, required this.mobile});
 
   final GenerateController controller;
+  final bool mobile;
 
   @override
   Widget build(BuildContext context) {
@@ -837,8 +955,8 @@ class _DisplaySettings extends StatelessWidget {
           ),
       ],
       builder: (context, menu, _) => _BarButton(
-        icon: Icons.settings_outlined,
-        tooltip: '显示设置',
+        icon: mobile ? Icons.visibility_outlined : Icons.settings_outlined,
+        tooltip: mobile ? '图片显示设置' : '显示设置',
         active: menu.isOpen,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),

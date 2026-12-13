@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:esora/api/generation.dart';
 import 'package:esora/app/app.dart';
 import 'package:esora/core/image_store.dart';
+import 'package:esora/core/local_image.dart';
 import 'package:esora/core/settings.dart';
+import 'package:esora/core/touch.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/history_panel.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,13 +31,13 @@ void main() {
     temp.deleteSync(recursive: true);
   });
 
-  Future<void> showPanel(WidgetTester tester) async {
+  Future<void> showPanel(WidgetTester tester, {double width = 140}) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(),
         home: Scaffold(
           body: SizedBox(
-            width: 140,
+            width: width,
             child: ListenableBuilder(
               listenable: c,
               builder: (_, _) => HistoryPanel(controller: c),
@@ -152,7 +154,7 @@ void main() {
     final file = File('${temp.path}/missing.png');
     c.history.add(HistoryEntry(params: GenerationParams(), seed: 1, batchSize: 1, file: file));
     await showPanel(tester);
-    final retry = find.byTooltip('缩略图加载失败，点击重试');
+    final retry = find.byTooltip('图片加载失败，点击重试');
     await waitUntil(tester, () => retry.evaluate().isNotEmpty);
     file.writeAsBytesSync((await tester.runAsync(() => solidPng(40, 60)))!);
     await tester.tap(retry);
@@ -160,6 +162,53 @@ void main() {
     await waitUntil(tester, () => widths(tester).contains(40));
     expect(retry, findsNothing);
     expect(c.selected, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('窄栏里用缩略图；手机上整宽一列直接用原图，和大图区共用', (tester) async {
+    final file = File('${temp.path}/big.png');
+    file.writeAsBytesSync((await tester.runAsync(() => solidPng(400, 600)))!);
+    final entry = HistoryEntry(params: GenerationParams(), seed: 1, batchSize: 1, file: file);
+    c.history.add(entry);
+    ImageProvider shown() => tester.widget<Image>(thumbs).image;
+
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await showPanel(tester);
+    expect(shown(), isA<LocalImageProvider>().having((p) => p.width, 'width', historyThumbWidth));
+    await waitUntil(tester, () => widths(tester).contains(historyThumbWidth));
+
+    tester.view.devicePixelRatio = 3;
+    await showPanel(tester, width: 392);
+    expect(shown(), entry.image);
+    await waitUntil(tester, () => widths(tester).contains(400));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('长按历史图：电脑上弹键盘操作提示，手机上不弹，选中的那张直接有删除按钮', (tester) async {
+    final file = File('${temp.path}/a.png');
+    file.writeAsBytesSync((await tester.runAsync(() => solidPng(40, 60)))!);
+    final entry = HistoryEntry(params: GenerationParams(), seed: 1, batchSize: 1, file: file);
+    c.history.add(entry);
+    c.select(entry);
+    addTearDown(() => debugTouchOnly = null);
+
+    debugTouchOnly = false;
+    await showPanel(tester);
+    await waitUntil(tester, () => widths(tester).contains(40));
+    expect(find.byIcon(Icons.close), findsNothing, reason: '电脑上悬停才出删除按钮');
+    await tester.longPress(thumbs);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('Ctrl+点击'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+
+    debugTouchOnly = true;
+    await showPanel(tester);
+    await tester.longPress(thumbs);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('Ctrl+点击'), findsNothing);
+    expect(find.byIcon(Icons.close), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
     await tester.pumpWidget(const SizedBox());
   });
 }

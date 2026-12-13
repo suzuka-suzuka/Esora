@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api/proxy.dart';
@@ -12,6 +15,8 @@ import 'features/generate/history_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Android 11–14 默认不铺到状态栏和导航栏底下；统一铺满，再由 SafeArea 让开（15 起系统本来就这样）。
+  if (Platform.isAndroid) await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final errorLog = await ErrorLog.open()
     ..install();
   final AppSettings settings;

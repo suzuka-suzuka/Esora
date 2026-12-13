@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
+import '../../core/touch.dart';
 import '../generate/generate_controller.dart';
 import '../generate/widgets.dart';
 import 'gallery_controller.dart';
@@ -83,122 +84,137 @@ class _GalleryViewerState extends State<GalleryViewer> {
         }
         final list = _g.visible;
         final index = list.indexOf(item);
-        final wide = MediaQuery.sizeOf(context).width >= 900;
+        final size = MediaQuery.sizeOf(context);
+        final wide = size.width >= 900;
+        // 手机上参数放在图下面，不放右边。
+        final narrow = size.width < 640;
         final info = _info ?? wide;
-        return Scaffold(
-          backgroundColor: Palette.background,
-          body: Focus(
-            autofocus: true,
-            onKeyEvent: _onKey,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        height: 44,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Row(
-                          children: [
-                            FlatIconButton(
-                              icon: Icons.close,
-                              tooltip: '关闭（Esc）',
-                              onPressed: _close,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                item.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 14),
+        return PopScope(
+          canPop: !touchOnly || !info,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && touchOnly && info) setState(() => _info = false);
+          },
+          child: Scaffold(
+            backgroundColor: Palette.background,
+            body: Focus(
+              autofocus: true,
+              onKeyEvent: _onKey,
+              child: Flex(
+                direction: narrow ? Axis.vertical : Axis.horizontal,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Row(
+                            children: [
+                              FlatIconButton(
+                                icon: Icons.close,
+                                tooltip: withShortcut('关闭', 'Esc'),
+                                size: touchOnly ? 44 : 32,
+                                onPressed: _close,
                               ),
-                            ),
-                            if (index >= 0)
-                              HintText('${index + 1} / ${list.length}', color: Palette.faint),
-                            const SizedBox(width: 8),
-                            FlatIconButton(
-                              icon: Icons.info_outline,
-                              tooltip: info ? '收起参数（I）' : '显示参数（I）',
-                              color: info ? Palette.accent : null,
-                              onPressed: () => setState(() => _info = !info),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ),
+                              if (index >= 0)
+                                HintText('${index + 1} / ${list.length}', color: Palette.faint),
+                              const SizedBox(width: 8),
+                              FlatIconButton(
+                                icon: Icons.info_outline,
+                                tooltip: withShortcut(info ? '收起参数' : '显示参数', 'I'),
+                                size: touchOnly ? 44 : 32,
+                                color: info ? Palette.accent : null,
+                                onPressed: () => setState(() => _info = !info),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: InteractiveViewer(
-                                key: ValueKey(item.path),
-                                minScale: 0.5,
-                                maxScale: 16,
-                                child: Center(
-                                  child: Image.file(
-                                    File(item.path),
-                                    fit: BoxFit.contain,
-                                    gaplessPlayback: true,
-                                    filterQuality: FilterQuality.medium,
-                                    errorBuilder: (_, _, _) => const Icon(
-                                      Icons.broken_image_outlined,
-                                      size: 48,
-                                      color: Palette.faint,
+                        Expanded(
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: InteractiveViewer(
+                                  key: ValueKey(item.path),
+                                  minScale: 0.5,
+                                  maxScale: 16,
+                                  child: Center(
+                                    child: Image.file(
+                                      File(item.path),
+                                      fit: BoxFit.contain,
+                                      gaplessPlayback: true,
+                                      filterQuality: FilterQuality.medium,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.broken_image_outlined,
+                                        size: 48,
+                                        color: Palette.faint,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                            if (index > 0)
-                              Positioned(
-                                left: 8,
-                                top: 0,
-                                bottom: 0,
-                                child: Center(
-                                  child: SquareButton(
-                                    icon: Icons.chevron_left,
-                                    tooltip: '上一张（←）',
-                                    iconSize: 24,
-                                    onPressed: () => _g.step(-1),
+                              if (index > 0)
+                                Positioned(
+                                  left: 8,
+                                  top: 0,
+                                  bottom: 0,
+                                  child: Center(
+                                    child: SquareButton(
+                                      icon: Icons.chevron_left,
+                                      tooltip: withShortcut('上一张', '←'),
+                                      height: touchOnly ? 44 : 40,
+                                      iconSize: 24,
+                                      onPressed: () => _g.step(-1),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            if (index >= 0 && index < list.length - 1)
-                              Positioned(
-                                right: 8,
-                                top: 0,
-                                bottom: 0,
-                                child: Center(
-                                  child: SquareButton(
-                                    icon: Icons.chevron_right,
-                                    tooltip: '下一张（→）',
-                                    iconSize: 24,
-                                    onPressed: () => _g.step(1),
+                              if (index >= 0 && index < list.length - 1)
+                                Positioned(
+                                  right: 8,
+                                  top: 0,
+                                  bottom: 0,
+                                  child: Center(
+                                    child: SquareButton(
+                                      icon: Icons.chevron_right,
+                                      tooltip: withShortcut('下一张', '→'),
+                                      height: touchOnly ? 44 : 40,
+                                      iconSize: 24,
+                                      onPressed: () => _g.step(1),
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (info)
-                  SizedBox(
-                    width: 340,
-                    child: GalleryDetail(
-                      gallery: _g,
-                      controller: widget.controller,
-                      showPreview: false,
-                      onOpenGenerate: () {
-                        Navigator.of(context).pop();
-                        widget.onOpenGenerate();
-                      },
+                      ],
                     ),
                   ),
-              ],
+                  if (info)
+                    SizedBox(
+                      width: narrow ? null : 340,
+                      height: narrow ? size.height * 0.45 : null,
+                      child: GalleryDetail(
+                        gallery: _g,
+                        controller: widget.controller,
+                        showPreview: false,
+                        onOpenGenerate: () {
+                          Navigator.of(context).pop();
+                          widget.onOpenGenerate();
+                        },
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         );

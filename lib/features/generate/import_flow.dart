@@ -8,7 +8,9 @@ import 'package:pasteboard/pasteboard.dart';
 import '../../api/metadata_import.dart';
 import '../../api/references.dart';
 import '../../app/palette.dart';
+import '../../core/android_bridge.dart';
 import '../../core/image_store.dart';
+import '../../core/save_location.dart';
 import 'generate_controller.dart';
 import 'widgets.dart';
 
@@ -32,6 +34,37 @@ void showMessage(BuildContext context, String text) {
 }
 
 bool isZipFile(String name) => _extension(name) == 'zip';
+
+/// 单图、批量参考图共用手机相册。取消选择时不打开第二个选择器。
+Future<T?> _fromAlbum<T>(
+  BuildContext context, {
+  required bool multiple,
+  required Future<T> Function(List<XFile>) use,
+}) async {
+  try {
+    return await AndroidBridge.withPhotos<T>(
+      multiple: multiple,
+      use: (paths) => use([for (final path in paths) XFile(path)]),
+    );
+  } on PlatformException catch (e) {
+    if (context.mounted) showMessage(context, e.message ?? '无法打开相册');
+  } on FileSystemException {
+    if (context.mounted) showMessage(context, '无法读取相册中的图片，请检查可用空间');
+  }
+  return null;
+}
+
+Future<XFile?> pickImage(BuildContext context) {
+  if (!Platform.isAndroid) return openFile(acceptedTypeGroups: const [imageGroup]);
+  return _fromAlbum<XFile>(
+    context,
+    multiple: false,
+    use: (files) async {
+      final file = files.single;
+      return XFile.fromData(await file.readAsBytes(), path: file.name);
+    },
+  );
+}
 
 /// 官网的「导入多个文件当 Vibe」：图片（带 Vibe 的 PNG 按 Vibe 文件读）、.naiv4vibe、
 /// .naiv4vibeBundle 都加进 Vibe。文件里记了模型时换到那个模型（按最后一个文件）。
@@ -74,7 +107,17 @@ Future<void> importFilesAsVibes(
 }
 
 /// Vibe 的「添加」：可以选图片，也可以选官网导出的 Vibe 文件，一次多个。
-Future<void> pickVibes(BuildContext context, GenerateController c) async {
+Future<void> pickVibes(BuildContext context, GenerateController c, {bool fromFiles = false}) async {
+  if (Platform.isAndroid && !fromFiles) {
+    await _fromAlbum<void>(
+      context,
+      multiple: true,
+      use: (files) async {
+        if (context.mounted) await importFilesAsVibes(context, c, files);
+      },
+    );
+    return;
+  }
   final files = await openFiles(
     acceptedTypeGroups: const [
       XTypeGroup(
@@ -88,12 +131,30 @@ Future<void> pickVibes(BuildContext context, GenerateController c) async {
 }
 
 /// 精准参考的「添加」：图片，或者官网「全部打包下载」的 zip。
-Future<void> pickPrecise(BuildContext context, GenerateController c) async {
+Future<void> pickPrecise(
+  BuildContext context,
+  GenerateController c, {
+  bool fromFiles = false,
+}) async {
+  if (Platform.isAndroid && !fromFiles) {
+    await _fromAlbum<void>(
+      context,
+      multiple: true,
+      use: (files) async {
+        if (context.mounted) await _importPrecise(context, c, files);
+      },
+    );
+    return;
+  }
   final files = await openFiles(
     acceptedTypeGroups: const [
       XTypeGroup(label: '图片或参考图包', extensions: [...imageExtensions, 'zip']),
     ],
   );
+  if (context.mounted) await _importPrecise(context, c, files);
+}
+
+Future<void> _importPrecise(BuildContext context, GenerateController c, List<XFile> files) async {
   for (final f in files) {
     if (isZipFile(f.name)) {
       final error = await c.importPreciseZip(await f.readAsBytes());
@@ -178,16 +239,17 @@ Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateContr
   final ext = imageExtension(bytes);
   // 照官网：默认是「提示词前 80 个字 s-种子」，开了文件名模板时按模板。
   final name = '${c.downloadName(entry)}.$ext';
-  final location = await getSaveLocation(
+  final path = await chooseSaveLocation(
     suggestedName: name,
     acceptedTypeGroups: [
       XTypeGroup(label: '图片', extensions: [ext]),
     ],
   );
-  if (location == null) return;
+  if (path == null) return;
   try {
-    await File(location.path).writeAsBytes(bytes, flush: true);
-    if (context.mounted) showMessage(context, '已保存：${location.path}');
+    await File(path).writeAsBytes(bytes, flush: true);
+    await savedFile(path);
+    if (context.mounted) showMessage(context, '已保存：$path');
   } on FileSystemException catch (e) {
     if (context.mounted) showMessage(context, '保存失败：${e.message}');
   }
@@ -219,6 +281,7 @@ class _UseDialog extends StatelessWidget {
       onTap: () => Navigator.of(context).pop(use),
     );
     return AlertDialog(
+      scrollable: true,
       title: Text('这 $count 张图要怎么用？'),
       contentPadding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
       content: SizedBox(
@@ -244,10 +307,16 @@ Future<bool> showImageImportDialog(
   GenerateController c,
   Uint8List bytes, {
   String filename = 'reference.png',
+  VoidCallback? onBaseReady,
 }) async {
   final notices = await showDialog<List<String>>(
     context: context,
-    builder: (_) => _ImageImportDialog(controller: c, image: bytes, filename: filename),
+    builder: (_) => _ImageImportDialog(
+      controller: c,
+      image: bytes,
+      filename: filename,
+      onBaseReady: onBaseReady,
+    ),
   );
   if (notices != null && notices.isNotEmpty && context.mounted) {
     showMessage(context, notices.join('\n'));
@@ -256,11 +325,17 @@ Future<bool> showImageImportDialog(
 }
 
 class _ImageImportDialog extends StatefulWidget {
-  const _ImageImportDialog({required this.controller, required this.image, required this.filename});
+  const _ImageImportDialog({
+    required this.controller,
+    required this.image,
+    required this.filename,
+    this.onBaseReady,
+  });
 
   final GenerateController controller;
   final Uint8List image;
   final String filename;
+  final VoidCallback? onBaseReady;
 
   @override
   State<_ImageImportDialog> createState() => _ImageImportDialogState();
@@ -292,6 +367,10 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
   @override
   Widget build(BuildContext context) {
     final data = _data;
+    final size = MediaQuery.sizeOf(context);
+    final compact =
+        size.width < 500 || size.height < 500 || MediaQuery.textScalerOf(context).scale(14) > 17;
+    Widget group(Widget child) => compact ? child : Expanded(child: child);
     Widget button(IconData icon, String label, Future<bool> Function() action) =>
         OutlinedButton.icon(
           onPressed: () => _use(action),
@@ -319,10 +398,11 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
     );
 
     return Dialog(
+      insetPadding: compact ? const EdgeInsets.all(12) : null,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 418),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+          padding: compact ? const EdgeInsets.all(16) : const EdgeInsets.fromLTRB(20, 24, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -346,7 +426,9 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(color: Palette.border),
                 ),
-                constraints: const BoxConstraints(minHeight: 200, maxHeight: 320),
+                constraints: compact
+                    ? BoxConstraints(maxHeight: (size.height * 0.25).clamp(96, 220))
+                    : const BoxConstraints(minHeight: 200, maxHeight: 320),
                 child: Image.memory(widget.image, fit: BoxFit.contain),
               ),
               Wrap(
@@ -354,7 +436,12 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                 spacing: 10,
                 runSpacing: 8,
                 children: [
-                  button(Icons.photo_outlined, '图生图', () => c.setBaseImage(widget.image)),
+                  button(Icons.photo_outlined, '图生图', () async {
+                    final onReady = widget.onBaseReady;
+                    final saved = await c.setBaseImage(widget.image);
+                    if (saved) onReady?.call();
+                    return saved;
+                  }),
                   button(Icons.blur_on, 'Vibe 迁移', () => c.addVibeImage(widget.image)),
                   button(
                     Icons.person_search_outlined,
@@ -377,16 +464,20 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      '这张图用了${data.notReproducible}，单靠参数复现不出来。',
+                      '这张图用了${data.notReproducible}，单靠参数复现不出来',
                       style: const TextStyle(fontSize: 13, color: Palette.warning),
                     ),
                   ),
                 const SizedBox(height: 20),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                Flex(
+                  direction: compact ? Axis.vertical : Axis.horizontal,
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: compact
+                      ? CrossAxisAlignment.stretch
+                      : CrossAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: Column(
+                    group(
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           check('提示词', _o.prompt, (v) => _o.prompt = v),
@@ -415,7 +506,7 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                             const Padding(
                               padding: EdgeInsets.only(top: 4),
                               child: Text(
-                                '这张图是已经下架的老模型画的，不能导入设置。',
+                                '这张图是已经下架的老模型画的，不能导入设置',
                                 style: TextStyle(fontSize: 13, color: Palette.warning),
                               ),
                             )
@@ -428,17 +519,24 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                     ),
                     Column(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: compact
+                          ? CrossAxisAlignment.start
+                          : CrossAxisAlignment.center,
                       children: [
-                        FilledButton(onPressed: _import, child: const Text('导入参数')),
-                        const SizedBox(height: 20),
+                        if (!compact) FilledButton(onPressed: _import, child: const Text('导入参数')),
+                        if (!compact) const SizedBox(height: 20),
                         tip(check('清理导入', _o.clean, (v) => _o.clean = v), '去掉 [] / {}，逗号后补空格'),
                         if (data.hasActualPrompts)
                           tip(
                             check('实际抽到的', _o.actual, (v) => _o.actual = v),
-                            '提示词里有随机段时，导入实际抽到的内容。',
+                            '提示词里有随机段时，导入实际抽到的内容',
                           ),
                       ],
                     ),
+                    if (compact) ...[
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _import, child: const Text('导入参数')),
+                    ],
                   ],
                 ),
               ],

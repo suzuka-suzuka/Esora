@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -9,8 +10,10 @@ import '../../api/cost.dart' show tooLongMessage;
 import '../../api/generation.dart';
 import '../../app/esora_logo.dart';
 import '../../app/palette.dart';
+import '../../app/phone_layout.dart';
 import '../../core/image_store.dart';
 import '../../core/settings.dart';
+import '../../core/touch.dart';
 import '../../core/vibe_cache.dart';
 import '../../core/vibe_store.dart';
 
@@ -298,7 +301,7 @@ class _GeneratePageState extends State<GeneratePage> {
       case 'generate':
         return GenerateButton(controller: c, onGenerate: _generate);
       case 'results-viewer':
-        return ImageArea(controller: c, bars: barsOf(layout));
+        return ImageArea(controller: c, bars: barsOf(layout), onOpenSettings: _openSettings);
       case 'history':
         final orientation = e.options['orientation'] as String? ?? 'auto';
         return HistoryPanel(
@@ -343,7 +346,7 @@ class _GeneratePageState extends State<GeneratePage> {
   }
 
   Widget _body(double width) {
-    if (width >= 760) {
+    if (!usePhoneWorkspace(MediaQuery.sizeOf(context), width)) {
       final layout = _layout();
       return LayoutView(
         key: ValueKey(layout.id),
@@ -491,7 +494,7 @@ class AnlasPill extends StatelessWidget {
           height: 40,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Center(widthFactor: 1, child: amount),
+            child: FittedBox(fit: BoxFit.scaleDown, child: amount),
           ),
         ),
       ),
@@ -530,8 +533,8 @@ class ModelModeRow extends StatelessWidget {
         if (p.model.hasEffort)
           Tooltip(
             message: p.highEffortOnly
-                ? '精准参考只能用「标准」档。删掉精准参考图才能用「节省」档。'
-                : '「节省」档花的点数更少，Opus 免费额度也能多生成几张，但有些设置不能用。',
+                ? '精准参考只能用「标准」档。删掉精准参考图才能用「节省」档'
+                : '「节省」档花的点数更少，Opus 免费额度也能多生成几张，但有些设置不能用',
             child: LabeledBox(
               label: '档位',
               child: MiniSegmented<Effort>(
@@ -589,7 +592,7 @@ class _ModeButton extends StatelessWidget {
   }
 }
 
-/// 官网的模型下拉菜单：分「新」「旧版」两组，每项是全名加一句说明。
+/// 官网的模型下拉菜单：分「新」「旧版」两组。
 class ModelPicker extends StatelessWidget {
   const ModelPicker({super.key, required this.value, required this.onSelected});
 
@@ -609,16 +612,9 @@ class ModelPicker extends StatelessWidget {
           width: double.infinity,
           color: selected ? Palette.background : null,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                m.fullName,
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color),
-              ),
-              const SizedBox(height: 2),
-              Text(m.description, style: TextStyle(fontSize: 13, color: color)),
-            ],
+          child: Text(
+            m.fullName,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color),
           ),
         ),
       );
@@ -760,26 +756,24 @@ class GenerateButton extends StatelessWidget {
         ? null
         : onGenerate;
 
-    Widget chip(Widget child, String tooltip) => Positioned(
-      right: 8,
-      top: 8,
-      bottom: 8,
+    Widget chip(Widget child, String tooltip) => Padding(
+      padding: const EdgeInsets.only(left: 6),
       child: Tooltip(
         message: tooltip,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          alignment: Alignment.center,
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
           decoration: BoxDecoration(
             color: Palette.background,
             borderRadius: BorderRadius.circular(4),
           ),
-          child: child,
+          child: FittedBox(fit: BoxFit.scaleDown, child: child),
         ),
       ),
     );
 
     return Tooltip(
-      message: running ? '停止后面的批次' : 'Ctrl+Enter',
+      message: running ? '停止后面的批次' : (touchOnly ? '' : 'Ctrl+Enter'),
       child: Opacity(
         opacity: onTap == null ? 0.6 : 1,
         child: Material(
@@ -788,54 +782,61 @@ class GenerateButton extends StatelessWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(4),
             onTap: onTap,
-            child: SizedBox(
+            child: Container(
               height: 40,
-              child: Stack(
-                children: [
-                  Center(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Palette.background,
-                      ),
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              // 按整个按钮居中，只有长文案放不下时才为右侧点数或停止按钮让位。
+              child: NavigationToolbar(
+                centerMiddle: true,
+                middleSpacing: 0,
+                middle: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Palette.background,
                     ),
                   ),
-                  if (running && !c.batchStopping)
-                    chip(
-                      const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.stop_rounded, size: 14, color: Palette.text),
-                          SizedBox(width: 2),
-                          Text('停止', style: TextStyle(fontSize: 12, color: Palette.text)),
-                        ],
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (running && !c.batchStopping)
+                      chip(
+                        const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.stop_rounded, size: 14, color: Palette.text),
+                            SizedBox(width: 2),
+                            Text('停止', style: TextStyle(fontSize: 12, color: Palette.text)),
+                          ],
+                        ),
+                        '停止后面的批次（这批照常做完）',
                       ),
-                      '停止后面的批次（这批照常做完）',
-                    ),
-                  if (!busy && !running && !tooLong && cost != null)
-                    chip(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AnlasAmount('${cost.anlas}', size: 13),
-                          if (batches > 1)
-                            Text(
-                              ' ×$batches',
-                              style: const TextStyle(fontSize: 12, color: Palette.muted),
-                            ),
-                        ],
+                    if (!busy && !running && !tooLong && cost != null)
+                      chip(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnlasAmount('${cost.anlas}', size: 13),
+                            if (batches > 1)
+                              Text(
+                                ' ×$batches',
+                                style: const TextStyle(fontSize: 12, color: Palette.muted),
+                              ),
+                          ],
+                        ),
+                        batches > 1
+                            ? '每批预计消耗点数，共 $batches 批'
+                            : cost.usesStamina
+                            ? '第一张用 V5 体力抵扣'
+                            : '预计消耗点数',
                       ),
-                      batches > 1
-                          ? '每批预计消耗点数，共 $batches 批'
-                          : cost.usesStamina
-                          ? '第一张用 V5 体力抵扣'
-                          : '预计消耗点数',
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -883,12 +884,29 @@ class ImportImageCard extends StatelessWidget {
 
   final GenerateController controller;
 
-  Future<void> _pick(BuildContext context) async {
-    final file = await openFile(acceptedTypeGroups: const [imageGroup]);
+  static Future<void> pick(
+    BuildContext context,
+    GenerateController controller, {
+    String? path,
+    VoidCallback? onBaseReady,
+  }) async {
+    final file = path == null ? await pickImage(context) : XFile(path);
     if (file == null) return;
-    final bytes = await file.readAsBytes();
+    final Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } on FileSystemException catch (e) {
+      if (context.mounted) showMessage(context, '无法读取图片：${e.message}');
+      return;
+    }
     if (!context.mounted) return;
-    await showImageImportDialog(context, controller, bytes, filename: file.name);
+    await showImageImportDialog(
+      context,
+      controller,
+      bytes,
+      filename: file.name,
+      onBaseReady: onBaseReady,
+    );
   }
 
   @override
@@ -904,11 +922,15 @@ class ImportImageCard extends StatelessWidget {
               children: [
                 Text('导入图片', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                 SizedBox(height: 2),
-                Text('导入一张图，或者用它的参数。', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                Text('导入一张图，或者用它的参数', style: TextStyle(fontSize: 13, color: Palette.muted)),
               ],
             ),
           ),
-          SquareButton(icon: Icons.add, tooltip: '选择图片', onPressed: () => _pick(context)),
+          SquareButton(
+            icon: Icons.add,
+            tooltip: '选择图片',
+            onPressed: () => pick(context, controller),
+          ),
         ],
       ),
     );

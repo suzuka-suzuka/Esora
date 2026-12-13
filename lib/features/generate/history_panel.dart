@@ -9,6 +9,8 @@ import '../../api/generation.dart';
 import '../../app/palette.dart';
 import '../../core/image_store.dart';
 import '../../core/local_image.dart';
+import '../../core/save_location.dart';
+import '../../core/touch.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart';
 import 'widgets.dart';
@@ -22,6 +24,7 @@ Future<bool> _confirm(BuildContext context, String title, String text, String bu
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(title),
         content: Text(text),
         actions: [
@@ -44,7 +47,7 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
   final ok = await _confirm(
     context,
     selected ? '下载选中的图片？' : '下载全部图片？',
-    selected ? '会把选中的 ${entries.length} 张打成 ZIP 下载。' : '图片很多时可能要等一会儿，也可能失败。',
+    selected ? '会把选中的 ${entries.length} 张打成 ZIP 下载' : '图片很多时可能要等一会儿，也可能失败',
     '下载 ZIP',
   );
   if (!ok || !context.mounted) return;
@@ -57,15 +60,15 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
   String? folder;
   String? single;
   if (count == 1) {
-    single = (await getSaveLocation(
+    single = await chooseSaveLocation(
       suggestedName: '${base}_1-of-1.zip',
       acceptedTypeGroups: const [
         XTypeGroup(label: '压缩包', extensions: ['zip']),
       ],
-    ))?.path;
+    );
     if (single == null) return;
   } else {
-    folder = await getDirectoryPath(confirmButtonText: '存到这里');
+    folder = await chooseSaveFolder(confirmButtonText: '存到这里');
     if (folder == null) return;
   }
   if (context.mounted) showMessage(context, '正在打包 ${entries.length} 张图（$count 个 ZIP）…');
@@ -74,8 +77,9 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
     for (final (i, zip) in zips.indexed) {
       final path = single ?? '$folder${Platform.pathSeparator}${base}_${i + 1}-of-$count.zip';
       await File(path).writeAsBytes(zip, flush: true);
+      await savedFile(path);
     }
-    if (context.mounted) showMessage(context, '图片已下载');
+    if (context.mounted) showMessage(context, Platform.isAndroid ? '图片已存到「下载」' : '图片已下载');
   } on FileSystemException catch (e) {
     if (context.mounted) showMessage(context, '保存失败：${e.message}');
   }
@@ -88,12 +92,20 @@ class HistoryPanel extends StatefulWidget {
     required this.controller,
     this.horizontal = false,
     this.onCollapse,
+    this.onSelected,
+    this.onReused,
     this.directorMode = false,
   });
 
   final GenerateController controller;
   final bool horizontal;
   final VoidCallback? onCollapse;
+
+  /// 手机整页模式下，点图后回看大图。单纯关闭仍用 onCollapse，返回之前的面板。
+  final VoidCallback? onSelected;
+
+  /// 导演工具复用设置后展开参数区。
+  final VoidCallback? onReused;
 
   /// 在导演工具页里：Ctrl+点击复用工具设置，不复用生成参数（官网也是）。
   final bool directorMode;
@@ -104,7 +116,7 @@ class HistoryPanel extends StatefulWidget {
 
 class _HistoryPanelState extends State<HistoryPanel> {
   final _scroll = ScrollController();
-  late int _seen = widget.controller.historyAdded;
+  int? _seen;
 
   @override
   void dispose() {
@@ -113,11 +125,16 @@ class _HistoryPanelState extends State<HistoryPanel> {
   }
 
   /// 出了新图：没锁定滚动时滚到最新（官网的自动滚动）。
-  void _follow() {
+  void _follow(bool horizontal) {
     final c = widget.controller;
-    if (c.historyAdded == _seen) return;
+    // 手机上收起历史时列表会销毁。重开时只在有新批次且未锁定时回到开头。
+    final storage = widget.onSelected == null ? null : PageStorage.maybeOf(context);
+    final id = ('history-added', widget.directorMode, horizontal);
+    final seen = storage == null ? _seen : storage.readState(context, identifier: id);
+    if (c.historyAdded == seen) return;
     _seen = c.historyAdded;
-    if (c.settings.historyScrollLock) return;
+    storage?.writeState(context, _seen, identifier: id);
+    if (seen == null || c.settings.historyScrollLock) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
@@ -132,8 +149,8 @@ class _HistoryPanelState extends State<HistoryPanel> {
       context,
       selected ? '删掉选中的图？' : '清空历史？',
       selected
-          ? '从历史里删掉选中的 ${c.historySelection.length} 张图（文件保留在图片文件夹里）。'
-          : '确定要清空历史吗？图片文件会保留在图片文件夹里。',
+          ? '从历史里删掉选中的 ${c.historySelection.length} 张图（文件保留在图片文件夹里）'
+          : '确定要清空历史吗？图片文件会保留在图片文件夹里',
       selected ? '删掉选中的' : '清空历史',
     );
     if (!ok) return;
@@ -147,16 +164,22 @@ class _HistoryPanelState extends State<HistoryPanel> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final horizontal = widget.horizontal;
+    final window = MediaQuery.sizeOf(context);
+    // 矮横屏按可用高度展示整张图，沿水平方向翻阅。
+    final horizontal =
+        widget.horizontal ||
+        (widget.onSelected != null && window.width > window.height && window.height < 540);
     final onCollapse = widget.onCollapse;
-    _follow();
+    _follow(horizontal);
     final history = controller.history;
     final selecting = controller.historySelection.isNotEmpty;
     final lock = controller.settings.historyScrollLock;
     // 官网生成一开始就把这批放进历史（还没图时是空格子），点它回去看生成中的那批。
     final pending = controller.pendingBatch && !widget.directorMode ? 1 : 0;
     final following = pending == 1 && controller.followingGeneration;
+    final phone = widget.onSelected != null;
     final list = ListView.separated(
+      key: phone ? PageStorageKey(('history', widget.directorMode, horizontal)) : null,
       controller: _scroll,
       scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
       padding: const EdgeInsets.all(8),
@@ -176,6 +199,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
             key: const ValueKey('pending'),
             controller: controller,
             selected: following,
+            onSelected: widget.onSelected,
           );
         }
         final e = history[i - pending];
@@ -186,9 +210,83 @@ class _HistoryPanelState extends State<HistoryPanel> {
           selected: !following && e == controller.selected,
           checked: controller.historySelection.contains(e),
           directorMode: widget.directorMode,
+          onSelected: widget.onSelected,
+          onReused: phone ? widget.onReused ?? onCollapse : null,
         );
       },
     );
+
+    if (phone) {
+      return Material(
+        color: Palette.panel,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 14, right: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      selecting ? '已选 ${controller.historySelection.length} 张' : '历史',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (history.isNotEmpty) ...[
+                    if (selecting)
+                      FlatIconButton(
+                        size: 44,
+                        icon: Icons.deselect,
+                        tooltip: '取消选择',
+                        onPressed: controller.clearHistorySelection,
+                      )
+                    else
+                      FlatIconButton(
+                        size: 44,
+                        icon: lock ? Icons.lock_outline : Icons.lock_open,
+                        color: lock ? Palette.accent : Palette.muted,
+                        tooltip: lock ? '恢复自动滚动' : '锁定滚动位置',
+                        onPressed: () {
+                          controller.settings.historyScrollLock = !lock;
+                          controller.settingsChanged();
+                        },
+                      ),
+                    FlatIconButton(
+                      size: 44,
+                      icon: Icons.download_outlined,
+                      tooltip: selecting ? '选中的打包下载（ZIP）' : '全部打包下载（ZIP）',
+                      onPressed: () => downloadHistoryZip(context, controller),
+                    ),
+                    FlatIconButton(
+                      size: 44,
+                      icon: Icons.delete_outline,
+                      tooltip: selecting ? '删掉选中的（文件保留）' : '清空历史（文件保留）',
+                      onPressed: _deleteSelected,
+                    ),
+                  ],
+                  FlatIconButton(
+                    size: 48,
+                    iconSize: 22,
+                    icon: Icons.close,
+                    tooltip: '关闭历史',
+                    onPressed: onCollapse,
+                  ),
+                ],
+              ),
+            ),
+            const Divider(),
+            if (controller.hasPins && !widget.directorMode)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
+                child: _PinsButton(controller: controller, onSelected: widget.onSelected),
+              ),
+            Expanded(child: list),
+          ],
+        ),
+      );
+    }
 
     if (horizontal) {
       return DecoratedBox(
@@ -280,14 +378,15 @@ class _HistoryPanelState extends State<HistoryPanel> {
               child: _PinsButton(controller: controller),
             ),
           Expanded(child: list),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
-            child: SquareButton(
-              icon: Icons.folder_open_outlined,
-              tooltip: '打开图片文件夹',
-              onPressed: () => openFolder(controller.imageStore.root),
+          if (canOpenFolders)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
+              child: SquareButton(
+                icon: Icons.folder_open_outlined,
+                tooltip: '打开图片文件夹',
+                onPressed: () => openFolder(controller.imageStore.root),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -295,7 +394,9 @@ class _HistoryPanelState extends State<HistoryPanel> {
 }
 
 class _PinsButton extends StatelessWidget {
-  const _PinsButton({required this.controller});
+  const _PinsButton({required this.controller, this.onSelected});
+
+  final VoidCallback? onSelected;
 
   final GenerateController controller;
 
@@ -310,9 +411,12 @@ class _PinsButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
-          onTap: () => c.showPinBoard(!on),
+          onTap: () {
+            c.showPinBoard(!on);
+            onSelected?.call();
+          },
           child: Container(
-            height: 28,
+            height: onSelected == null ? 28 : 42,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(4),
@@ -340,7 +444,14 @@ class _PinsButton extends StatelessWidget {
 
 /// 生成中那批的占位格：和官网一样还没出图时中间一个加载图标；多张时左上角标张数。
 class _PendingThumb extends StatelessWidget {
-  const _PendingThumb({super.key, required this.controller, required this.selected});
+  const _PendingThumb({
+    super.key,
+    required this.controller,
+    required this.selected,
+    this.onSelected,
+  });
+
+  final VoidCallback? onSelected;
 
   final GenerateController controller;
   final bool selected;
@@ -351,7 +462,10 @@ class _PendingThumb extends StatelessWidget {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
-        onTap: c.followGeneration,
+        onTap: () {
+          c.followGeneration();
+          onSelected?.call();
+        },
         child: AspectRatio(
           aspectRatio: c.pendingWidth / c.pendingHeight,
           child: DecoratedBox(
@@ -408,10 +522,8 @@ class _LoadingRingsState extends State<LoadingRings> with SingleTickerProviderSt
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 24,
-    child: CustomPaint(painter: _RingsPainter(_spin)),
-  );
+  Widget build(BuildContext context) =>
+      SizedBox.square(dimension: 24, child: CustomPaint(painter: _RingsPainter(_spin)));
 }
 
 class _RingsPainter extends CustomPainter {
@@ -450,6 +562,19 @@ class _RingsPainter extends CustomPainter {
   bool shouldRepaint(_RingsPainter old) => old.spin != spin;
 }
 
+/// 历史格子里缩略图的解码宽度。
+const historyThumbWidth = 240;
+
+/// 历史格子里的图：窄栏里解成 [historyThumbWidth] 宽的缩略图；显示得比这大很多时
+/// （手机上整宽一列）缩略图会糊，直接用原图，和大图区共用同一份解码。
+/// [shownWidth] 是格子在屏幕上的物理像素宽度。
+ImageProvider historyThumbImage(HistoryEntry e, double shownWidth) =>
+    shownWidth > historyThumbWidth * 1.25
+    ? e.image
+    : LocalImageProvider(path: e.file?.path, bytes: e.bytes, width: historyThumbWidth);
+
+enum _HistoryAction { reuse, seed, both, tool, select, remove }
+
 class _Thumb extends StatefulWidget {
   const _Thumb({
     super.key,
@@ -458,12 +583,17 @@ class _Thumb extends StatefulWidget {
     required this.selected,
     this.checked = false,
     this.directorMode = false,
+    this.onSelected,
+    this.onReused,
   });
 
   final GenerateController controller;
   final HistoryEntry entry;
   final bool selected;
   final bool directorMode;
+
+  final VoidCallback? onSelected;
+  final VoidCallback? onReused;
 
   /// 多选里选中了。
   final bool checked;
@@ -476,7 +606,75 @@ class _ThumbState extends State<_Thumb> {
   bool _hover = false;
   int _retry = 0;
 
+  Future<void> _remove() async {
+    final e = widget.entry;
+    if (await _confirm(context, '删掉这张图？', '从历史里拿掉（文件保留在图片文件夹里）', '删掉') && mounted) {
+      widget.controller.removeFromHistory(e);
+    }
+  }
+
+  Future<void> _actions() async {
+    final e = widget.entry;
+    final c = widget.controller;
+    Widget item(BuildContext sheet, _HistoryAction action, IconData icon, String text) => ListTile(
+      leading: Icon(icon, size: 22),
+      title: Text(text),
+      onTap: () => Navigator.pop(sheet, action),
+    );
+    final action = await showModalBottomSheet<_HistoryAction>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Palette.panel,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            if (widget.directorMode) ...[
+              if (e.toolParams != null) item(context, _HistoryAction.tool, Icons.tune, '复用导演工具设置'),
+            ] else ...[
+              item(context, _HistoryAction.reuse, Icons.tune, '复用参数（不含种子）'),
+              item(context, _HistoryAction.seed, Icons.casino_outlined, '只复用种子'),
+              item(context, _HistoryAction.both, Icons.restore, '复用参数和种子'),
+            ],
+            item(context, _HistoryAction.select, Icons.checklist, '多选'),
+            item(context, _HistoryAction.remove, Icons.delete_outline, '从历史中移除'),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || !c.history.contains(e)) return;
+    switch (action) {
+      case _HistoryAction.reuse || _HistoryAction.seed || _HistoryAction.both:
+        c.reuse(
+          e,
+          reuseParams: action != _HistoryAction.seed,
+          reuseSeed: action != _HistoryAction.reuse,
+        );
+        final what = switch (action) {
+          _HistoryAction.reuse => '参数',
+          _HistoryAction.seed => '种子',
+          _ => '参数和种子',
+        };
+        showMessage(context, '已复用这张图的$what');
+        widget.onReused?.call();
+      case _HistoryAction.tool:
+        if (c.copyToolSettings(e)) widget.onReused?.call();
+      case _HistoryAction.select:
+        c.toggleHistorySelection(e);
+      case _HistoryAction.remove:
+        await _remove();
+      case null:
+        return;
+    }
+  }
+
   void _onTap() {
+    if ((touchOnly || widget.onSelected != null) && widget.controller.historySelection.isNotEmpty) {
+      widget.controller.toggleHistorySelection(widget.entry);
+      return;
+    }
     final keys = HardwareKeyboard.instance;
     final ctrl = keys.isControlPressed;
     final shift = keys.isShiftPressed;
@@ -491,11 +689,13 @@ class _ThumbState extends State<_Thumb> {
         widget.controller.copyToolSettings(e);
       } else {
         widget.controller.select(e);
+        widget.onSelected?.call();
       }
       return;
     }
     if (!ctrl && !shift) {
       widget.controller.select(e);
+      widget.onSelected?.call();
       return;
     }
     widget.controller.reuse(e, reuseParams: ctrl, reuseSeed: shift);
@@ -520,8 +720,9 @@ class _ThumbState extends State<_Thumb> {
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1), child: child),
     );
 
+    // 手机上长按会弹悬停提示，提示里全是键盘操作，不显示。
     return Tooltip(
-      message: _thumbTip,
+      message: touchOnly ? '' : _thumbTip,
       waitDuration: const Duration(milliseconds: 900),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -529,6 +730,11 @@ class _ThumbState extends State<_Thumb> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           onTap: _onTap,
+          onLongPress: widget.onSelected == null && !touchOnly
+              ? null
+              : c.historySelection.isEmpty
+              ? _actions
+              : () => c.toggleHistorySelection(e, range: true),
           child: AspectRatio(
             aspectRatio: e.width / e.height,
             child: Stack(
@@ -536,26 +742,39 @@ class _ThumbState extends State<_Thumb> {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
-                  child: Image(
-                    key: ValueKey(_retry),
-                    image: LocalImageProvider(path: e.file?.path, bytes: e.bytes, width: 240),
-                    fit: BoxFit.cover,
-                    frameBuilder: (_, child, frame, _) => frame != null
-                        ? child
-                        : const ColoredBox(
-                            color: Palette.inset,
-                            child: Center(child: Icon(Icons.image_outlined, color: Palette.faint)),
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final image = historyThumbImage(
+                        e,
+                        box.maxWidth * MediaQuery.devicePixelRatioOf(context),
+                      );
+                      return Image(
+                        key: ValueKey(_retry),
+                        image: image,
+                        fit: BoxFit.cover,
+                        frameBuilder: (_, child, frame, _) => frame != null
+                            ? child
+                            : const ColoredBox(
+                                color: Palette.inset,
+                                child: Center(
+                                  child: Icon(Icons.image_outlined, color: Palette.faint),
+                                ),
+                              ),
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: Palette.raised,
+                          child: Center(
+                            child: FlatIconButton(
+                              icon: Icons.refresh,
+                              tooltip: '图片加载失败，点击重试',
+                              onPressed: () {
+                                image.evict();
+                                setState(() => _retry++);
+                              },
+                            ),
                           ),
-                    errorBuilder: (_, _, _) => ColoredBox(
-                      color: Palette.raised,
-                      child: Center(
-                        child: FlatIconButton(
-                          icon: Icons.refresh,
-                          tooltip: '缩略图加载失败，点击重试',
-                          onPressed: () => setState(() => _retry++),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
                 IgnorePointer(
@@ -622,7 +841,9 @@ class _ThumbState extends State<_Thumb> {
                     bottom: 4,
                     child: Icon(Icons.push_pin, size: 14, color: Palette.accent),
                   ),
-                if (_hover)
+                // 手机上没有悬停，选中的那张显示删除按钮。
+                if ((_hover || ((touchOnly || widget.onSelected != null) && c.selected == e)) &&
+                    c.historySelection.isEmpty)
                   Positioned(
                     right: 3,
                     top: 3,
@@ -631,14 +852,10 @@ class _ThumbState extends State<_Thumb> {
                       shape: const CircleBorder(),
                       child: InkWell(
                         customBorder: const CircleBorder(),
-                        onTap: () async {
-                          if (await _confirm(context, '删掉这张图？', '从历史里拿掉（文件保留在图片文件夹里）。', '删掉')) {
-                            c.removeFromHistory(e);
-                          }
-                        },
-                        child: const Padding(
-                          padding: EdgeInsets.all(3),
-                          child: Icon(Icons.close, size: 13),
+                        onTap: _remove,
+                        child: Padding(
+                          padding: EdgeInsets.all(widget.onSelected == null ? 3 : 10),
+                          child: const Icon(Icons.close, size: 16),
                         ),
                       ),
                     ),

@@ -2,13 +2,17 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'android_bridge.dart';
+
 /// 把文件移到回收站，返回没移走的文件。
 ///
 /// Windows 上调系统的 SHFileOperationW（和资源管理器里按 Delete 一样，能从回收站还原）；
-/// 文件所在的盘没有回收站时系统会先问一句，不会悄悄彻底删除。别的系统没有统一的回收站，直接删除。
+/// 文件所在的盘没有回收站时系统会先问一句，不会悄悄彻底删除。Android 上移到系统回收站
+/// （相册里能还原），系统会先让用户确认。别的系统没有统一的回收站，直接删除。
 Future<List<String>> moveToRecycleBin(List<String> paths) async {
   if (paths.isEmpty) return const [];
   if (Platform.isWindows) return Isolate.run(() => _recycleWindows(paths));
+  if (Platform.isAndroid) return AndroidBridge.trash(paths);
   final failed = <String>[];
   for (final p in paths) {
     try {

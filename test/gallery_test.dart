@@ -791,5 +791,89 @@ void main() {
       g.dispose();
       c.dispose();
     });
+
+    testWidgets('手机宽度：没有导航栏，菜单按钮拉出抽屉切页面；返回键先关面板、再回生成页', (tester) async {
+      tester.view.physicalSize = const Size(400, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        app(
+          AppShell(
+            settings: AppSettings(),
+            settingsStore: SettingsStore(File('${temp.path}${_sep}s.json')),
+            imageStore: ImageStore(Directory('${temp.path}${_sep}images')),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(NavRail), findsNothing);
+      Finder menu() => find.byTooltip('菜单').hitTestable();
+      expect(menu(), findsOneWidget);
+
+      Future<void> drawerTo(String label) async {
+        expect(tester.getCenter(menu()).dx, closeTo(28, 1));
+        await tester.tap(menu());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(Drawer), findsOneWidget);
+        final drawer = find.byType(Drawer);
+        expect(tester.getTopLeft(drawer).dx, closeTo(0, 1));
+        Finder entry(String text) => find.descendant(of: drawer, matching: find.text(text));
+        expect(entry('导演工具'), findsNothing);
+        expect(entry('重置输入'), findsNothing);
+        expect(tester.getCenter(entry('图库')).dy - tester.getCenter(entry('生成')).dy, closeTo(52, 1));
+        expect(
+          tester.getCenter(entry('应用设置')).dy - tester.getCenter(entry('图库')).dy,
+          closeTo(52, 1),
+        );
+        await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(label)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await settle(tester);
+        expect(find.byType(Drawer), findsNothing);
+      }
+
+      await drawerTo('图库');
+      expect(find.byType(GalleryPage).hitTestable(), findsOneWidget);
+      expect(menu(), findsOneWidget, reason: '图库顶栏也有菜单按钮');
+
+      // 返回键：从图库回生成页，不退出。
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.byType(GalleryPage).hitTestable(), findsNothing);
+      expect(find.byKey(const ValueKey('mobile-prompt-bar')).hitTestable(), findsOneWidget);
+
+      // 拉起提示词面板后，返回键先把面板收起来。
+      await tester.tap(find.byKey(const ValueKey('mobile-prompt-bar')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('mobile-prompt-bar')), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('mobile-prompt-bar')).hitTestable(), findsOneWidget);
+
+      // 设置：先是分类列表，点进「连接」，返回键回到列表（还在设置页）。
+      await drawerTo('应用设置');
+      expect(menu(), findsOneWidget, reason: '设置页的分类列表顶栏有菜单按钮');
+      expect(find.text('服务地址'), findsNothing);
+      await tester.tap(find.text('连接'));
+      await tester.pump();
+      expect(find.text('服务地址'), findsOneWidget);
+      expect(find.byTooltip('返回'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text('服务地址'), findsNothing);
+      expect(find.text('图片和文件').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('连接'));
+      await tester.pump();
+      expect(find.text('服务地址'), findsOneWidget);
+
+      // 窗口变宽：换回导航栏，还停在设置页。
+      tester.view.physicalSize = const Size(1400, 900);
+      await tester.pump();
+      expect(find.byType(NavRail), findsOneWidget);
+      expect(find.byTooltip('菜单'), findsNothing);
+      expect(find.text('服务地址'), findsOneWidget);
+      await finish(tester);
+    });
   });
 }

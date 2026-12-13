@@ -206,82 +206,94 @@ class _BatchBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = controller.settings;
     final count = s.batchCount;
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: Palette.panel,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Palette.border, width: 0.8),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('批次', style: _labelStyle),
-                const SizedBox(width: 6),
-                FlatIconButton(
-                  icon: Icons.remove,
-                  tooltip: '少一批',
-                  size: 26,
-                  iconSize: 16,
-                  onPressed: count > 1 ? () => _setCount(s.batchCount - 1) : null,
-                ),
-                NumberBox(
-                  key: const ValueKey('batch-count'),
-                  value: count,
-                  width: 52,
-                  format: (v) => '$v',
-                  parse: (t) => int.tryParse(t)?.clamp(1, AppSettings.maxBatchCount),
-                  onCommit: (v) => _setCount(v.toInt()),
-                ),
-                FlatIconButton(
-                  icon: Icons.add,
-                  tooltip: '多一批',
-                  size: 26,
-                  iconSize: 16,
-                  onPressed: count < AppSettings.maxBatchCount
-                      ? () => _setCount(s.batchCount + 1)
-                      : null,
-                ),
-              ],
-            ),
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final stacked = bounds.maxWidth < 345 || MediaQuery.textScalerOf(context).scale(14) > 16;
+        return Container(
+          height: stacked ? 96 : 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: Palette.panel,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Palette.border, width: 0.8),
           ),
-          const SizedBox(height: 22, child: VerticalDivider(width: 12, color: Palette.border)),
-          Expanded(
-            child: Tooltip(
-              message: '每批生成完等几秒再开始下一批',
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text('冷却', style: _labelStyle),
-                  const SizedBox(width: 6),
-                  NumberBox(
-                    key: const ValueKey('batch-cooldown'),
-                    value: s.batchCooldown,
-                    width: 56,
-                    decimal: true,
-                    format: _seconds,
-                    parse: (t) {
-                      final v = double.tryParse(t);
-                      if (v == null || !v.isFinite) return null;
-                      return ((v * 10).round() / 10).clamp(0.0, AppSettings.maxBatchCooldown);
-                    },
-                    onCommit: (v) {
-                      s.batchCooldown = v.toDouble();
-                      controller.settingsChanged();
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  const Text('秒', style: _labelStyle),
-                ],
+          child: Flex(
+            direction: stacked ? Axis.vertical : Axis.horizontal,
+            children: [
+              Expanded(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('批次', style: _labelStyle),
+                    if (stacked) const Spacer() else const SizedBox(width: 6),
+                    FlatIconButton(
+                      icon: Icons.remove,
+                      tooltip: '少一批',
+                      size: stacked ? 42 : 26,
+                      iconSize: 16,
+                      onPressed: count > 1 ? () => _setCount(s.batchCount - 1) : null,
+                    ),
+                    NumberBox(
+                      key: const ValueKey('batch-count'),
+                      value: count,
+                      width: 52,
+                      format: (v) => '$v',
+                      parse: (t) => int.tryParse(t)?.clamp(1, AppSettings.maxBatchCount),
+                      onCommit: (v) => _setCount(v.toInt()),
+                    ),
+                    FlatIconButton(
+                      icon: Icons.add,
+                      tooltip: '多一批',
+                      size: stacked ? 42 : 26,
+                      iconSize: 16,
+                      onPressed: count < AppSettings.maxBatchCount
+                          ? () => _setCount(s.batchCount + 1)
+                          : null,
+                    ),
+                  ],
+                ),
               ),
-            ),
+              if (stacked)
+                const Divider()
+              else
+                const SizedBox(
+                  height: 22,
+                  child: VerticalDivider(width: 12, color: Palette.border),
+                ),
+              Expanded(
+                child: Tooltip(
+                  message: '每批生成完等几秒再开始下一批',
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('冷却', style: _labelStyle),
+                      if (stacked) const Spacer() else const SizedBox(width: 6),
+                      NumberBox(
+                        key: const ValueKey('batch-cooldown'),
+                        value: s.batchCooldown,
+                        width: 56,
+                        decimal: true,
+                        format: _seconds,
+                        parse: (t) {
+                          final v = double.tryParse(t);
+                          if (v == null || !v.isFinite) return null;
+                          return ((v * 10).round() / 10).clamp(0.0, AppSettings.maxBatchCooldown);
+                        },
+                        onCommit: (v) {
+                          s.batchCooldown = v.toDouble();
+                          controller.settingsChanged();
+                        },
+                      ),
+                      const SizedBox(width: 6),
+                      const Text('秒', style: _labelStyle),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -545,14 +557,14 @@ class GuidanceSetting extends StatelessWidget {
                     if (model.hasVarietyPlus)
                       _Toggle(
                         label: 'Variety+',
-                        tooltip: '等画面大体成形后才加引导，画面更多样、颜色更饱满，但可能没那么贴合提示词。',
+                        tooltip: '等画面大体成形后才加引导，画面更多样、颜色更饱满，但可能没那么贴合提示词',
                         value: p.varietyPlus,
                         onTap: () => c.update((p) => p.varietyPlus = !p.varietyPlus),
                       ),
                     if (model.hasDecrisper)
                       _Toggle(
                         label: 'Decrisp',
-                        tooltip: '减少引导值高时出现的瑕疵。',
+                        tooltip: '减少引导值高时出现的瑕疵',
                         value: p.decrisper,
                         onTap: () => c.update((p) => p.decrisper = !p.decrisper),
                       ),
@@ -635,7 +647,7 @@ class SamplerSetting extends StatelessWidget {
               const SizedBox(width: 8),
               _Toggle(
                 label: '自动',
-                tooltip: '图片够大时自动换成 SMEA 采样。',
+                tooltip: '图片够大时自动换成 SMEA 采样',
                 value: p.autoSmea,
                 onTap: () => c.update((p) => p.autoSmea = !p.autoSmea),
               ),
@@ -664,7 +676,7 @@ class SamplerSetting extends StatelessWidget {
               runSpacing: 4,
               children: [
                 Tooltip(
-                  message: ddim ? 'DDIM 不能用 SMEA。' : 'SMEA 版的采样器在大图上效果更好。点了以后不再自动切换。',
+                  message: ddim ? 'DDIM 不能用 SMEA' : 'SMEA 版的采样器在大图上效果更好。点了以后不再自动切换',
                   child: Opacity(
                     opacity: ddim || p.autoSmea ? 0.5 : 1,
                     child: CheckRow(
@@ -682,7 +694,7 @@ class SamplerSetting extends StatelessWidget {
                 ),
                 if (p.effectiveSmea)
                   Tooltip(
-                    message: 'DYN 版让大图更连贯，又不会带出 SMEA 特有的画风。',
+                    message: 'DYN 版让大图更连贯，又不会带出 SMEA 特有的画风',
                     child: CheckRow(
                       label: 'DYN',
                       value: p.smeaDyn,
@@ -1031,8 +1043,8 @@ class _InlineNumberState extends State<_InlineNumber> {
 String? _scaleWarning(GenerationParams p) {
   final range = p.model.recommendedScale;
   if (range == null) return null;
-  if (p.scale > range.$2) return '提示词引导太高，图片可能过饱和、发糊。';
-  if (p.scale < range.$1) return '提示词引导太低，图片可能杂乱、不合常理。';
+  if (p.scale > range.$2) return '提示词引导太高，图片可能过饱和、发糊';
+  if (p.scale < range.$1) return '提示词引导太低，图片可能杂乱、不合常理';
   return null;
 }
 

@@ -1,0 +1,637 @@
+import 'dart:io';
+
+import 'package:esora/api/generation.dart';
+import 'package:esora/api/nai_client.dart' show AccountInfo;
+import 'package:esora/app/app.dart';
+import 'package:esora/app/shell.dart';
+import 'package:esora/core/image_store.dart';
+import 'package:esora/core/settings.dart';
+import 'package:esora/core/touch.dart';
+import 'package:esora/features/gallery/gallery_page.dart';
+import 'package:esora/features/gallery/thumbnails.dart';
+import 'package:esora/features/generate/canvas_editor.dart';
+import 'package:esora/features/generate/director_page.dart';
+import 'package:esora/features/generate/generate_controller.dart';
+import 'package:esora/features/generate/generate_page.dart';
+import 'package:esora/features/generate/history_panel.dart';
+import 'package:esora/features/generate/mobile_layout.dart';
+import 'package:esora/features/generate/touch_preview.dart';
+import 'package:esora/features/generate/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'image_ops_test.dart' show solidPng;
+
+// 界面测试只检查当前会话，避免真实文件异步写入和模拟时钟交叉。
+class _MemorySettingsStore extends SettingsStore {
+  _MemorySettingsStore(Directory root) : super(File('${root.path}/settings.json'));
+
+  @override
+  Future<void> save(AppSettings settings) async {}
+}
+
+void main() {
+  late Directory temp;
+  late GenerateController c;
+  final bar = find.byKey(const ValueKey('mobile-prompt-bar'));
+  final history = find.byType(HistoryPanel);
+  final photos = find.descendant(of: history, matching: find.byType(Image));
+
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('esora_mobile_');
+    debugTouchOnly = true;
+  });
+
+  tearDown(() {
+    debugTouchOnly = null;
+    temp.deleteSync(recursive: true);
+  });
+
+  // 图片解码、图库索引和设置写入会在真实时钟上执行。
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 14; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.pumpAndSettle();
+  }
+
+  Future<void> start(WidgetTester t, {Size size = const Size(360, 740), double scale = 1}) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = size;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+          child: SafeArea(child: child!),
+        ),
+        home: AppShell(
+          settings: AppSettings(),
+          settingsStore: _MemorySettingsStore(temp),
+          imageStore: ImageStore(Directory('${temp.path}/images')),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    c = t.widget<GeneratePage>(find.byType(GeneratePage)).controller!;
+    expect(find.byType(MobileGenerateLayout), findsOneWidget);
+  }
+
+  Future<void> finish(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await settle(t);
+    expect(t.takeException(), isNull);
+  }
+
+  Future<void> tap(WidgetTester t, Finder finder) async {
+    await t.tap(finder);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> back(WidgetTester t) async {
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+  }
+
+  Future<void> fillHistory(WidgetTester t) async {
+    final bytes = await t.runAsync(() => solidPng(96, 64));
+    c.history.addAll([
+      for (var i = 1; i <= 3; i++)
+        HistoryEntry(
+          params: GenerationParams(prompt: 'photo $i'),
+          width: 96,
+          height: 64,
+          seed: 100 + i,
+          batchSize: 1,
+          bytes: bytes,
+        ),
+    ]);
+    c.select(c.history.last);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('左上角导航统一，关闭抽屉、切换主页面都保留当前图', (t) async {
+    await start(t);
+    await fillHistory(t);
+    final selected = c.selected;
+    final menu = find.byTooltip('菜单').hitTestable();
+    final drawer = find.byType(Drawer);
+    Future<void> go(String label) async {
+      expect(t.getCenter(menu).dx, closeTo(28, 1));
+      await tap(t, menu);
+      expect(t.getTopLeft(drawer).dx, closeTo(0, 1));
+      await t.tap(find.descendant(of: drawer, matching: find.text(label)));
+      await settle(t);
+    }
+
+    expect(find.byType(NavBackButton), findsNothing);
+    expect(find.byTooltip('取消选中图片'), findsNothing);
+    expect(find.byTooltip('图片显示设置'), findsOneWidget);
+    await tap(t, menu);
+    await tap(t, find.byTooltip('关闭菜单'));
+    expect(drawer, findsNothing);
+    await go('图库');
+    await tap(t, menu);
+    await back(t);
+    expect(drawer, findsNothing);
+    expect(find.byType(GalleryPage), findsOneWidget);
+    await go('应用设置');
+    await go('生成');
+    expect(c.selected, same(selected));
+    expect(find.byType(TouchPreview), findsOneWidget);
+    expect(find.text('参数'), findsOneWidget);
+    await tap(t, bar);
+    await tap(t, menu);
+    await back(t);
+    expect(drawer, findsNothing);
+    expect(find.text('参考图'), findsOneWidget);
+    await back(t);
+    expect(find.text('参考图'), findsNothing);
+    await finish(t);
+  });
+
+  testWidgets('顶栏导演工具只有一个，空白页可进入，反复打开和切图复用正确的输入', (t) async {
+    await start(t, size: const Size(320, 640));
+    final director = find.byTooltip('导演工具');
+    Future<void> open() async {
+      expect(director, findsOneWidget);
+      await t.tap(director);
+      await settle(t);
+      expect(find.byType(DirectorPage), findsOneWidget);
+    }
+
+    await open();
+    expect(c.directorInputs, isEmpty);
+    await back(t);
+    await fillHistory(t);
+    for (final i in [2, 2, 0, 2]) {
+      final entry = c.history[i];
+      c.select(entry);
+      await t.pumpAndSettle();
+      await open();
+      expect(c.directorInput!.source, same(entry));
+      await tap(t, find.byTooltip('回到生成图片'));
+      expect(c.selected, same(entry));
+    }
+    expect(c.directorInputs, hasLength(2));
+    await t.tap(find.byTooltip('用作基础图'));
+    await settle(t);
+    expect(c.baseImage, isNotNull);
+    await open();
+    expect(c.directorInput!.bytes, same(c.baseImage!.bytes));
+    await back(t);
+    await finish(t);
+  });
+
+  testWidgets('手机重置要确认且能撤销，输入、基础图与当前结果互相独立', (t) async {
+    await start(t, size: const Size(800, 360), scale: 1.3);
+    await fillHistory(t);
+    final selected = c.selected;
+    c.update(
+      (p) => p
+        ..prompt = 'mountain'
+        ..negativePrompt = 'fog'
+        ..steps = 17,
+    );
+    await t.runAsync(() => c.useAsBaseImage(c.history.first));
+    final base = c.baseImage!;
+    await t.pumpAndSettle();
+    final reset = find.byTooltip('重置输入');
+    await tap(t, reset);
+    expect(find.text('重置输入？'), findsOneWidget);
+    await tap(t, find.text('取消'));
+    expect(c.params.prompt, 'mountain');
+    expect(c.baseImage, same(base));
+    await tap(t, reset);
+    await tap(t, find.text('重置'));
+    expect(c.params.prompt, isEmpty);
+    expect(c.params.negativePrompt, isEmpty);
+    expect(c.baseImage, isNull);
+    expect(c.params.steps, 17);
+    expect(c.selected, same(selected));
+    expect(c.history, hasLength(3));
+    await tap(t, find.text('撤销'));
+    expect(c.baseImage, same(base));
+    expect(c.params.prompt, 'mountain');
+    expect(c.params.negativePrompt, 'fog');
+    expect(c.selected, same(selected));
+    await finish(t);
+  });
+
+  testWidgets('有生成结果时从参考图进入画布或图库，取消保留原图，选用后显示新基础图', (t) async {
+    final folder = Directory('${temp.path}/images')..createSync();
+    final source = await t.runAsync(() => solidPng(64, 96));
+    File('${folder.path}/example.png').writeAsBytesSync(source!);
+    await start(t);
+    await fillHistory(t);
+    final selected = c.selected;
+    await tap(t, bar);
+    await tap(t, find.text('参考图'));
+    expect(find.text('导入图片').hitTestable(), findsOneWidget);
+    await t.tap(find.text('新建画布'));
+    await settle(t);
+    expect(find.byType(CanvasEditor), findsOneWidget);
+    await back(t);
+    expect(c.selected, same(selected));
+    await t.tap(find.text('从图库选择'));
+    await settle(t);
+    expect(find.byTooltip('返回参考图'), findsOneWidget);
+    await back(t);
+    expect(c.selected, same(selected));
+    await t.tap(find.text('从图库选择'));
+    await settle(t);
+    await t.tap(find.byType(ThumbImage).first);
+    await settle(t);
+    expect(find.text('这张图要怎么用？'), findsOneWidget);
+    await t.tap(find.text('图生图').hitTestable());
+    await settle(t);
+    expect(c.baseImage!.width, 64);
+    expect(c.selected, isNull);
+    expect(c.history, contains(selected));
+    expect(find.text('基础图设置').hitTestable(), findsOneWidget);
+
+    // 普通图库仍然能看大图，也能从详情页选用基础图。
+    c.select(selected!);
+    await t.pumpAndSettle();
+    await tap(t, find.byTooltip('菜单'));
+    await t.tap(find.descendant(of: find.byType(Drawer), matching: find.text('图库')));
+    await settle(t);
+    expect(find.byTooltip('返回参考图'), findsNothing);
+    await t.tap(find.byType(ThumbImage).first);
+    await settle(t);
+    await tap(t, find.byTooltip('显示参数'));
+    await t.ensureVisible(find.text('用作基础图'));
+    await t.tap(find.text('用作基础图'));
+    await settle(t);
+    expect(c.baseImage!.width, 64);
+    expect(c.selected, isNull);
+    expect(c.history, contains(selected));
+    expect(find.text('基础图设置').hitTestable(), findsOneWidget);
+    await finish(t);
+  });
+
+  for (final (size, keyboard) in [(const Size(320, 568), 290.0), (const Size(800, 360), 185.0)]) {
+    testWidgets('提示词输入时片段建议在键盘上方，收起键盘保留内容 $size', (t) async {
+      await start(t, size: size);
+      c.settings.chunks.add(PromptChunk(label: '花朵', expansion: 'flower'));
+      await tap(t, bar);
+      final field = find.byType(EditableText).first;
+      await t.showKeyboard(field);
+      t.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await t.pumpAndSettle();
+      await t.enterText(field, 'summer, @');
+      await t.pumpAndSettle();
+      final choice = find.text('花朵');
+      expect(choice.hitTestable(), findsOneWidget);
+      expect(t.getBottomLeft(choice).dy, lessThanOrEqualTo(size.height - keyboard));
+      await tap(t, choice);
+      expect(c.params.prompt, 'summer, !macro:花朵!');
+      t.view.viewInsets = const FakeViewPadding();
+      await t.pumpAndSettle();
+      await tap(t, find.text('片段'));
+      await tap(t, find.byTooltip('参数'));
+      await tap(t, find.byTooltip('关闭生成参数'));
+      expect(find.text('新建片段'), findsOneWidget);
+      await tap(t, find.byTooltip('历史'));
+      expect(find.byTooltip('清空历史（文件保留）'), findsNothing);
+      await back(t);
+      expect(find.text('新建片段'), findsOneWidget);
+      await finish(t);
+    });
+  }
+
+  testWidgets('大字模式和五位余额下生成批次与费用左右分开', (t) async {
+    await start(t, size: const Size(320, 640), scale: 1.4);
+    c.settings
+      ..baseUrl = 'example.invalid'
+      ..apiKey = 'mock'
+      ..batchCount = 10;
+    c.account = const AccountInfo(anlas: 12345, tier: 3, active: true, v5Allowance: true);
+    c.settingsChanged();
+    await t.pumpAndSettle();
+    final label = find.text('生成 1 张 × 10 批');
+    final price = find.descendant(
+      of: find.byType(GenerateButton),
+      matching: find.byType(AnlasAmount),
+    );
+    expect(t.getTopRight(label).dx, lessThanOrEqualTo(t.getTopLeft(price).dx));
+    expect(find.byTooltip('菜单').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('参数').hitTestable(), findsOneWidget);
+    final reset = find.byTooltip('重置输入').hitTestable();
+    final director = find.byTooltip('导演工具').hitTestable();
+    final balance = find.byType(AnlasPill);
+    expect(t.getRect(find.byTooltip('菜单')).right, lessThanOrEqualTo(t.getRect(balance).left));
+    expect(t.getRect(balance).right, lessThanOrEqualTo(t.getRect(reset).left));
+    expect(t.getRect(reset).right, lessThanOrEqualTo(t.getRect(director).left));
+    expect(t.getSize(director).width, greaterThanOrEqualTo(44));
+    expect(t.getSize(reset).width, greaterThanOrEqualTo(44));
+    expect(find.byTooltip('历史').hitTestable(), findsOneWidget);
+    await finish(t);
+  });
+
+  testWidgets('窄屏定位收起提示词，网格开关和角色画布可点击', (t) async {
+    await start(t, size: const Size(320, 640), scale: 1.3);
+    c.update((p) => p.characters.add(CharacterPrompt(gender: CharacterGender.female)));
+    await tap(t, bar);
+    final button = find.byTooltip('在图上摆放角色位置');
+    final prompts = find.byKey(const PageStorageKey('mobile-prompts'));
+    for (var i = 0; i < 6 && button.evaluate().isEmpty; i++) {
+      await t.dragFrom(t.getBottomLeft(prompts) + const Offset(4, -16), const Offset(0, -132));
+      await t.pumpAndSettle();
+    }
+    await t.ensureVisible(button);
+    await t.pumpAndSettle();
+    await tap(t, button.hitTestable());
+    final canvas = find.byKey(const ValueKey('position-canvas'));
+    expect(canvas.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('收起面板'), findsNothing);
+    await tap(t, find.byTooltip('参考线'));
+    await tap(t, find.text('网格'));
+    expect(find.byTooltip('列数').hitTestable(), findsOneWidget);
+    await back(t);
+    await t.tapAt(t.getTopLeft(canvas) + const Offset(20, 30));
+    await t.pumpAndSettle();
+    expect(c.params.characters.single.x, lessThan(0.4));
+    await tap(t, find.text('完成'));
+    expect(bar.hitTestable(), findsOneWidget);
+    await finish(t);
+  });
+
+  testWidgets('历史点按回大图，长按按需复用、取消多选和取消删除', (t) async {
+    await start(t);
+    await fillHistory(t);
+    final first = c.history.first;
+    await tap(t, find.byTooltip('历史'));
+    await tap(t, photos.first);
+    expect(c.selected, same(first));
+    expect(history, findsNothing);
+    await tap(t, find.byType(TouchPreview));
+    expect(find.byTooltip('关闭大图'), findsOneWidget);
+    await back(t);
+    for (final (operation, prompt, seed) in [
+      ('只复用种子', 'mine', 101),
+      ('复用参数（不含种子）', 'photo 1', 42),
+      ('复用参数和种子', 'photo 1', 101),
+    ]) {
+      c.params
+        ..prompt = 'mine'
+        ..seed = 42;
+      await tap(t, find.byTooltip('历史'));
+      await t.longPress(photos.first);
+      await t.pumpAndSettle();
+      await tap(t, find.text(operation));
+      expect(c.params.prompt, prompt);
+      expect(c.params.seed, seed);
+      expect(history, findsNothing);
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+    }
+    await tap(t, find.byTooltip('历史'));
+    await t.longPress(photos.first);
+    await t.pumpAndSettle();
+    await tap(t, find.text('多选'));
+    await tap(t, photos.at(1));
+    expect(c.historySelection.length, 2);
+    await tap(t, find.byTooltip('删掉选中的（文件保留）'));
+    await tap(t, find.text('算了'));
+    expect(c.history.length, 3);
+    await back(t);
+    expect(c.historySelection, isEmpty);
+    expect(history, findsOneWidget);
+    await back(t);
+    expect(history, findsNothing);
+    await finish(t);
+  });
+
+  testWidgets('历史重开保留位置，生成新批次时只在未锁定时回顶', (t) async {
+    await start(t);
+    await fillHistory(t);
+    void addBatch() {
+      final item = HistoryEntry(
+        params: GenerationParams(),
+        width: 96,
+        height: 64,
+        seed: 123,
+        batchSize: 1,
+        bytes: c.history.first.bytes,
+      );
+      c.history.insert(0, item);
+      c.historyAdded++;
+      c.select(item);
+    }
+
+    for (var i = 0; i < 5; i++) {
+      addBatch();
+    }
+    final open = find.byTooltip('历史');
+    final list = find.descendant(of: history, matching: find.byType(ListView));
+    double position() => t.widget<ListView>(list).controller!.offset;
+    Future<void> scroll() async {
+      await t.drag(list, const Offset(0, -235));
+      await t.pumpAndSettle();
+      expect(position(), greaterThan(100));
+    }
+
+    await tap(t, open);
+    await scroll();
+    final before = position();
+    await back(t);
+    await tap(t, open);
+    expect(position(), closeTo(before, 1));
+    await back(t);
+    addBatch();
+    await tap(t, open);
+    expect(position(), 0);
+    await tap(t, find.byTooltip('锁定滚动位置'));
+    await scroll();
+    final locked = position();
+    await back(t);
+    addBatch();
+    await tap(t, open);
+    expect(position(), closeTo(locked, 1));
+    await finish(t);
+  });
+
+  testWidgets('矮横屏保留大图高度，历史整图横滑，选图后关闭面板', (t) async {
+    await start(t, size: const Size(800, 360));
+    await fillHistory(t);
+    expect(t.getSize(find.byType(TouchPreview)).height, greaterThan(175));
+    await tap(t, find.byTooltip('历史'));
+    expect(t.getTopRight(photos.first).dx, lessThanOrEqualTo(t.getTopLeft(photos.at(1)).dx));
+    expect(t.getBottomLeft(photos.first).dy, lessThan(t.getTopLeft(find.byTooltip('历史')).dy));
+    await tap(t, photos.at(1));
+    expect(c.selected, same(c.history[1]));
+    expect(history, findsNothing);
+    await finish(t);
+  });
+
+  testWidgets('导演工具横屏键盘切换仍能输入，从历史看结果再切回原图', (t) async {
+    await start(t, size: const Size(800, 360));
+    await fillHistory(t);
+    final input = await t.runAsync(() => solidPng(64, 96));
+    await t.runAsync(() => c.addDirectorInput(input!, name: 'input.png'));
+    c.setDirectorTool(DirectorTool.emotion);
+    openDirectorPage(t.element(find.byType(GeneratePage)), c);
+    await t.pumpAndSettle();
+    expect(find.text('64 × 96'), findsOneWidget);
+    final field = find.descendant(
+      of: find.byType(DirectorPage),
+      matching: find.byType(EditableText),
+    );
+    await t.ensureVisible(field);
+    await t.showKeyboard(field);
+    t.view.viewInsets = const FakeViewPadding(bottom: 185);
+    await t.pumpAndSettle();
+    expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    await t.enterText(field, 'smile');
+    await t.pumpAndSettle();
+    t.view.viewInsets = const FakeViewPadding();
+    await t.pumpAndSettle();
+    expect(c.directorParams.emotionPrompt, 'smile');
+    await tap(t, find.byTooltip('历史'));
+    await tap(t, photos.first);
+    expect(history, findsNothing);
+    expect(find.text('96 × 64'), findsOneWidget);
+    await tap(t, find.text('原图'));
+    expect(find.text('64 × 96'), findsOneWidget);
+    await tap(t, find.text('表情设置'));
+    expect(field, findsNothing);
+    await tap(t, find.text('表情设置'));
+    expect(t.widget<EditableText>(field).controller.text, 'smile');
+    await tap(t, find.text('表情设置'));
+    c.history.insert(
+      0,
+      HistoryEntry(
+        params: GenerationParams(),
+        width: 96,
+        height: 64,
+        seed: 123,
+        batchSize: 1,
+        bytes: c.history.first.bytes,
+        toolParams: {'tool': DirectorTool.emotion.id, 'prompt': 'laugh', 'defry': 3},
+      ),
+    );
+    await tap(t, find.byTooltip('历史'));
+    await t.longPress(photos.first);
+    await t.pumpAndSettle();
+    await tap(t, find.text('复用导演工具设置'));
+    expect(history, findsNothing);
+    expect(t.widget<EditableText>(field).controller.text, 'laugh');
+    expect(c.directorParams.emotionDefry, 3);
+    await finish(t);
+  });
+
+  testWidgets('历史图进入局部重绘，取消保留原图，保存后显示可继续编辑的蒙版', (t) async {
+    await start(t);
+    await fillHistory(t);
+    final entry = c.selected;
+    await t.tap(find.byTooltip('局部重绘'));
+    await settle(t);
+    await back(t);
+    expect(c.selected, same(entry));
+    await t.tap(find.byTooltip('局部重绘'));
+    await settle(t);
+    await t.tap(find.byKey(const ValueKey('canvas-workspace')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('保存并关闭'));
+    await settle(t);
+    expect(c.baseImage!.hasMask, isTrue);
+    expect(find.text('编辑蒙版').hitTestable(), findsOneWidget);
+    expect(c.history, contains(entry));
+    await finish(t);
+  });
+
+  testWidgets('手机画布可撤销，返回保护修改，画笔、蒙版和图层能同时保存', (t) async {
+    await start(t, size: const Size(320, 640));
+    final source = await t.runAsync(() => solidPng(128, 160));
+    await t.runAsync(() => c.setBaseImage(source!));
+    await t.pumpAndSettle();
+    await t.tap(find.text('局部重绘'));
+    await settle(t);
+    final work = find.byKey(const ValueKey('canvas-workspace'));
+    final undo = find.ancestor(of: find.byIcon(Icons.undo), matching: find.byType(SquareButton));
+    expect(t.widget<SquareButton>(undo).onPressed, isNull);
+    final center = t.getCenter(work);
+    Future<void> pinch() async {
+      final a = await t.startGesture(center - const Offset(15, 0));
+      final b = await t.startGesture(center + const Offset(15, 0));
+      await a.moveBy(const Offset(-15, 0));
+      await b.moveBy(const Offset(15, 0));
+      await a.up();
+      await b.up();
+      await t.pump();
+    }
+
+    await pinch();
+    expect(t.widget<SquareButton>(undo).onPressed, isNull, reason: '双指缩放不能留下第一笔');
+    await tap(t, find.byTooltip('适应窗口'));
+    await t.dragFrom(center, const Offset(15, 24));
+    await t.pumpAndSettle();
+    expect(t.widget<SquareButton>(undo).onPressed, isNotNull);
+    await tap(t, undo);
+    await pinch();
+    final redo = find.ancestor(of: find.byIcon(Icons.redo), matching: find.byType(SquareButton));
+    expect(t.widget<SquareButton>(redo).onPressed, isNotNull, reason: '缩放后仍能重做');
+    await tap(t, find.byTooltip('填充'));
+    await pinch();
+    expect(t.widget<SquareButton>(undo).onPressed, isNull, reason: '缩放时不能填充蒙版');
+    await tap(t, redo);
+    await back(t);
+    expect(find.text('放弃未保存的修改？'), findsOneWidget);
+    await tap(t, find.text('继续编辑'));
+    await tap(t, find.byTooltip('图层（含蒙版层）'));
+    await tap(t, find.byTooltip('添加图层'));
+    expect(find.byTooltip('颜色'), findsOneWidget);
+    await tap(t, find.byTooltip('收起工具设置'));
+    expect(find.byTooltip('颜色'), findsNothing);
+    await t.dragFrom(t.getCenter(work), const Offset(25, 20));
+    await t.pumpAndSettle();
+    await tap(t, find.text('蒙版'));
+    await t.tap(find.text('保存'));
+    await settle(t);
+    expect(find.byType(CanvasEditor), findsNothing);
+    expect(c.baseImage!.hasMask, isTrue);
+    expect(c.baseImage!.bytes, isNot(same(source)));
+    expect(find.text('编辑蒙版').hitTestable(), findsOneWidget);
+    await finish(t);
+  });
+
+  testWidgets('连接入口直达服务地址，抽屉切图库可筛选并长按多选', (t) async {
+    final folder = Directory('${temp.path}/images')..createSync();
+    final bytes = await t.runAsync(() => solidPng(64, 96));
+    for (int i = 0; i < 3; i++) {
+      File('${folder.path}/test$i.png').writeAsBytesSync(bytes!);
+    }
+    await start(t);
+    await tap(t, find.text('连接绘图服务'));
+    expect(find.text('服务地址'), findsOneWidget);
+    await back(t);
+    expect(find.text('应用设置'), findsOneWidget);
+    await tap(t, find.byTooltip('菜单'));
+    await t.tap(find.descendant(of: find.byType(Drawer), matching: find.text('图库')));
+    await settle(t);
+    final gallery = t.widget<GalleryPage>(find.byType(GalleryPage)).gallery;
+    await tap(t, find.byTooltip('筛选图库'));
+    expect(find.text('缩略图大小'), findsOneWidget);
+    await tap(t, find.text('收藏'));
+    expect(gallery.visible, isEmpty);
+    await tap(t, find.text('重置'));
+    expect(gallery.visible.length, 3);
+    await back(t);
+    final thumbs = find.byType(ThumbImage);
+    await t.longPress(thumbs.first);
+    await t.pumpAndSettle();
+    await tap(t, thumbs.at(1));
+    expect(gallery.selection.length, 2);
+    expect(find.text('已选 2 张'), findsOneWidget);
+    await back(t);
+    expect(gallery.hasExplicitSelection, isFalse);
+    expect(find.byType(GalleryPage), findsOneWidget);
+    await finish(t);
+  });
+}

@@ -12,9 +12,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pasteboard/pasteboard.dart';
 
 import '../../app/palette.dart';
+import '../../app/phone_layout.dart';
 import '../../core/canvas_pixels.dart';
 import '../../core/mask_grid.dart';
+import '../../core/save_location.dart';
 import '../../core/settings.dart';
+import '../../core/touch.dart';
 import 'canvas_document.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart' show showMessage;
@@ -34,7 +37,7 @@ const _maxCanvasSide = 2560;
 
 /// 「编辑图片」「从零开始画」：打开画布，保存后把结果设成基础图（官网也是这样，切到图生图）。
 /// [image] 为空时是空白画布，大小用当前的生成尺寸。
-Future<void> editInCanvas(
+Future<bool> editInCanvas(
   BuildContext context,
   GenerateController controller, {
   Uint8List? image,
@@ -47,7 +50,7 @@ Future<void> editInCanvas(
     prefs: controller.settings.canvasPrefs,
     onPrefsChanged: controller.settingsChanged,
   );
-  if (png != null) await controller.setBaseImage(png);
+  return png != null && await controller.setBaseImage(png);
 }
 
 /// 画布蒙版模式保存的结果：蒙版、聚焦区域，以及改过普通图层时重新合成的 PNG。
@@ -539,6 +542,8 @@ class _CanvasEditorState extends State<CanvasEditor> {
   final _historyRedo = <_HistoryKind>[];
   final _maskUndo = <(MaskGrid, CellRect?)>[];
   final _maskRedo = <(MaskGrid, CellRect?)>[];
+  // 单指落笔可以转为双指缩放。结束这一笔时才清除重做栈。
+  (MaskGrid, CellRect?)? _maskBeforeGesture;
   Offset? _maskLast;
   bool _maskStroking = false;
   bool _maskSelecting = false;
@@ -559,10 +564,14 @@ class _CanvasEditorState extends State<CanvasEditor> {
   bool _resizingDoc = false;
 
   // 进行中的操作。
+  Offset? _pendingFill;
   _Stroke? _stroke;
   _BlurStroke? _blur;
   _CloneStroke? _clone;
   Offset? _cloneSource;
+
+  /// 仿制：下一次点画布设来源（「设来源」按钮；手机上没有 Alt，选了仿制工具就先进这一步）。
+  bool _pickingCloneSource = false;
   _Selection? _selection;
   Offset? _selectFrom;
   Offset? _selectTo;
@@ -592,7 +601,10 @@ class _CanvasEditorState extends State<CanvasEditor> {
   late final Model3DEditor _m3d = Model3DEditor(
     engineFactory: widget.model3dEngine,
     onMessage: (text) {
-      if (mounted) showMessage(context, text);
+      // 手机参数区已经显示了错误，避免提示条再盖住画笔和图层按钮。
+      if (mounted && !(_narrow && _showTools && text == _m3d.error)) {
+        showMessage(context, text);
+      }
     },
   )..addListener(_m3dChanged);
   double _dpr = 1;
@@ -747,24 +759,19 @@ class _CanvasEditorState extends State<CanvasEditor> {
 
   void _startPinch() {
     final pts = _touches.values.take(2).toList();
+    // 3D 图层上两指操作镜头（单指转镜头）。
+    if (_is3D) _m3d.touchStart();
     // 第一根手指已经开始画的那笔不要了。
     _edgeDrag = null;
     _stroke = null;
     _blur = null;
     _clone = null;
-    if (_maskStroking || _maskSelecting || _maskMoving) {
-      _maskStroking = _maskSelecting = _maskMoving = false;
-      _maskLast = _maskSelFrom = null;
-      if (_maskUndo.isNotEmpty &&
-          _historyUndo.isNotEmpty &&
-          _historyUndo.last == _HistoryKind.mask) {
-        _historyUndo.removeLast();
-        final prev = _maskUndo.removeLast();
-        _mask = prev.$1;
-        _focusArea = prev.$2;
-        _maskVersion++;
-      }
-    }
+    _pendingFill = null;
+    _maskUp(cancel: true);
+    _selectFrom = _selectTo = null;
+    _lasso = null;
+    _dragHandle = null;
+    _movingSelection = false;
     _pinchFocal = (pts[0] + pts[1]) / 2;
     _pinchDistance = max((pts[0] - pts[1]).distance, 1);
     setState(() {});
@@ -774,7 +781,11 @@ class _CanvasEditorState extends State<CanvasEditor> {
     final pts = _touches.values.take(2).toList();
     final focal = (pts[0] + pts[1]) / 2;
     final dist = max((pts[0] - pts[1]).distance, 1.0);
-    _scaleAround(_pinchFocal!, focal, dist / _pinchDistance!);
+    if (_is3D) {
+      _m3d.touchMove(focal - _pinchFocal!, dist / _pinchDistance!, _view3d);
+    } else {
+      _scaleAround(_pinchFocal!, focal, dist / _pinchDistance!);
+    }
     _pinchDistance = dist;
     _pinchFocal = focal;
   }
@@ -1002,7 +1013,11 @@ class _CanvasEditorState extends State<CanvasEditor> {
     if (t == _tool) return;
     _commitSelection();
     setState(() {
-      if (_tool == CanvasTool.clone) _cloneSource = null;
+      if (_tool == CanvasTool.clone) {
+        _cloneSource = null;
+        _pickingCloneSource = false;
+      }
+      if (t == CanvasTool.clone && touchOnly) _pickingCloneSource = true;
       _lastTool = _tool;
       _tool = t;
     });
@@ -1029,8 +1044,8 @@ class _CanvasEditorState extends State<CanvasEditor> {
 
   Rect get _bounds => Rect.fromLTWH(0, 0, _w, _h);
 
-  void _maskSnapshot() {
-    _maskUndo.add((_mask.copy(), _focusArea));
+  void _recordMask((MaskGrid, CellRect?) previous) {
+    _maskUndo.add(previous);
     _historyUndo.add(_HistoryKind.mask);
     _maskRedo.clear();
     _historyRedo.clear();
@@ -1039,7 +1054,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
   void _clearMask() {
     if (_mask.isEmpty && _focusArea == null) return;
     setState(() {
-      _maskSnapshot();
+      _recordMask((_mask.copy(), _focusArea));
       _mask.clear();
       _focusArea = null;
       _maskVersion++;
@@ -1056,9 +1071,10 @@ class _CanvasEditorState extends State<CanvasEditor> {
     final cell = _toMaskCell(e.localPosition);
     setState(() {
       _hover = e.localPosition;
+      if (_maskTool == _MaskTool.fill && _mask.at(cell.dx.floor(), cell.dy.floor())) return;
+      _maskBeforeGesture = (_mask.copy(), _focusArea);
       switch (_maskTool) {
         case _MaskTool.draw || _MaskTool.erase:
-          _maskSnapshot();
           _maskStroking = true;
           _maskLast = cell;
           _mask.stamp(
@@ -1070,13 +1086,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
           );
           _maskVersion++;
         case _MaskTool.fill:
-          if (!_mask.at(cell.dx.floor(), cell.dy.floor())) {
-            _maskSnapshot();
-            _mask.fill(cell.dx.floor(), cell.dy.floor());
-            _maskVersion++;
-          }
+          _mask.fill(cell.dx.floor(), cell.dy.floor());
+          _maskVersion++;
         case _MaskTool.focus:
-          _maskSnapshot();
           final f = _focusArea;
           if (f != null &&
               cell.dx >= f.x &&
@@ -1140,11 +1152,23 @@ class _CanvasEditorState extends State<CanvasEditor> {
     }
   }
 
-  void _maskUp() {
-    if (_maskSelecting) {
-      final f = _focusArea;
-      if (f != null && (f.width < 4 || f.height < 4)) setState(() => _focusArea = null);
-    }
+  void _maskUp({bool cancel = false}) {
+    final previous = _maskBeforeGesture;
+    if (previous == null) return;
+    _maskBeforeGesture = null;
+    setState(() {
+      if (cancel) {
+        _mask = previous.$1;
+        _focusArea = previous.$2;
+        _maskVersion++;
+      } else {
+        if (_maskSelecting) {
+          final f = _focusArea;
+          if (f != null && (f.width < 4 || f.height < 4)) _focusArea = null;
+        }
+        _recordMask(previous);
+      }
+    });
     _maskStroking = false;
     _maskSelecting = false;
     _maskMoving = false;
@@ -1193,20 +1217,21 @@ class _CanvasEditorState extends State<CanvasEditor> {
     final size = _brushPx * _pointerPressure(e);
     switch (_tool) {
       case CanvasTool.draw || CanvasTool.erase:
-        _touched = true;
         setState(() {
           _stroke = _Stroke(erase: _tool == CanvasTool.erase, tip: _prefs.brushTip, color: _color)
             ..points.add(_Pt(p, size));
         });
       case CanvasTool.fill:
-        _touched = true;
-        _fill(p);
+        if (e.kind == PointerDeviceKind.touch) {
+          _pendingFill = p;
+        } else {
+          _fill(p);
+        }
       case CanvasTool.select || CanvasTool.lasso:
         _selectDown(e.localPosition, p);
       case CanvasTool.colorPicker:
         break;
       case CanvasTool.blur:
-        _touched = true;
         final sigma = max(1.0, 0.3 * _prefs.blurIntensity);
         final layer = _d.current.image;
         final blurred = CanvasDocument.render(_d.width, _d.height, (c) {
@@ -1224,13 +1249,15 @@ class _CanvasEditorState extends State<CanvasEditor> {
         });
         setState(() => _blur = _BlurStroke(blurred, 0.15 * _brushPx)..points.add(_Pt(p, size)));
       case CanvasTool.clone:
-        if (keys.isAltPressed) {
-          setState(() => _cloneSource = p);
+        if (keys.isAltPressed || _pickingCloneSource) {
+          setState(() {
+            _cloneSource = p;
+            _pickingCloneSource = false;
+          });
           return;
         }
         final source = _cloneSource;
         if (source == null) return;
-        _touched = true;
         setState(() {
           _clone = _CloneStroke(_d.current.image, p - source)
             ..stamp(p, size)
@@ -1290,7 +1317,10 @@ class _CanvasEditorState extends State<CanvasEditor> {
 
   void _onUp(PointerEvent e) {
     if (_touches.remove(e.pointer) != null && _pinchDistance != null) {
-      if (_touches.isEmpty) _pinchDistance = _pinchFocal = null;
+      if (_touches.isEmpty) {
+        _pinchDistance = _pinchFocal = null;
+        if (_is3D) _m3d.touchEnd();
+      }
       return;
     }
     if (_edgeDrag != null) {
@@ -1310,13 +1340,20 @@ class _CanvasEditorState extends State<CanvasEditor> {
       return;
     }
     if (_editingMask) {
-      _maskUp();
+      _maskUp(cancel: e is PointerCancelEvent);
       return;
     }
     if (_doc == null) return;
+    final fill = _pendingFill;
+    if (fill != null) {
+      _pendingFill = null;
+      if (e is PointerUpEvent) _fill(fill);
+      return;
+    }
     final p = _toCanvas(e.localPosition);
     final idx = _d.selected;
     final layer = _d.current;
+    if (_stroke != null || _blur != null || _clone != null) _touched = true;
     final stroke = _stroke;
     if (stroke != null) {
       _stroke = null;
@@ -1386,6 +1423,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
         (c.a * 255).round(),
       ), _prefs.fillTolerance);
       if (changed && mounted && identical(_d.layers[idx].image, image)) {
+        _touched = true;
         _d.setLayerImage(idx, await imageFromPixels(px, image.width, image.height));
       }
     } finally {
@@ -1603,6 +1641,26 @@ class _CanvasEditorState extends State<CanvasEditor> {
     );
   }
 
+  String get _cloneHint {
+    if (touchOnly) {
+      return _pickingCloneSource
+          ? '点要复制处'
+          : _cloneSource == null
+          ? '先设来源'
+          : '涂抹复制';
+    }
+    if (_pickingCloneSource) return '点画布上要复制的地方';
+    return _cloneSource == null ? 'Alt+点击设置来源' : 'Alt+点击换来源';
+  }
+
+  bool get _canSelectionToLayer => _selection != null && !_d.current.is3D;
+
+  /// 工具卡片上的「复制 / 剪切到新图层」按钮（手机上没有 Alt+L）。
+  void _selectionToLayerPressed({required bool cut}) {
+    _selectionToLayer(cut: cut);
+    setState(() {});
+  }
+
   /// 官网 Alt+L：选中的内容复制到新图层；Alt+Shift+L：剪切到新图层。
   void _selectionToLayer({required bool cut}) {
     final s = _selection;
@@ -1778,16 +1836,17 @@ class _CanvasEditorState extends State<CanvasEditor> {
     if (_doc == null) return;
     _commitSelection();
     _m3d.flush();
-    final location = await getSaveLocation(
+    final path = await chooseSaveLocation(
       suggestedName: 'canvas.png',
       acceptedTypeGroups: const [
         XTypeGroup(label: 'PNG', extensions: ['png']),
       ],
     );
-    if (location == null) return;
+    if (path == null) return;
     final png = await _d.encodePng();
-    await File(location.path).writeAsBytes(png);
-    if (mounted) showMessage(context, '已保存到 ${location.path}');
+    await File(path).writeAsBytes(png);
+    await savedFile(path);
+    if (mounted) showMessage(context, '已保存到 $path');
   }
 
   Future<void> _saveAndClose() async {
@@ -1992,78 +2051,302 @@ class _CanvasEditorState extends State<CanvasEditor> {
   @override
   Widget build(BuildContext context) {
     final error = _loadError;
-    return Focus(
-      focusNode: _focus,
-      autofocus: true,
-      onKeyEvent: _onKey,
-      child: Scaffold(
-        backgroundColor: Palette.background,
-        body: DropTarget(
-          onDragEntered: (_) => setState(() => _dragging = true),
-          onDragExited: (_) => setState(() => _dragging = false),
-          onDragDone: (d) async {
-            setState(() => _dragging = false);
-            final models = <Model3DFile>[];
-            for (final f in d.files) {
-              if (_isModelFile(f.name)) {
-                models.add(Model3DFile(f.name, await f.readAsBytes(), path: f.path));
-              } else {
-                await _importImage(await f.readAsBytes());
+    final window = MediaQuery.sizeOf(context);
+    _narrow = usePhoneWorkspace(window, window.width) || (touchOnly && window.height < 500);
+    final narrow = _narrow;
+    final surface = _ready
+        ? _canvas()
+        : Center(
+            child: error == null
+                ? const CircularProgressIndicator()
+                : Text(error, style: const TextStyle(color: Palette.danger)),
+          );
+    return PopScope<Object?>(
+      canPop: !narrow || !(_hsvOpen || _canUndo || _busy),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && narrow) _leaveEditor();
+      },
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: Scaffold(
+          backgroundColor: Palette.background,
+          body: DropTarget(
+            onDragEntered: (_) => setState(() => _dragging = true),
+            onDragExited: (_) => setState(() => _dragging = false),
+            onDragDone: (d) async {
+              setState(() => _dragging = false);
+              final models = <Model3DFile>[];
+              for (final f in d.files) {
+                if (_isModelFile(f.name)) {
+                  models.add(Model3DFile(f.name, await f.readAsBytes(), path: f.path));
+                } else {
+                  await _importImage(await f.readAsBytes());
+                }
               }
-            }
-            if (models.isNotEmpty && _doc != null) {
-              // 拖进 3D 模型：当前不是 3D 图层就先加一个。
-              if (!_is3D) _add3DLayer();
-              await _m3d.importFiles(models);
-            }
-          },
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: _ready
-                    ? _canvas()
-                    : Center(
-                        child: error == null
-                            ? const CircularProgressIndicator()
-                            : Text(error, style: const TextStyle(color: Palette.danger)),
-                      ),
-              ),
-              if (_ready) ...[
-                Positioned(left: 16, top: 16, child: _toolCard()),
-                Positioned(left: 0, right: 0, bottom: 20, child: Center(child: _toolbar())),
-                Positioned(right: 16, bottom: 20, child: _layersArea()),
-              ],
-              Positioned(right: 16, top: 16, child: _topRight()),
-              if (_hsvOpen) ...[
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (_) => _cancelHsv(),
+              if (models.isNotEmpty && _doc != null) {
+                // 拖进 3D 模型：当前不是 3D 图层就先加一个。
+                if (!_is3D) _add3DLayer();
+                await _m3d.importFiles(models);
+              }
+            },
+            child: Stack(
+              children: [
+                Positioned.fill(child: narrow ? _phoneEditor(surface) : surface),
+                if (_ready && !narrow) ...[
+                  Positioned(left: 16, top: 16, child: _toolCard()),
+                  Positioned(left: 0, right: 0, bottom: 20, child: Center(child: _toolbar())),
+                  Positioned(right: 16, bottom: 20, child: _layersArea()),
+                ],
+                if (!narrow) Positioned(right: 16, top: 16, child: _topRight()),
+                if (_hsvOpen) ...[
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (_) => _cancelHsv(),
+                    ),
                   ),
-                ),
-                Positioned(left: 0, right: 0, bottom: 76, child: Center(child: _hsvPanel())),
-              ],
-              if (_dragging)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Container(
-                      margin: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Palette.accent, width: 2),
-                        borderRadius: BorderRadius.circular(8),
+                  if (narrow)
+                    Positioned.fill(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(8),
+                          child: _hsvPanel(),
+                        ),
                       ),
-                      alignment: Alignment.center,
-                      child: const Text(
-                        '松开把图片加到新图层（3D 模型放进 3D 图层）',
-                        style: TextStyle(fontSize: 16),
+                    )
+                  else
+                    Positioned(left: 0, right: 0, bottom: 76, child: Center(child: _hsvPanel())),
+                ],
+                if (_dragging)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        margin: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Palette.accent, width: 2),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Text(
+                          '松开把图片加到新图层（3D 模型放进 3D 图层）',
+                          style: TextStyle(fontSize: 16),
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  // 手机的工具条和参数不压在画布上。缩放、边缘命中和适应窗口都使用实际可画区域。
+  bool _narrow = false;
+  bool _showTools = true;
+  bool _confirming = false;
+
+  Future<void> _leaveEditor() async {
+    if (_busy || _confirming) return;
+    if (_hsvOpen) return _cancelHsv();
+    if (_canUndo) {
+      _confirming = true;
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('放弃未保存的修改？'),
+          content: Text(widget.maskMode ? '本次修改的蒙版和绘图都不会保存' : '本次画布上的修改不会保存'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('继续编辑')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('放弃修改', style: TextStyle(color: Palette.danger)),
+            ),
+          ],
+        ),
+      );
+      _confirming = false;
+      if (!mounted || discard != true) return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  Widget _phoneEditor(Widget surface) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final landscape = box.maxWidth >= 600 && box.maxHeight < 520;
+        final typing = MediaQuery.viewInsetsOf(this.context).bottom > 0;
+        final minimal = box.maxHeight < 160;
+        final options =
+            _ready && _showTools && (_is3D || !_editingMask || _maskTool != _MaskTool.fill);
+        final tools = SingleChildScrollView(
+          key: ValueKey(
+            _editingMask
+                ? _maskTool
+                : _is3D
+                ? _m3d.tool
+                : _tool,
+          ),
+          primary: false,
+          child: options ? _toolCard() : const SizedBox.shrink(),
+        );
+        final heading = Row(
+          children: [
+            if (widget.maskMode) ...[
+              SizedBox(
+                width: 126,
+                child: Segmented<bool>(
+                  values: const [true, false],
+                  selected: _editingMask,
+                  label: (m) => m ? '蒙版' : '绘图',
+                  enabled: (m) => m || _doc != null,
+                  onChanged: _setEditingMask,
+                  height: 44,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+              child: Text(
+                _editingMask
+                    ? _maskTool.label
+                    : _is3D
+                    ? _m3d.tool.label
+                    : _tool.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (!_editingMask || _maskTool != _MaskTool.fill)
+              SquareButton(
+                icon: Icons.tune,
+                tooltip: _showTools ? '收起工具设置' : '展开工具设置',
+                height: 44,
+                selected: _showTools,
+                onPressed: () {
+                  _focus.requestFocus();
+                  setState(() => _showTools = !_showTools);
+                },
+              ),
+            const SizedBox(width: 6),
+            _layersArea(),
+          ],
+        );
+        final strip = SingleChildScrollView(
+          key: ValueKey(
+            _editingMask
+                ? 'mask-tools'
+                : _is3D
+                ? 'model-tools'
+                : 'draw-tools',
+          ),
+          scrollDirection: Axis.horizontal,
+          child: _ready ? _toolbar() : const SizedBox.shrink(),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!minimal) Padding(padding: const EdgeInsets.all(6), child: _topBar()),
+            Expanded(
+              key: const ValueKey('canvas-workspace'),
+              child: Flex(
+                direction: landscape ? Axis.horizontal : Axis.vertical,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: surface),
+                  if (options)
+                    if (landscape)
+                      SizedBox(width: 300, child: tools)
+                    else
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: box.maxHeight * (typing ? 0.58 : 0.28),
+                        ),
+                        child: tools,
+                      ),
+                ],
+              ),
+            ),
+            if (_ready && !minimal && !typing)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+                child: landscape
+                    ? Row(
+                        children: [
+                          Expanded(
+                            child: Align(alignment: Alignment.centerLeft, child: strip),
+                          ),
+                          const SizedBox(width: 6),
+                          SizedBox(width: widget.maskMode ? 300 : 208, child: heading),
+                        ],
+                      )
+                    : Column(children: [heading, const SizedBox(height: 4), strip]),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _topBar() {
+    return Row(
+      children: [
+        SquareButton(
+          icon: Icons.close,
+          tooltip: '关闭（不保存）',
+          height: 44,
+          onPressed: _busy ? null : _leaveEditor,
+        ),
+        const SizedBox(width: 6),
+        SquareButton(
+          icon: Icons.undo,
+          tooltip: '撤销',
+          height: 44,
+          onPressed: _canUndo ? _undo : null,
+        ),
+        const SizedBox(width: 4),
+        SquareButton(
+          icon: Icons.redo,
+          tooltip: '重做',
+          height: 44,
+          onPressed: _canRedo ? _redo : null,
+        ),
+        const Spacer(flex: 4),
+        SquareButton(
+          icon: Icons.fit_screen_outlined,
+          tooltip: '适应窗口',
+          height: 44,
+          onPressed: _ready ? _resetView : null,
+        ),
+        const SizedBox(width: 4),
+        SquareButton(
+          icon: Icons.download_outlined,
+          tooltip: '下载画布（PNG）',
+          height: 44,
+          onPressed: _doc == null ? null : _download,
+        ),
+        const SizedBox(width: 6),
+        SizedBox(
+          width: (MediaQuery.sizeOf(context).width - 252).clamp(48.0, 106.0),
+          child: SizedBox(
+            height: 44,
+            child: FilledButton(
+              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10)),
+              onPressed: !_ready || _busy ? null : _saveAndClose,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(MediaQuery.sizeOf(context).width < 360 ? '保存' : '保存并关闭'),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -2098,18 +2381,41 @@ class _CanvasEditorState extends State<CanvasEditor> {
     if (_editingMask) return _maskToolCard();
     if (_is3D) return Model3DToolCard(editor: _m3d);
     final tool = _tool;
+    final brush = tool == CanvasTool.draw || tool == CanvasTool.erase;
+    final buttonSize = _narrow ? 42.0 : 34.0;
+    Widget pressure() => SquareButton(
+      icon: Icons.draw_outlined,
+      tooltip: '压感',
+      width: buttonSize,
+      height: buttonSize,
+      selected: _prefs.pressure,
+      onPressed: () => _prefsChanged((p) => p.pressure = !p.pressure),
+    );
     final items = <Widget>[
-      SizedBox(
-        width: 44,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(tool.icon, size: 18),
-            const SizedBox(height: 2),
-            Text(tool.label, style: const TextStyle(fontSize: 12)),
-          ],
+      if (!_narrow)
+        SizedBox(
+          width: 44,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(tool.icon, size: 18),
+              const SizedBox(height: 2),
+              Text(tool.label, style: const TextStyle(fontSize: 12)),
+            ],
+          ),
         ),
-      ),
+      // 把仿制的来源按钮和提示放在笔刷大小前面。
+      if (tool == CanvasTool.clone) ...[
+        SquareButton(
+          icon: Icons.my_location,
+          tooltip: touchOnly ? '设来源：再点画布上要复制的地方' : '设来源：再点画布上要复制的地方（也可以 Alt+点击）',
+          width: buttonSize,
+          height: buttonSize,
+          selected: _pickingCloneSource,
+          onPressed: () => setState(() => _pickingCloneSource = !_pickingCloneSource),
+        ),
+        Text(_cloneHint, style: const TextStyle(fontSize: 12, color: Palette.muted)),
+      ],
       if (tool == CanvasTool.draw || tool == CanvasTool.fill)
         _ColorSwatchButton(
           color: _color,
@@ -2136,10 +2442,15 @@ class _CanvasEditorState extends State<CanvasEditor> {
           step: 1,
           onChanged: (v) => _prefsChanged((p) => p.blurIntensity = v.round()),
         ),
-      if (tool == CanvasTool.draw || tool == CanvasTool.erase)
+      if (brush)
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_narrow)
+              const Padding(
+                padding: EdgeInsets.only(right: 8),
+                child: Text('笔尖', style: TextStyle(fontSize: 12)),
+              ),
             for (final (tip, icon) in [
               (BrushTip.round, Icons.circle),
               (BrushTip.softRound, Icons.blur_circular),
@@ -2151,33 +2462,36 @@ class _CanvasEditorState extends State<CanvasEditor> {
                   icon: icon,
                   iconSize: tip == BrushTip.softRound ? 16 : 12,
                   tooltip: tip.label,
-                  width: 34,
-                  height: 34,
+                  width: buttonSize,
+                  height: buttonSize,
                   selected: _prefs.brushTip == tip,
                   onPressed: () => _prefsChanged((p) => p.brushTip = tip),
                 ),
               ),
+            if (_narrow) ...[const SizedBox(width: 4), pressure()],
           ],
         ),
-      if (tool.hasSize)
+      if (tool.hasSize && !(_narrow && brush)) pressure(),
+      if (tool == CanvasTool.select || tool == CanvasTool.lasso) ...[
         SquareButton(
-          icon: Icons.draw_outlined,
-          tooltip: '压感',
+          icon: Icons.library_add_outlined,
+          tooltip: withShortcut('复制到新图层', 'Alt+L'),
           width: 34,
           height: 34,
-          selected: _prefs.pressure,
-          onPressed: () => _prefsChanged((p) => p.pressure = !p.pressure),
+          onPressed: _canSelectionToLayer ? () => _selectionToLayerPressed(cut: false) : null,
         ),
-      if (tool == CanvasTool.clone)
+        SquareButton(
+          icon: Icons.content_cut,
+          tooltip: withShortcut('剪切到新图层', 'Alt+Shift+L'),
+          width: 34,
+          height: 34,
+          onPressed: _canSelectionToLayer ? () => _selectionToLayerPressed(cut: true) : null,
+        ),
         Text(
-          _cloneSource == null ? 'Alt+点击设置来源' : 'Alt+点击换来源',
+          touchOnly ? '拖动框里移动，拖把手缩放、旋转' : '拖动框里移动，拖把手缩放、旋转\nAlt+L 复制到新图层，Alt+Shift+L 剪切到新图层',
           style: const TextStyle(fontSize: 12, color: Palette.muted),
         ),
-      if (tool == CanvasTool.select || tool == CanvasTool.lasso)
-        const Text(
-          '拖动框里移动，拖把手缩放、旋转\nAlt+L 复制到新图层，Alt+Shift+L 剪切到新图层',
-          style: TextStyle(fontSize: 12, color: Palette.muted),
-        ),
+      ],
     ];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -2186,12 +2500,19 @@ class _CanvasEditorState extends State<CanvasEditor> {
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: Palette.border, width: 0.8),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (i, w) in items.indexed) ...[if (i > 0) const SizedBox(width: 12), w],
-        ],
-      ),
+      child: _narrow
+          ? Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: items,
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (i, w) in items.indexed) ...[if (i > 0) const SizedBox(width: 12), w],
+              ],
+            ),
     );
   }
 
@@ -2205,14 +2526,22 @@ class _CanvasEditorState extends State<CanvasEditor> {
           max: 50,
           step: 1,
           uncapped: true,
+          trailing: _narrow
+              ? CheckRow(
+                  label: '方形笔刷',
+                  value: _maskPrefs.squareBrush,
+                  onChanged: (v) => _maskPrefsChanged((p) => p.squareBrush = v),
+                )
+              : null,
           onChanged: (v) => _setMaskBrush(v < 1 ? 1 : v),
         ),
-        const SizedBox(height: 6),
-        CheckRow(
-          label: '方形笔刷',
-          value: _maskPrefs.squareBrush,
-          onChanged: (v) => _maskPrefsChanged((p) => p.squareBrush = v),
-        ),
+        if (!_narrow) const SizedBox(height: 6),
+        if (!_narrow)
+          CheckRow(
+            label: '方形笔刷',
+            value: _maskPrefs.squareBrush,
+            onChanged: (v) => _maskPrefsChanged((p) => p.squareBrush = v),
+          ),
       ],
       if (_maskTool == _MaskTool.focus) ...[
         NumberSlider(
@@ -2227,11 +2556,21 @@ class _CanvasEditorState extends State<CanvasEditor> {
         const SizedBox(height: 4),
         const Text(
           '框出一块（最大 768 × 768），生成时只把这块放大到约 1MP 重画再贴回。'
-          '框四周留出上面这么宽不涂；框里没涂时整块都会重画。',
+          '框四周留出上面这么宽不涂；框里没涂时整块都会重画',
           style: TextStyle(fontSize: 12, color: Palette.muted),
         ),
       ],
     ];
+    if (_narrow) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: settings,
+        ),
+      );
+    }
     return SizedBox(
       width: 280,
       child: NaiCard(
@@ -2278,9 +2617,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: SquareButton(
           icon: t.icon,
-          tooltip: '${t.label}（${t.key}）',
-          width: 40,
-          height: 36,
+          tooltip: withShortcut(t.label, t.key),
+          width: _narrow ? 44 : 40,
+          height: _narrow ? 44 : 36,
           color: Colors.transparent,
           selected: _maskTool == t,
           onPressed: () => setState(() => _maskTool = t),
@@ -2296,34 +2635,36 @@ class _CanvasEditorState extends State<CanvasEditor> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            modeSwitch(),
-            divider(),
+            if (!_narrow) ...[modeSwitch(), divider()],
             for (final t in _MaskTool.values) mTool(t),
             divider(),
-            FlatIconButton(
-              icon: Icons.undo,
-              tooltip: '撤销（Ctrl+Z）',
-              size: 36,
-              onPressed: _canUndo ? _undo : null,
-            ),
-            FlatIconButton(
-              icon: Icons.redo,
-              tooltip: '重做（Ctrl+Y）',
-              size: 36,
-              onPressed: _canRedo ? _redo : null,
-            ),
+            if (!_narrow) ...[
+              FlatIconButton(
+                icon: Icons.undo,
+                tooltip: withShortcut('撤销', 'Ctrl+Z'),
+                size: 36,
+                onPressed: _canUndo ? _undo : null,
+              ),
+              FlatIconButton(
+                icon: Icons.redo,
+                tooltip: withShortcut('重做', 'Ctrl+Y'),
+                size: 36,
+                onPressed: _canRedo ? _redo : null,
+              ),
+            ],
             FlatIconButton(
               icon: Icons.delete_outline,
               tooltip: '清空蒙版',
               size: 36,
               onPressed: _mask.isEmpty && _focusArea == null ? null : _clearMask,
             ),
-            FlatIconButton(
-              icon: Icons.fit_screen_outlined,
-              tooltip: '适应窗口',
-              size: 36,
-              onPressed: _resetView,
-            ),
+            if (!_narrow)
+              FlatIconButton(
+                icon: Icons.fit_screen_outlined,
+                tooltip: '适应窗口',
+                size: 36,
+                onPressed: _resetView,
+              ),
             MaskDisplayButton(prefs: _maskPrefs, onChanged: _maskPrefsChanged),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -2341,9 +2682,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: SquareButton(
           icon: t.icon,
-          tooltip: '${t.label}（${t.key}）',
-          width: 40,
-          height: 36,
+          tooltip: withShortcut(t.label, t.key),
+          width: _narrow ? 44 : 40,
+          height: _narrow ? 44 : 36,
           color: Colors.transparent,
           selected: _m3d.tool == t,
           onPressed: () => _m3d.setTool(t),
@@ -2359,7 +2700,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (widget.maskMode) ...[modeSwitch(), divider()],
+            if (widget.maskMode && !_narrow) ...[modeSwitch(), divider()],
             for (final t in Model3DTool.values) tool3d(t),
             const SizedBox(width: 24),
             if (!widget.maskMode)
@@ -2369,25 +2710,28 @@ class _CanvasEditorState extends State<CanvasEditor> {
                 size: 36,
                 onPressed: _resize,
               ),
-            FlatIconButton(
-              icon: Icons.fit_screen_outlined,
-              tooltip: '适应窗口（Ctrl+0）',
-              size: 36,
-              onPressed: _resetView,
-            ),
+            if (!_narrow)
+              FlatIconButton(
+                icon: Icons.fit_screen_outlined,
+                tooltip: withShortcut('适应窗口', 'Ctrl+0'),
+                size: 36,
+                onPressed: _resetView,
+              ),
             const SizedBox(width: 8),
-            FlatIconButton(
-              icon: Icons.undo,
-              tooltip: '撤销（Ctrl+Z）',
-              size: 36,
-              onPressed: _canUndo ? _undo : null,
-            ),
-            FlatIconButton(
-              icon: Icons.redo,
-              tooltip: '重做（Ctrl+Y）',
-              size: 36,
-              onPressed: _canRedo ? _redo : null,
-            ),
+            if (!_narrow) ...[
+              FlatIconButton(
+                icon: Icons.undo,
+                tooltip: withShortcut('撤销', 'Ctrl+Z'),
+                size: 36,
+                onPressed: _canUndo ? _undo : null,
+              ),
+              FlatIconButton(
+                icon: Icons.redo,
+                tooltip: withShortcut('重做', 'Ctrl+Y'),
+                size: 36,
+                onPressed: _canRedo ? _redo : null,
+              ),
+            ],
           ],
         ),
       );
@@ -2396,9 +2740,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: SquareButton(
         icon: t.icon,
-        tooltip: '${t.label}（${t.key}）',
-        width: 40,
-        height: 36,
+        tooltip: withShortcut(t.label, t.key),
+        width: _narrow ? 44 : 40,
+        height: _narrow ? 44 : 36,
         color: Colors.transparent,
         selected: _tool == t,
         onPressed: () => _switchTool(t),
@@ -2414,14 +2758,14 @@ class _CanvasEditorState extends State<CanvasEditor> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (widget.maskMode) ...[modeSwitch(), divider()],
+          if (widget.maskMode && !_narrow) ...[modeSwitch(), divider()],
           for (final t in CanvasTool.values) tool(t),
           const SizedBox(width: 24),
           SquareButton(
             icon: Icons.tune,
             tooltip: 'HSV 调整',
-            width: 40,
-            height: 36,
+            width: _narrow ? 44 : 40,
+            height: _narrow ? 44 : 36,
             color: Colors.transparent,
             selected: _hsvOpen,
             onPressed: _openHsv,
@@ -2441,26 +2785,166 @@ class _CanvasEditorState extends State<CanvasEditor> {
             ),
           if (widget.maskMode) MaskDisplayButton(prefs: _maskPrefs, onChanged: _maskPrefsChanged),
           const SizedBox(width: 8),
-          FlatIconButton(
-            icon: Icons.undo,
-            tooltip: '撤销（Ctrl+Z）',
-            size: 36,
-            onPressed: _canUndo ? _undo : null,
-          ),
-          FlatIconButton(
-            icon: Icons.redo,
-            tooltip: '重做（Ctrl+Y）',
-            size: 36,
-            onPressed: _canRedo ? _redo : null,
-          ),
+          if (!_narrow) ...[
+            FlatIconButton(
+              icon: Icons.undo,
+              tooltip: withShortcut('撤销', 'Ctrl+Z'),
+              size: 36,
+              onPressed: _canUndo ? _undo : null,
+            ),
+            FlatIconButton(
+              icon: Icons.redo,
+              tooltip: withShortcut('重做', 'Ctrl+Y'),
+              size: 36,
+              onPressed: _canRedo ? _redo : null,
+            ),
+          ],
         ],
       ),
     );
   }
 
+  // 手机上的图层列表单独滚动。关闭后画布仍在原来的位置，点列表外不会误画。
+  Future<void> _showLayers() async {
+    final doc = _doc;
+    if (doc == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Palette.panel,
+      showDragHandle: true,
+      builder: (ctx) {
+        void pick(VoidCallback action) {
+          Navigator.pop(ctx);
+          action();
+          if (_is3D) setState(() => _showTools = true);
+        }
+
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.70),
+            child: ListenableBuilder(
+              listenable: doc,
+              builder: (context, _) => ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                children: [
+                  Row(
+                    children: [
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Text('图层', style: TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.add),
+                        tooltip: '添加图层',
+                        onPressed: () => pick(_addDrawingLayer),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.view_in_ar_outlined),
+                        tooltip: '添加 3D 模型图层',
+                        onPressed: () => pick(_add3DLayer),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: '关闭图层',
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  if (widget.maskMode)
+                    ListTile(
+                      leading: const Icon(Icons.layers_outlined),
+                      selected: _editingMask,
+                      title: const Text('蒙版层'),
+                      trailing: Text(
+                        '${_maskCols * 8} × ${_maskRows * 8}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      onTap: () => pick(() => _setEditingMask(true)),
+                    ),
+                  for (var i = doc.layers.length - 1; i >= 0; i--)
+                    Material(
+                      color: !_editingMask && i == doc.selected
+                          ? Palette.raised
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => pick(() => _selectLayer(i)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                child: Row(
+                                  children: [
+                                    const SizedBox(width: 8),
+                                    SizedBox.square(
+                                      dimension: 44,
+                                      child: CustomPaint(
+                                        painter: _CheckerPainter(cell: 4),
+                                        child: RawImage(
+                                          image: doc.layers[i].image,
+                                          fit: BoxFit.contain,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: Text(
+                                        doc.layers[i].is3D ? '3D 模型 ${i + 1}' : '图层 ${i + 1}',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          for (final delta in [1, -1])
+                            IconButton(
+                              icon: Icon(
+                                delta > 0 ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                              ),
+                              tooltip: delta > 0 ? '上移' : '下移',
+                              onPressed: i + delta < 0 || i + delta >= doc.layers.length
+                                  ? null
+                                  : () {
+                                      _commitSelection();
+                                      doc.moveLayer(i, i + delta);
+                                    },
+                            ),
+                          IconButton(
+                            tooltip: '删除图层',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: doc.layers.length < 2
+                                ? null
+                                : () {
+                                    _commitSelection();
+                                    doc.removeLayer(i);
+                                  },
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _addDrawingLayer() {
+    _commitSelection();
+    if (_editingMask) setState(() => _editingMask = false);
+    _d.addLayer();
+  }
+
   /// 右下角：图层按钮（显示图层数），点开是图层面板（官网会记住开没开）。
   Widget _layersArea() {
-    final open = _prefs.layerPanelOpen;
+    final open = !_narrow && _prefs.layerPanelOpen;
     final count = (_doc?.layers.length ?? 1) + (widget.maskMode ? 1 : 0);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2474,10 +2958,12 @@ class _CanvasEditorState extends State<CanvasEditor> {
             borderRadius: BorderRadius.circular(6),
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
-              onTap: () => _prefsChanged((p) => p.layerPanelOpen = !p.layerPanelOpen),
+              onTap: _narrow
+                  ? (_doc == null ? null : _showLayers)
+                  : () => _prefsChanged((p) => p.layerPanelOpen = !p.layerPanelOpen),
               child: SizedBox(
                 width: 52,
-                height: 40,
+                height: _narrow ? 44 : 40,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -2561,13 +3047,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
                 icon: Icons.add,
                 tooltip: '添加图层',
                 size: 28,
-                onPressed: _doc == null
-                    ? null
-                    : () {
-                        _commitSelection();
-                        if (_editingMask) setState(() => _editingMask = false);
-                        _d.addLayer();
-                      },
+                onPressed: _doc == null ? null : _addDrawingLayer,
               ),
               FlatIconButton(
                 icon: Icons.view_in_ar_outlined,
@@ -3291,6 +3771,7 @@ class _ColorSwatchButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         MenuAnchor(
+          consumeOutsideTap: true,
           menuChildren: [
             Padding(
               padding: const EdgeInsets.all(10),
@@ -3300,10 +3781,31 @@ class _ColorSwatchButton extends StatelessWidget {
           builder: (context, menu, _) => Tooltip(
             message: '颜色',
             child: InkWell(
-              onTap: () => menu.isOpen ? menu.close() : menu.open(),
+              onTap: () {
+                if (!touchOnly) {
+                  menu.isOpen ? menu.close() : menu.open();
+                  return;
+                }
+                showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Palette.panel,
+                  showDragHandle: true,
+                  builder: (context) => SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(12),
+                        child: ColorPickerPanel(color: color, onChanged: onChanged),
+                      ),
+                    ),
+                  ),
+                );
+              },
               child: Container(
                 width: 48,
-                height: 34,
+                height: touchOnly ? 42 : 34,
                 decoration: BoxDecoration(
                   border: Border.all(color: Palette.border),
                   borderRadius: BorderRadius.circular(4),
@@ -3320,9 +3822,9 @@ class _ColorSwatchButton extends StatelessWidget {
         const SizedBox(width: 4),
         SquareButton(
           icon: Icons.colorize_outlined,
-          tooltip: '从画布取色（C）',
-          width: 34,
-          height: 34,
+          tooltip: withShortcut('从画布取色', 'C'),
+          width: touchOnly ? 42 : 34,
+          height: touchOnly ? 42 : 34,
           onPressed: onEyedropper,
         ),
       ],
@@ -3400,7 +3902,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
           ),
           const SizedBox(height: 8),
           _Drag(
-            height: 14,
+            height: touchOnly ? 28 : 14,
             onDrag: (p) => _set(_hsv.withHue((p.dx * 360).clamp(0, 359.9))),
             child: Stack(
               fit: StackFit.expand,
@@ -3421,7 +3923,7 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
           ),
           const SizedBox(height: 8),
           _Drag(
-            height: 14,
+            height: touchOnly ? 28 : 14,
             onDrag: (p) => _set(_hsv.withAlpha(p.dx)),
             child: Stack(
               fit: StackFit.expand,
@@ -3575,7 +4077,11 @@ class _ResizeCanvasDialogState extends State<_ResizeCanvasDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 540;
     return AlertDialog(
+      scrollable: true,
+      insetPadding: EdgeInsets.symmetric(horizontal: compact ? 12 : 40, vertical: 12),
+      contentPadding: EdgeInsets.fromLTRB(compact ? 16 : 24, 14, compact ? 16 : 24, 8),
       title: const Text('改画布大小'),
       content: SizedBox(
         width: 420,
@@ -3583,11 +4089,11 @@ class _ResizeCanvasDialogState extends State<_ResizeCanvasDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('改尺寸'),
-                const Text('（宽 × 高）', style: TextStyle(color: Palette.faint)),
-                const Spacer(),
+                const Text('改尺寸（宽 × 高）'),
                 TextButton(onPressed: _crop, child: const Text('裁到最近的合法生成尺寸')),
               ],
             ),
@@ -3610,11 +4116,13 @@ class _ResizeCanvasDialogState extends State<_ResizeCanvasDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _box(_left, (v) {
-                  _left = v;
-                  _fromEdges();
-                }),
-                const SizedBox(width: 10),
+                Flexible(
+                  child: _box(_left, (v) {
+                    _left = v;
+                    _fromEdges();
+                  }),
+                ),
+                const SizedBox(width: 8),
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -3624,8 +4132,8 @@ class _ResizeCanvasDialogState extends State<_ResizeCanvasDialog> {
                     }),
                     const SizedBox(height: 6),
                     SizedBox(
-                      width: 120,
-                      height: 120,
+                      width: compact ? 80 : 120,
+                      height: compact ? 80 : 120,
                       child: CustomPaint(
                         painter: _ResizePreview(
                           widget.width,
@@ -3644,16 +4152,18 @@ class _ResizeCanvasDialogState extends State<_ResizeCanvasDialog> {
                     }),
                   ],
                 ),
-                const SizedBox(width: 10),
-                _box(_right, (v) {
-                  _right = v;
-                  _fromEdges();
-                }),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: _box(_right, (v) {
+                    _right = v;
+                    _fromEdges();
+                  }),
+                ),
               ],
             ),
             const SizedBox(height: 8),
             const Text(
-              '正数往外加透明的边，负数往里裁掉。',
+              '正数往外加透明的边，负数往里裁掉',
               style: TextStyle(fontSize: 12, color: Palette.muted),
               textAlign: TextAlign.center,
             ),

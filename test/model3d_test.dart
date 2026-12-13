@@ -10,7 +10,7 @@ import 'package:esora/features/generate/model3d/gizmo.dart';
 import 'package:esora/features/generate/model3d/model3d_editor.dart';
 import 'package:esora/features/generate/model3d/model3d_engine.dart';
 import 'package:esora/features/generate/model3d/model3d_state.dart';
-import 'package:flutter/gestures.dart' show kPrimaryButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Matrix4;
@@ -336,6 +336,84 @@ void main() {
       expect(ed.state!.camera.position, isNot(camBefore));
       expect(ed.key(LogicalKeyboardKey.keyB), false, reason: '3D 图层上画笔快捷键不管用');
       ed.dispose();
+    });
+
+    testWidgets('触屏两指：拖了一半的手柄退回去，两指平移镜头、张开拉近，抬手记一步撤销', (tester) async {
+      final engine = FakeEngine();
+      final doc = CanvasDocument(400, 300)
+        ..addLayer(save: false)
+        ..clearHistory();
+      final ed = Model3DEditor(engineFactory: () => engine, onMessage: (_) {})..doc = doc;
+      doc.addListener(ed.documentChanged);
+      doc.addLayer(model3d: Model3DLayer());
+      await settle(tester);
+      ed.importFiles([Model3DFile('girl.glb', Uint8List(4))]);
+      await settle(tester);
+      ed.selectModel(ed.state!.models.first.id);
+
+      // 第一根手指拖 X 轴手柄，拖到一半第二根手指按下。
+      ed.pointerDown(const Offset(270, 150), kPrimaryButton, _view);
+      ed.pointerMove(const Offset(320, 150), _view);
+      expect(ed.state!.models.first.position.x, closeTo(0.5, 1e-5));
+      ed.touchStart();
+      expect(ed.state!.models.first.position.x, 0, reason: '拖了一半的移动退回去');
+
+      final cam = ed.state!.camera;
+      final target0 = cam.target.clone();
+      final right = cam.right.clone();
+      final dist0 = (cam.position - cam.target).length;
+      ed.touchMove(const Offset(40, 0), 1, _view);
+      expect((cam.target - target0).dot(right), lessThan(0), reason: '两指往右，镜头往左，画面跟着手指走');
+      ed.touchMove(Offset.zero, 2, _view);
+      expect((cam.position - cam.target).length, closeTo(dist0 / 2, 1e-4), reason: '两指距离变两倍，拉近一半');
+
+      final renders = engine.renders;
+      ed.touchEnd();
+      expect(engine.renders, renders + 1, reason: '抬手存一步');
+      expect(doc.current.model3d!.models.first.position.x, 0);
+      doc.undo();
+      expect(ed.state!.camera.target, target0, reason: '撤销一步镜头回去');
+      ed.dispose();
+    });
+
+    testWidgets('画布：3D 图层上两指操作的是镜头', (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final engine = FakeEngine();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: CanvasEditor(
+            width: 64,
+            height: 64,
+            prefs: CanvasPrefs(layerPanelOpen: true),
+            model3dEngine: () => engine,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byTooltip('添加 3D 模型图层'));
+      await settle(tester);
+      final before = engine.last!.camera;
+      final dist0 = (before.position - before.target).length;
+      const c = Offset(600, 450);
+      final a = await tester.startGesture(c - const Offset(40, 0), kind: PointerDeviceKind.touch);
+      await tester.pump();
+      final b = await tester.startGesture(c + const Offset(40, 0), kind: PointerDeviceKind.touch);
+      await tester.pump();
+      for (var i = 1; i <= 4; i++) {
+        await a.moveTo(c - Offset(40 + 10.0 * i, 0));
+        await b.moveTo(c + Offset(40 + 10.0 * i, 0));
+        await tester.pump();
+      }
+      await a.up();
+      await b.up();
+      await settle(tester);
+      final after = engine.last!.camera;
+      expect((after.position - after.target).length, closeTo(dist0 / 2, 1e-3));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('画布：加 3D 图层后工具栏换成 3D 工具，图层上标着 3D', (tester) async {

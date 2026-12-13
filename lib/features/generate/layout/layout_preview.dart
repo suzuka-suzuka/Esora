@@ -133,15 +133,15 @@ class _LayoutPreviewState extends State<LayoutPreview> {
       case 'prompt':
         return _promptSample(e, slot);
       case 'import-image':
-        return _cardSample(Icons.file_upload_outlined, '导入图片', '导入一张图，或者用它的参数。');
+        return _cardSample(Icons.file_upload_outlined, '导入图片', '导入一张图，或者用它的参数');
       case 'input-image':
-        return _cardSample(Icons.image_outlined, '图生图', '上传图片或从零开始画。');
+        return _cardSample(Icons.image_outlined, '图生图', '上传图片或从零开始画');
       case 'characters':
-        return _cardSample(Icons.person_outline, '角色提示词', '单独设置每个角色的提示词和位置。');
+        return _cardSample(Icons.person_outline, '角色提示词', '单独设置每个角色的提示词和位置');
       case 'vibe-transfer':
-        return _cardSample(Icons.auto_awesome_outlined, 'Vibe 迁移', '参考图片画风和氛围。');
+        return _cardSample(Icons.auto_awesome_outlined, 'Vibe 迁移', '参考图片画风和氛围');
       case 'character-references':
-        return _cardSample(Icons.portrait_outlined, '精准参考', '保持角色或画风一致。');
+        return _cardSample(Icons.portrait_outlined, '精准参考', '保持角色或画风一致');
       case 'resolution':
         return _resolutionSample();
       case 'image-count':
