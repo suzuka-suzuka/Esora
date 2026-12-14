@@ -369,6 +369,23 @@ void main() {
     });
   }
 
+  for (final (width, scale) in [(360.0, 1.0), (412.0, 1.3)]) {
+    testWidgets('生成批次分两行时标签和输入框分别对齐，屏宽 $width，字号倍率 $scale', (t) async {
+      await start(t, size: Size(width, 800), scale: scale);
+      await tap(t, find.byTooltip('参数'));
+      await tap(t, find.byTooltip('换成生成批次'));
+
+      final count = t.getRect(find.byKey(const ValueKey('batch-count')));
+      final cooldown = t.getRect(find.byKey(const ValueKey('batch-cooldown')));
+      expect(count.bottom, lessThan(cooldown.top));
+      expect(t.getCenter(find.text('批次')).dx, closeTo(t.getCenter(find.text('冷却')).dx, 0.1));
+      expect(count.left, closeTo(cooldown.left, 0.1));
+      expect(count.right, closeTo(cooldown.right, 0.1));
+      expect(t.getCenter(find.byTooltip('多一批')).dx, closeTo(t.getCenter(find.text('秒')).dx, 0.1));
+      await finish(t);
+    });
+  }
+
   testWidgets('大字模式和五位余额下生成批次与费用左右分开', (t) async {
     await start(t, size: const Size(320, 640), scale: 1.4);
     c.settings

@@ -208,6 +208,17 @@ class _BatchBox extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, bounds) {
         final stacked = bounds.maxWidth < 345 || MediaQuery.textScalerOf(context).scale(14) > 16;
+        final buttonSize = stacked ? 42.0 : 26.0;
+        const fieldWidth = 56.0;
+
+        Widget label(String text) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(text, style: _labelStyle),
+        );
+
+        Widget rowLabel(String text) =>
+            stacked ? Expanded(child: label(text)) : Flexible(child: label(text));
+
         return Container(
           height: stacked ? 96 : 40,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -223,24 +234,19 @@ class _BatchBox extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(context.l10n.batch, style: _labelStyle),
-                      ),
-                    ),
-                    if (stacked) const Spacer() else const SizedBox(width: 6),
+                    rowLabel(context.l10n.batch),
+                    if (!stacked) const SizedBox(width: 6),
                     FlatIconButton(
                       icon: Icons.remove,
                       tooltip: context.l10n.fewerBatches,
-                      size: stacked ? 42 : 26,
+                      size: buttonSize,
                       iconSize: 16,
                       onPressed: count > 1 ? () => _setCount(s.batchCount - 1) : null,
                     ),
                     NumberBox(
                       key: const ValueKey('batch-count'),
                       value: count,
-                      width: 52,
+                      width: stacked ? fieldWidth : 52,
                       format: (v) => '$v',
                       parse: (t) => int.tryParse(t)?.clamp(1, AppSettings.maxBatchCount),
                       onCommit: (v) => _setCount(v.toInt()),
@@ -248,7 +254,7 @@ class _BatchBox extends StatelessWidget {
                     FlatIconButton(
                       icon: Icons.add,
                       tooltip: context.l10n.moreBatches,
-                      size: stacked ? 42 : 26,
+                      size: buttonSize,
                       iconSize: 16,
                       onPressed: count < AppSettings.maxBatchCount
                           ? () => _setCount(s.batchCount + 1)
@@ -270,17 +276,13 @@ class _BatchBox extends StatelessWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(context.l10n.cooldown, style: _labelStyle),
-                        ),
-                      ),
-                      if (stacked) const Spacer() else const SizedBox(width: 6),
+                      rowLabel(context.l10n.cooldown),
+                      // 分两行时给减号留空位，秒数单位放在加号正下方。
+                      SizedBox(width: stacked ? buttonSize : 6),
                       NumberBox(
                         key: const ValueKey('batch-cooldown'),
                         value: s.batchCooldown,
-                        width: 56,
+                        width: fieldWidth,
                         decimal: true,
                         format: _seconds,
                         parse: (t) {
@@ -293,8 +295,11 @@ class _BatchBox extends StatelessWidget {
                           controller.settingsChanged();
                         },
                       ),
-                      const SizedBox(width: 6),
-                      Text(context.l10n.seconds, style: _labelStyle),
+                      if (!stacked) const SizedBox(width: 6),
+                      SizedBox(
+                        width: stacked ? buttonSize : null,
+                        child: label(context.l10n.seconds),
+                      ),
                     ],
                   ),
                 ),
