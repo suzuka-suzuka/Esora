@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
@@ -16,6 +17,7 @@ import '../features/gallery/gallery_index.dart';
 import '../features/gallery/gallery_page.dart';
 import '../features/generate/generate_controller.dart';
 import '../features/generate/generate_page.dart';
+import '../features/generate/import_flow.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/update_dialog.dart';
 import '../features/settings/welcome_page.dart';
@@ -63,7 +65,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final _updater = widget.updater ?? AppUpdater(widget.settings);
   late final _controller = GenerateController(
     settings: widget.settings,
@@ -101,6 +103,12 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     // 生成页图片工具条上的收藏按钮要知道哪些图收藏了：启动后在后台把图库读一遍。
     _controller.favorites = _gallery;
+    if (AndroidBridge.supportsSession) {
+      WidgetsBinding.instance.addObserver(this);
+      AndroidBridge.listenForShares(_queueShares);
+      _controller.addListener(_syncTransfers);
+      _sharesPending = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_gallery.loaded) _gallery.refresh();
       if (mounted && (kReleaseMode || widget.updater != null)) {
@@ -108,6 +116,84 @@ class _AppShellState extends State<AppShell> {
         if (widget.settings.autoCheckUpdates) _checkOnLaunch();
       }
     });
+  }
+
+  bool _serviceActive = false;
+  bool _sharesPending = false;
+  bool _readingShares = false;
+  bool _paused = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _paused = true;
+      _controller.enterBackground();
+    } else if (state == AppLifecycleState.resumed) {
+      _paused = false;
+      unawaited(_controller.resumeConnections());
+      _syncTransfers();
+    }
+  }
+
+  void _syncTransfers() {
+    final active = _controller.hasTransfers;
+    if (active != _serviceActive) {
+      _serviceActive = active;
+      if (active) {
+        unawaited(_startTransferService());
+      } else {
+        unawaited(AndroidBridge.generationService());
+      }
+    }
+    if (!active && _sharesPending) _scheduleShareRead();
+  }
+
+  Future<void> _startTransferService() async {
+    final started = await AndroidBridge.generationService(
+      title: tr.backgroundTitle,
+      text: tr.backgroundText,
+    );
+    if (!started && mounted && _serviceActive) showMessage(context, tr.backgroundUnavailable);
+  }
+
+  void _queueShares() {
+    _sharesPending = true;
+    _scheduleShareRead();
+  }
+
+  void _scheduleShareRead() {
+    if (_readingShares || _paused || _controller.hasTransfers) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _sharesPending &&
+          !_readingShares &&
+          !_paused &&
+          !_controller.hasTransfers &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        unawaited(_readShares());
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 先等用户完成当前的生成或编辑，避免外部分享覆盖正在进行的操作。
+  Future<void> _readShares() async {
+    _readingShares = true;
+    _sharesPending = false;
+    try {
+      final consumed = await AndroidBridge.withSharedPhotos((paths) async {
+        if (!mounted) return;
+        _scaffold.currentState?.closeDrawer();
+        _go(AppPage.generate);
+        await importSharedPhotos(context, _controller, paths);
+      });
+      if (consumed) _sharesPending = true;
+    } on Exception {
+      if (mounted) showMessage(context, tr.photosReadError);
+    } finally {
+      _readingShares = false;
+      if (mounted && _sharesPending) _scheduleShareRead();
+    }
   }
 
   Future<void> _checkOnLaunch() async {
@@ -160,6 +246,12 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    if (AndroidBridge.supportsSession) {
+      WidgetsBinding.instance.removeObserver(this);
+      AndroidBridge.listenForShares(null);
+      _controller.removeListener(_syncTransfers);
+      if (_serviceActive) unawaited(AndroidBridge.generationService());
+    }
     _updater.cancel();
     _gallery.dispose();
     _controller.dispose();
@@ -269,6 +361,7 @@ class _AppShellState extends State<AppShell> {
         settings: widget.settings,
         imageStore: widget.imageStore,
         onChanged: _controller.settingsChanged,
+        onImageFolderChanged: _gallery.changeImageFolder,
         clientFactory: widget.clientFactory,
         back: _settingsBack,
         onCheckUpdates: _showUpdate,
@@ -283,6 +376,11 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (AndroidBridge.supportsSession &&
+        ModalRoute.isCurrentOf(context) == true &&
+        _sharesPending) {
+      _scheduleShareRead();
+    }
     final window = MediaQuery.sizeOf(context);
     final width = window.width;
     final drawer = width < AppMenu.breakpoint || isShortLandscape(window);

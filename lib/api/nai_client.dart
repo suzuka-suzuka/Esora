@@ -11,7 +11,10 @@ import 'msgpack.dart';
 
 /// 直接显示给用户的错误消息。
 class NaiException implements Exception {
-  NaiException(this.message, {this.statusCode});
+  NaiException(this.message, {this.statusCode, this.interrupted = false});
+
+  /// 传输中断，没有可靠的任务结果。计费操作不能据此自动重发。
+  final bool interrupted;
 
   final String message;
 
@@ -178,7 +181,7 @@ class NaiClient {
 
     final chunks = response.stream.timeout(
       const Duration(minutes: 2),
-      onTimeout: (sink) => sink.addError(NaiException(tr.streamStalled)),
+      onTimeout: (sink) => sink.addError(NaiException(tr.streamStalled, interrupted: true)),
     );
     try {
       if (sse) {
@@ -209,16 +212,16 @@ class NaiClient {
             if (event != null) yield event;
           }
         }
-        if (splitter.hasRemainder) throw NaiException(tr.streamInterrupted);
+        if (splitter.hasRemainder) throw NaiException(tr.streamInterrupted, interrupted: true);
       }
     } on FormatException catch (e) {
       throw NaiException(tr.invalidStream(e.message));
     } on SocketException catch (e) {
-      throw NaiException(tr.connectionLost(e.message));
+      throw NaiException(tr.connectionLost(e.message), interrupted: true);
     } on http.ClientException catch (e) {
-      throw NaiException(tr.connectionLost(e.message));
+      throw NaiException(tr.connectionLost(e.message), interrupted: true);
     }
-    if (finals.length < count) throw NaiException(tr.streamInterrupted);
+    if (finals.length < count) throw NaiException(tr.streamInterrupted, interrupted: true);
   }
 
   static StreamEvent? _streamEvent(Object? value) {
@@ -436,11 +439,11 @@ class NaiClient {
     try {
       response = await request().timeout(timeout);
     } on TimeoutException {
-      throw NaiException(tr.responseTimeout(timeout.inSeconds));
+      throw NaiException(tr.responseTimeout(timeout.inSeconds), interrupted: true);
     } on SocketException catch (e) {
-      throw NaiException(tr.serverUnreachable(e.message));
+      throw NaiException(tr.serverUnreachable(e.message), interrupted: true);
     } on http.ClientException catch (e) {
-      throw NaiException(tr.serverUnreachable(e.message));
+      throw NaiException(tr.serverUnreachable(e.message), interrupted: true);
     } on HandshakeException {
       throw NaiException(tr.httpsFailed);
     }

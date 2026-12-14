@@ -103,6 +103,12 @@ class ImageArea extends StatelessWidget {
       final shown = controller.showingOriginal ? entry.original ?? entry : entry;
       main = TouchPreview(
         key: ObjectKey(shown),
+        fullscreen: (_) => FullscreenImage(
+          controller: controller,
+          entry: shown,
+          buildEntry: (entry) => _EntryImage(entry, settings: controller.settings),
+          child: _EntryImage(shown, settings: controller.settings),
+        ),
         child: _EntryImage(shown, settings: controller.settings),
       );
     }
@@ -678,7 +684,7 @@ class _ViewerBar extends StatelessWidget {
       'save.copy' => _BarButton(
         icon: Icons.copy_outlined,
         tooltip: context.l10n.copyImage,
-        onPressed: () => copyImage(context, e),
+        onPressed: () => copyImage(context, c, e.readBytes),
       ),
       // 我们生成时已经自动存了文件，所以「下载」旁边多一个「在文件夹中显示」，再加一个收藏（复制一份到收藏文件夹）。
       'save.download' => Flex(
@@ -690,7 +696,7 @@ class _ViewerBar extends StatelessWidget {
             _BarButton(
               icon: Icons.share_outlined,
               tooltip: context.l10n.share,
-              onPressed: e.file == null ? null : () => shareFile(e.file!.path),
+              onPressed: e.file == null ? null : () => shareImage(context, e.file!, c),
             )
           else ...[
             _BarButton(

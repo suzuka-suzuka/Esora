@@ -208,6 +208,10 @@ class AppSettings {
     this.showBatchCount = false,
     this.batchCount = 1,
     this.batchCooldown = 0,
+    this.imageFolder,
+    this.privateCopy = true,
+    this.privateExport = false,
+    this.lockGalleryZoom = false,
     this.filenameTemplateEnabled = false,
     this.filenameTemplate = '{prompt} s-{seed}',
     this.directorTool = 'bg-removal',
@@ -218,6 +222,7 @@ class AppSettings {
     Map<String, Map<String, Object?>>? modelParams,
     Set<String>? galleryFavorites,
     List<String>? galleryFolders,
+    Set<String>? previousImageFolders,
     this.galleryThumbSize = 160,
     this.galleryNewestFirst = true,
   }) : proxyMode = !supportsSystemProxy && proxyMode == ProxyMode.system
@@ -225,6 +230,7 @@ class AppSettings {
            : proxyMode,
        galleryFavorites = galleryFavorites ?? {},
        galleryFolders = galleryFolders ?? [],
+       previousImageFolders = previousImageFolders ?? {},
        maskPrefs = maskPrefs ?? MaskPrefs(),
        modelParams = modelParams ?? {},
        canvasPrefs = canvasPrefs ?? CanvasPrefs(),
@@ -358,6 +364,14 @@ class AppSettings {
   bool filenameTemplateEnabled;
   String filenameTemplate;
 
+  /// 为空时使用系统默认存图目录。
+  String? imageFolder;
+
+  /// 复制和分享默认清理，另存和历史打包保留原有行为。
+  bool privateCopy;
+  bool privateExport;
+  bool lockGalleryZoom;
+
   /// 导演工具页上次选的工具（官网存在 image-tool 里）。
   String directorTool;
 
@@ -382,6 +396,9 @@ class AppSettings {
 
   /// 图库除了存图文件夹，还读这些文件夹（比如从官网下载的图）。
   List<String> galleryFolders;
+
+  /// 旧存图目录仍在图库时，保留其中收藏副本的标记。
+  Set<String> previousImageFolders;
 
   /// 图库缩略图的大小（像素）。
   int galleryThumbSize;
@@ -433,6 +450,10 @@ class AppSettings {
     'showBatchCount': showBatchCount,
     'batchCount': batchCount,
     'batchCooldown': batchCooldown,
+    'imageFolder': ?imageFolder,
+    'privateCopy': privateCopy,
+    'privateExport': privateExport,
+    'lockGalleryZoom': lockGalleryZoom,
     'filenameTemplateEnabled': filenameTemplateEnabled,
     'filenameTemplate': filenameTemplate,
     'directorTool': directorTool,
@@ -443,6 +464,7 @@ class AppSettings {
     'modelParams': modelParams,
     'galleryFavorites': galleryFavorites.toList(),
     'galleryFolders': galleryFolders,
+    'previousImageFolders': previousImageFolders.toList(),
     'galleryThumbSize': galleryThumbSize,
     'galleryNewestFirst': galleryNewestFirst,
   };
@@ -526,6 +548,10 @@ class AppSettings {
       batchCooldown: json['batchCooldown'] is num
           ? (json['batchCooldown'] as num).toDouble().clamp(0, maxBatchCooldown)
           : 0,
+      imageFolder: json['imageFolder'] is String ? json['imageFolder'] as String : null,
+      privateCopy: json['privateCopy'] != false,
+      privateExport: json['privateExport'] == true,
+      lockGalleryZoom: json['lockGalleryZoom'] == true,
       filenameTemplateEnabled: json['filenameTemplateEnabled'] == true,
       filenameTemplate: json['filenameTemplate'] is String
           ? json['filenameTemplate'] as String
@@ -542,6 +568,9 @@ class AppSettings {
           for (final e in m.entries)
             if (e.key is String && e.value is Map)
               e.key as String: (e.value as Map).cast<String, Object?>(),
+      },
+      previousImageFolders: {
+        if (json['previousImageFolders'] case final List list) ...list.whereType<String>(),
       },
       galleryFavorites: {
         if (json['galleryFavorites'] case final List list)

@@ -5,6 +5,7 @@ import 'package:esora/api/nai_client.dart' show AccountInfo;
 import 'package:esora/app/app.dart';
 import 'package:esora/app/palette.dart';
 import 'package:esora/app/shell.dart';
+import 'package:esora/core/android_bridge.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/core/touch.dart';
@@ -15,11 +16,12 @@ import 'package:esora/features/generate/director_page.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
 import 'package:esora/features/generate/history_panel.dart';
+import 'package:esora/features/generate/import_flow.dart';
 import 'package:esora/features/generate/mobile_layout.dart';
 import 'package:esora/features/generate/touch_preview.dart';
 import 'package:esora/features/generate/widgets.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
-import 'package:flutter/services.dart' show SystemChrome;
+import 'package:flutter/services.dart' show MethodChannel, MethodCall, SystemChrome;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -421,6 +423,110 @@ void main() {
     expect(c.params.characters.single.x, lessThan(0.4));
     await tap(t, find.text('完成'));
     expect(bar.hitTestable(), findsOneWidget);
+    await finish(t);
+  });
+
+  testWidgets('安卓启动与热分享依次消费，任务期间只启停一次服务并暂存分享', (t) async {
+    const channel = MethodChannel('esora/android');
+    final messenger = t.binding.defaultBinaryMessenger;
+    final service = <bool>[];
+    final bytes = (await t.runAsync(() => solidPng(18, 32)))!;
+    final copies = <File>[];
+    var queued = true;
+    AndroidBridge.debugSessionCache = temp;
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      AndroidBridge.debugSessionCache = null;
+    });
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'generationService') {
+        service.add(call.arguments != null);
+        return true;
+      }
+      if (call.method == 'takeSharedPhotos' && queued) {
+        queued = false;
+        final copy = File('${call.arguments}/shared.png')..writeAsBytesSync(bytes);
+        copies.add(copy);
+        return [copy.path];
+      }
+      return null;
+    });
+    await start(t);
+    await settle(t);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(copies.single.existsSync(), isTrue);
+    await back(t);
+    await settle(t);
+    expect(copies.single.existsSync(), isFalse);
+    c.task = GenerationTask.generate;
+    c.settingsChanged();
+    c.settingsChanged();
+    await t.pump();
+    queued = true;
+    await messenger.handlePlatformMessage(
+      'esora/android',
+      channel.codec.encodeMethodCall(const MethodCall('imagesShared')),
+      (_) {},
+    );
+    await t.pump();
+    expect(service, [true]);
+    expect(copies, hasLength(1));
+    c.task = null;
+    c.settingsChanged();
+    await settle(t);
+    expect(service, [true, false]);
+    expect(copies, hasLength(2));
+    expect(find.byType(Dialog), findsOneWidget);
+    await back(t);
+    await settle(t);
+    expect(copies.last.existsSync(), isFalse);
+    await finish(t);
+  });
+
+  testWidgets('全屏切图可以保持变换，解锁后到下一张才复位', (t) async {
+    await start(t);
+    await fillHistory(t);
+    c.select(c.history.first);
+    await t.pumpAndSettle();
+    await tap(t, find.byType(TouchPreview));
+    final zoom = find.descendant(
+      of: find.byType(ImageZoom),
+      matching: find.byType(InteractiveViewer),
+    );
+    final before = t.state(zoom);
+    await tap(t, find.byTooltip('切图时保持缩放和位置'));
+    expect(c.settings.lockGalleryZoom, isTrue);
+    await tap(t, find.byTooltip('下一张'));
+    expect(c.selected, same(c.history[1]));
+    expect(t.state(zoom), same(before));
+    await tap(t, find.byTooltip('切图时重置缩放和位置'));
+    expect(t.state(zoom), same(before));
+    await tap(t, find.byTooltip('上一张'));
+    expect(t.state(zoom), isNot(same(before)));
+    await back(t);
+    await finish(t);
+  });
+
+  testWidgets('分享单图先选用途，多图在已有参考时也要选择，取消不改变草稿', (t) async {
+    await start(t);
+    final bytes = (await t.runAsync(() => solidPng(24, 32)))!;
+    final file = File('${temp.path}/shared.png')..writeAsBytesSync(bytes);
+    final context = t.element(find.byType(GeneratePage));
+    final single = importSharedPhotos(context, c, [file.path]);
+    await settle(t);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(Dialog), findsOneWidget);
+    await tap(t, find.widgetWithText(OutlinedButton, '精准参考'));
+    await settle(t);
+    await single;
+    expect(c.preciseRefs.single.image, bytes);
+    final multiple = importSharedPhotos(context, c, [file.path, file.path]);
+    await settle(t);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await back(t);
+    await multiple;
+    expect(c.preciseRefs, hasLength(1));
+    expect(c.vibes, isEmpty);
     await finish(t);
   });
 

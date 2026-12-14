@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -7,6 +11,7 @@ import '../../app/app_menu.dart';
 import '../../app/palette.dart';
 import '../../app/phone_layout.dart';
 import '../../app/version.dart';
+import '../../core/android_bridge.dart';
 import '../../core/error_log.dart';
 import '../../core/filename_template.dart';
 import '../../core/image_store.dart';
@@ -57,6 +62,7 @@ class SettingsPage extends StatefulWidget {
     this.clientFactory = defaultClientFactory,
     this.back,
     this.onCheckUpdates,
+    this.onImageFolderChanged,
     this.onLanguageChanged,
   });
 
@@ -64,6 +70,7 @@ class SettingsPage extends StatefulWidget {
   final ImageStore imageStore;
   final VoidCallback onChanged;
   final VoidCallback? onCheckUpdates;
+  final Future<void> Function(Directory)? onImageFolderChanged;
   final VoidCallback? onLanguageChanged;
 
   /// 外壳把返回键先交给这一页（手机上从某一类回到分类列表）。
@@ -133,6 +140,32 @@ class _SettingsPageState extends State<SettingsPage> {
   void _set(VoidCallback change) {
     setState(change);
     widget.onChanged();
+  }
+
+  bool _changingFolder = false;
+
+  Future<void> _changeFolder({bool reset = false}) async {
+    if (_changingFolder) return;
+    setState(() => _changingFolder = true);
+    final store = widget.imageStore;
+    try {
+      final path = reset
+          ? store.defaultRoot.path
+          : Platform.isAndroid
+          ? await AndroidBridge.chooseImageFolder()
+          : await getDirectoryPath(initialDirectory: store.root.path);
+      if (!mounted || path == null) return;
+      await widget.onImageFolderChanged!(Directory(path));
+    } on Exception catch (e) {
+      if (mounted) {
+        final message = e is PlatformException && e.code == 'invalid_folder'
+            ? tr.androidFolders
+            : tr.folderWriteFailed;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _changingFolder = false);
+    }
   }
 
   void _applyConnection([ProxyMode? mode]) {
@@ -349,12 +382,44 @@ class _SettingsPageState extends State<SettingsPage> {
       _SettingRow(
         title: tr.saveFolder,
         subtitle: widget.imageStore.root.path,
-        trailing: canOpenFolders
-            ? OutlinedButton(
+        trailing: Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            if (canOpenFolders)
+              OutlinedButton(
                 onPressed: () => openFolder(widget.imageStore.root),
                 child: Text(tr.open),
-              )
-            : const SizedBox.shrink(),
+              ),
+            if (widget.onImageFolderChanged != null) ...[
+              OutlinedButton(
+                onPressed: _changingFolder ? null : () => _changeFolder(),
+                child: Text(tr.changeFolder),
+              ),
+              if (_s.imageFolder != null)
+                TextButton(
+                  onPressed: _changingFolder ? null : () => _changeFolder(reset: true),
+                  child: Text(tr.defaultFolder),
+                ),
+            ],
+          ],
+        ),
+      ),
+      if (widget.onImageFolderChanged != null) ...[
+        HintText(tr.folderChangeHint),
+        if (Platform.isAndroid) HintText(tr.androidFolders),
+      ],
+      _SwitchRow(
+        title: tr.privateCopy,
+        subtitle: tr.privateCopyHint,
+        value: _s.privateCopy,
+        onChanged: (v) => _set(() => _s.privateCopy = v),
+      ),
+      _SwitchRow(
+        title: tr.privateExport,
+        subtitle: tr.privateExportHint,
+        value: _s.privateExport,
+        onChanged: (v) => _set(() => _s.privateExport = v),
       ),
       _FilenameTemplateSetting(settings: _s, onChanged: () => _set(() {})),
       _SettingRow(
@@ -736,7 +801,8 @@ class _SettingRow extends StatelessWidget {
         builder: (context, constraints) {
           final stack =
               trailing is! Switch &&
-              (constraints.maxWidth < 450 || MediaQuery.textScalerOf(context).scale(14) > 17);
+              (constraints.maxWidth < (trailing is Wrap ? 560 : 450) ||
+                  MediaQuery.textScalerOf(context).scale(14) > 17);
           final labels = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

@@ -36,6 +36,14 @@ Drop or paste an image on Windows, or choose one from your phone's gallery, to i
 
 Esora saves the original PNG returned by the service, including embedded generation parameters. On Windows, images are grouped by date under `Documents\Esora\images\`. Settings, history and logs are under `%APPDATA%\Esora\Esora\`. On Android, generated images go to `Pictures/Esora/` and exported files go to Downloads. Access to photos may be needed to find images from a previous installation.
 
+Use **Settings → Images and files** to change where new images and favorites go. On Android, choose a subfolder of `Pictures` or `DCIM` in internal storage. Older files stay in place and remain in the gallery.
+
+Copy and Share use a static PNG without metadata or NovelAI generation data in the alpha channel by default. Save As and history ZIPs have a separate option, off by default. The gallery can also save a clean copy. Originals, Vibe files and reference packs keep their data. Sharing originals outside Esora bypasses these settings.
+
+Android can receive one image for import or multiple images as references (up to 16 images and 128 MiB per share). When viewing multiple images in the gallery or mobile fullscreen history, use the lock button to keep zoom and position between images.
+
+Android runs a foreground service during generation and batches. If a request is interrupted, check your balance before trying again. Esora does not automatically resubmit generation requests.
+
 Keys and proxy credentials are encrypted using Windows DPAPI or Android Keystore. If system encryption fails, the app can fall back to plain text. Keep the settings file private. Review `errors.log` before sharing it via **Settings → About → Error log**.
 
 ## Updates

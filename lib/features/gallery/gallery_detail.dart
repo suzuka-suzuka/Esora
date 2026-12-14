@@ -266,7 +266,7 @@ class _ItemDetail extends StatelessWidget {
           children: [
             if (canShareFiles)
               TextButton.icon(
-                onPressed: () => shareFile(item.path),
+                onPressed: () => shareImage(context, File(item.path), controller),
                 icon: const Icon(Icons.share_outlined, size: 18),
                 label: Text(context.l10n.share),
               )
@@ -276,6 +276,11 @@ class _ItemDetail extends StatelessWidget {
                 icon: const Icon(Icons.folder_open_outlined, size: 18),
                 label: Text(context.l10n.revealInFolder),
               ),
+            TextButton.icon(
+              onPressed: () => saveCleanImage(context, item.path),
+              icon: const Icon(Icons.privacy_tip_outlined, size: 18),
+              label: Text(context.l10n.saveCleanCopy),
+            ),
             TextButton.icon(
               onPressed: () => deleteFromGallery(context, gallery, controller, [item]),
               style: TextButton.styleFrom(foregroundColor: Palette.danger),

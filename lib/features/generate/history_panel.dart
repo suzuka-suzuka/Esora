@@ -80,6 +80,8 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
     if (context.mounted) {
       showMessage(context, Platform.isAndroid ? tr.savedToDownloads : tr.imagesDownloaded);
     }
+  } on FormatException {
+    if (context.mounted) showMessage(context, tr.cleanCopyFailed);
   } on FileSystemException catch (e) {
     if (context.mounted) showMessage(context, tr.saveFailed(e.message));
   }

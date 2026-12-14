@@ -1097,10 +1097,7 @@ class _InputPanel extends StatelessWidget {
           _PanelButton(
             icon: Icons.copy_outlined,
             tooltip: context.l10n.copyToClipboard,
-            onPressed: () async {
-              await Pasteboard.writeImage(input.bytes);
-              if (context.mounted) showMessage(context, context.l10n.imageCopied);
-            },
+            onPressed: () => copyImage(context, c, () async => input.bytes),
           ),
           _PanelButton(
             icon: Icons.zoom_out_map,
@@ -1154,7 +1151,7 @@ class _OutputPanel extends StatelessWidget {
           _PanelButton(
             icon: Icons.copy_outlined,
             tooltip: context.l10n.copyToClipboard,
-            onPressed: () => copyImage(context, e),
+            onPressed: () => copyImage(context, c, e.readBytes),
           ),
           _PanelButton(
             icon: Icons.download_outlined,

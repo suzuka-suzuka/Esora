@@ -30,7 +30,7 @@ Future<void> main() async {
     settingsStore = await SettingsStore.open();
     settings = await settingsStore.load();
     errorLog.secrets = () => [settings.apiKey, ?_proxyPassword(settings.proxyAddress)];
-    imageStore = await ImageStore.open();
+    imageStore = await ImageStore.open(customPath: settings.imageFolder);
     vibeCache = await VibeCache.open();
     vibeStore = await VibeStore.open();
     historyStore = await HistoryStore.open();

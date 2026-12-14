@@ -8,6 +8,7 @@ import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import '../generate/generate_controller.dart';
 import '../generate/widgets.dart';
+import '../generate/touch_preview.dart';
 import 'gallery_controller.dart';
 import 'gallery_detail.dart';
 
@@ -132,6 +133,11 @@ class _GalleryViewerState extends State<GalleryViewer> {
                               if (index >= 0)
                                 HintText('${index + 1} / ${list.length}', color: Palette.faint),
                               const SizedBox(width: 8),
+                              if (list.length > 1)
+                                ZoomLockButton(
+                                  controller: widget.controller,
+                                  onChanged: () => setState(() {}),
+                                ),
                               FlatIconButton(
                                 icon: Icons.info_outline,
                                 tooltip: withShortcut(
@@ -149,10 +155,9 @@ class _GalleryViewerState extends State<GalleryViewer> {
                           child: Stack(
                             children: [
                               Positioned.fill(
-                                child: InteractiveViewer(
-                                  key: ValueKey(item.path),
-                                  minScale: 0.5,
-                                  maxScale: 16,
+                                child: ImageZoom(
+                                  imageId: item.path,
+                                  locked: widget.controller.settings.lockGalleryZoom,
                                   child: Center(
                                     child: Image.file(
                                       File(item.path),

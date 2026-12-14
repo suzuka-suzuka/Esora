@@ -210,6 +210,40 @@ void main() {
 
     List<String> names(Iterable<GalleryItem> items) => [for (final i in items) i.name];
 
+    test('切换存图目录保留旧图库和收藏，恢复默认后也不移动文件', () async {
+      final original = g.visible.first;
+      expect(await g.toggleFavorite([original]), 0);
+      final target = Directory('${temp.path}$_sep新目录');
+      await g.changeImageFolder(target);
+      await g.refresh();
+      expect(g.favoriteCount, 1);
+      expect(g.total, 4);
+      expect(settings.galleryFolders, [root]);
+      expect(settings.imageFolder, target.path);
+      final restored = AppSettings.fromJson(settings.toJson());
+      expect(restored.previousImageFolders, {root});
+      final images = ImageStore(Directory(root), customPath: restored.imageFolder);
+      final saved = await images.save(await solidPng(5, 9), seed: 23);
+      expect(saved.parent.parent.path, target.path);
+      await g.changeImageFolder(g.imageStore.defaultRoot);
+      await g.refresh();
+      expect(settings.imageFolder, isNull);
+      expect(settings.galleryFolders, [target.path]);
+      expect(g.favoriteCount, 1);
+      expect(g.total, 5);
+      expect(await saved.exists(), isTrue);
+      expect(await File(original.path).exists(), isTrue);
+    });
+
+    test('存图目录不可用时保留当前目录和图库设置', () async {
+      final path = g.visible.first.path;
+      await expectLater(g.changeImageFolder(Directory(path)), throwsA(isA<FileSystemException>()));
+      expect(g.imageStore.root.path, root);
+      expect(settings.imageFolder, isNull);
+      expect(settings.galleryFolders, isEmpty);
+      expect(g.total, 4);
+    });
+
     test('按天分组，最新的在前；可以倒过来', () {
       expect(g.total, 4);
       expect(names(g.visible), ['d.png', 'c.png', 'b.png', 'a.png']);

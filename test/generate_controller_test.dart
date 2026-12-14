@@ -127,6 +127,104 @@ void main() {
     await finish(c);
   });
 
+  test('后台连接中断只发一次生成，停止后续批次，回到前台重新查询余额', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    var sent = 0, queries = 0;
+    final c = make(
+      MockClient((request) async {
+        if (request.url.path == '/user/subscription') {
+          queries++;
+          return _account();
+        }
+        sent++;
+        started.complete();
+        await release.future;
+        throw const SocketException('Software caused connection abort');
+      }),
+    );
+    c.settings.batchCount = 3;
+    final pending = c.generateBatches();
+    await started.future;
+    expect(c.hasTransfers, isTrue);
+    c.enterBackground();
+    release.complete();
+    await pending;
+    expect(c.hasTransfers, isFalse);
+    expect(c.error, contains('未自动重试'));
+    await c.resumeConnections();
+    await c.resumeConnections();
+    expect(sent, 1);
+    expect(queries, inInclusiveRange(1, 2));
+    expect(c.account?.anlas, 500);
+    expect(c.error, contains('未自动重试'));
+    await finish(c);
+  });
+
+  test('切到后台再返回不关闭正在生成的请求，结果只保存一次', () async {
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    var sent = 0;
+    final c = make(
+      MockClient((request) async {
+        if (request.url.path == '/user/subscription') return _account();
+        sent++;
+        started.complete();
+        return response.future;
+      }),
+    );
+    final pending = c.generate();
+    await started.future;
+    c.enterBackground();
+    await c.resumeConnections();
+    expect(c.hasTransfers, isTrue);
+    response.complete(
+      http.Response.bytes(_redPng(16, 16), 200, headers: {'content-type': 'image/png'}),
+    );
+    await pending;
+    expect(sent, 1);
+    expect(c.error, isNull);
+    expect(c.history.single.file!.existsSync(), isTrue);
+    await finish(c);
+  });
+
+  test('回到前台时只读余额查询断线可以恢复，一次失败后再查一次', () async {
+    var queries = 0;
+    final c = make(
+      MockClient((request) async {
+        expect(request.url.path, '/user/subscription');
+        if (++queries == 1) throw http.ClientException('Software caused connection abort');
+        return _account();
+      }),
+    );
+    c.enterBackground();
+    await c.resumeConnections();
+    expect(queries, 2);
+    expect(c.account?.anlas, 500);
+    await finish(c);
+  });
+
+  test('隐私 ZIP 移除图片参数和文件名中的提示词，原图不变', () async {
+    final c = make(MockClient((_) async => _account()));
+    c.settings
+      ..privateExport = true
+      ..filenameTemplateEnabled = true;
+    final png = _redPng(20, 22);
+    final e = HistoryEntry(
+      params: GenerationParams(prompt: 'secret'),
+      seed: 44444,
+      batchSize: 1,
+      bytes: png,
+    );
+    final archive = ZipDecoder().decodeBytes((await c.zipEntries([e, e])).single);
+    expect(archive.files.map((f) => f.name), ['Esora-image-1.png', 'Esora-image-2.png']);
+    for (final file in archive.files) {
+      expect(readPngText(file.content), isEmpty);
+    }
+    expect(readPngText(png), contains('Comment'));
+    await finish(c);
+  });
+
   test('服务器报错：显示中文错误，不进历史', () async {
     final c = make(
       MockClient((request) async {

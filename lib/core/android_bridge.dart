@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -9,6 +10,12 @@ import 'package:path_provider/path_provider.dart';
 abstract final class AndroidBridge {
   static const _channel = MethodChannel('esora/android');
 
+  /// 桌面测试可以用临时目录和模拟通道运行 Android 的前后台与分享流程。
+  @visibleForTesting
+  static Directory? debugSessionCache;
+
+  static bool get supportsSession => Platform.isAndroid || debugSessionCache != null;
+
   /// 用 Android Keystore 里的密钥加密（AES-GCM），失败时返回 null。
   static Future<String?> seal(String plain) => _call<String>('seal', plain);
 
@@ -17,6 +24,8 @@ abstract final class AndroidBridge {
 
   /// 系统相册的 Pictures 文件夹，一般是 `/storage/emulated/0/Pictures`。
   static Future<String?> picturesDir() => _call<String>('picturesDir');
+
+  static Future<String?> chooseImageFolder() => _channel.invokeMethod<String>('chooseImageFolder');
 
   /// 系统的「下载」文件夹。
   static Future<String?> downloadsDir() => _call<String>('downloadsDir');
@@ -56,6 +65,41 @@ abstract final class AndroidBridge {
       }
     }
   }
+
+  /// 冷启动的分享由首帧主动读取，已启动时由 onNewIntent 通知。
+  static void listenForShares(void Function()? onShared) {
+    _channel.setMethodCallHandler(
+      onShared == null
+          ? null
+          : (call) async {
+              if (call.method == 'imagesShared') onShared();
+            },
+    );
+  }
+
+  static Future<bool> withSharedPhotos(Future<void> Function(List<String>) use) async {
+    final cache = debugSessionCache ?? await getTemporaryDirectory();
+    final dir = await cache.createTemp('esora-incoming-');
+    try {
+      final paths = await _channel.invokeListMethod<String>('takeSharedPhotos', dir.path);
+      if (paths == null || paths.isEmpty) return false;
+      await use(paths);
+      return true;
+    } finally {
+      try {
+        await dir.delete(recursive: true);
+      } on FileSystemException {
+        // 缓存可能已被系统收回。
+      }
+    }
+  }
+
+  static Future<bool> generationService({String? title, String? text}) async =>
+      await _call<bool>(
+        'generationService',
+        title == null ? null : {'title': title, 'text': text},
+      ) ??
+      false;
 
   /// 移到系统回收站（相册里能还原 30 天），系统会先让用户确认。返回没移走的文件。
   static Future<List<String>> trash(List<String> paths) async {

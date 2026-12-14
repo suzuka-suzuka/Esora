@@ -285,8 +285,14 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
       '${imageStore.root.path}${Platform.pathSeparator}$favoritesFolderName';
 
   /// 在收藏文件夹里（是收藏的那一份）。
-  bool isFavoriteCopy(GalleryItem item) =>
-      galleryPathKey(item.path).startsWith(galleryPathKey(favoritesPath) + Platform.pathSeparator);
+  bool isFavoriteCopy(GalleryItem item) {
+    final key = galleryPathKey(item.path);
+    final sep = Platform.pathSeparator;
+    if (key.startsWith(galleryPathKey(favoritesPath) + sep)) return true;
+    return settings.previousImageFolders.any(
+      (path) => key.startsWith('${galleryPathKey(path)}$sep$favoritesFolderName$sep'),
+    );
+  }
 
   static String _sameImage(GalleryItem i) => '${i.size}|${i.modified}';
 
@@ -394,7 +400,8 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
     var rest = copies;
     if (!hasOriginal) {
       final keep = copies.contains(item) ? item : copies.first;
-      final moved = await File(keep.path).rename(_freePath(imageStore.root.path, keep.name));
+      final moved = await File(keep.path)
+          .rename(_freePath(File(keep.path).parent.parent.path, keep.name));
       _replace(keep, keep.withPath(moved.path));
       rest = [
         for (final c in copies)
@@ -468,6 +475,25 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
 
   // ---- 文件夹 ----
 
+  /// 新图和新收藏写到新位置，旧文件留在原处。如果之前在看某个目录，切回全部。
+  Future<void> changeImageFolder(Directory target) async {
+    final old = imageStore.root.path;
+    final key = galleryPathKey(target.path);
+    if (key == galleryPathKey(old)) return;
+    await imageStore.changeRoot(target);
+    if (_disposed) return;
+    settings.imageFolder = key == galleryPathKey(imageStore.defaultRoot.path) ? null : target.path;
+    settings.galleryFolders.removeWhere((f) => galleryPathKey(f) == key);
+    settings.previousImageFolders.removeWhere((f) => galleryPathKey(f) == key);
+    settings.galleryFolders.add(old);
+    settings.previousImageFolders.add(old);
+    _shownCache = null;
+    _favoriteKeys = null;
+    if (_scope.kind == ScopeKind.folder) scope = const GalleryScope.all();
+    onSettingsChanged?.call();
+    unawaited(refresh());
+  }
+
   /// 加一个文件夹。已经在读的（或者是存图文件夹）返回 false。
   bool addFolder(String path) {
     final key = galleryPathKey(path);
@@ -481,6 +507,7 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
   void removeFolder(String path) {
     final key = galleryPathKey(path);
     settings.galleryFolders.removeWhere((f) => galleryPathKey(f) == key);
+    settings.previousImageFolders.removeWhere((f) => galleryPathKey(f) == key);
     if (_scope.kind == ScopeKind.folder && galleryPathKey(_scope.folder!) == key) {
       _scope = const GalleryScope.all();
     }

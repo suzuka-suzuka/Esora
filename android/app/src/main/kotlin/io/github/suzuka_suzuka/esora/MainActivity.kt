@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -39,6 +40,16 @@ class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
+    private lateinit var channel: MethodChannel
+    private var folderResult: MethodChannel.Result? = null
+    private val incoming = ArrayDeque<List<Uri>>()
+    private var restored = false
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        restored = savedInstanceState != null
+        super.onCreate(savedInstanceState)
+    }
+
     private var permissionResult: MethodChannel.Result? = null
     private data class PhotoRequest(
         val result: MethodChannel.Result,
@@ -51,32 +62,47 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "esora/android")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "seal" -> background(result) { seal(call.arguments as String) }
-                    "open" -> background(result) { open(call.arguments as String) }
-                    "picturesDir" -> result.success(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
-                    )
-                    "downloadsDir" -> result.success(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
-                    )
-                    "scanFiles" -> scan(call.arguments as List<String>) { result.success(null) }
-                    "hasPhotoAccess" -> result.success(hasPhotoAccess())
-                    "pickPhotos" -> pickPhotos(PhotoRequest(
-                        result, File(call.argument<String>("directory")!!), call.argument<Boolean>("multiple") == true,
-                    ))
-                    "requestPhotoAccess" -> requestPhotoAccess(result)
-                    "trash" -> trash(call.arguments as List<String>, result)
-                    "share" -> share(call.arguments as String, result)
-                    "installUpdate" -> installUpdate(call.arguments as String, result)
-                    "openReleases" -> result.success(runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String)))
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "esora/android")
+        if (!restored) receiveShare(intent)
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "chooseImageFolder" -> chooseImageFolder(result)
+                "takeSharedPhotos" -> takeSharedPhotos(call.arguments as String, result)
+                "generationService" -> {
+                    val service = Intent(this, GenerationService::class.java)
+                    result.success(runCatching {
+                        if (call.arguments == null) {
+                            stopService(service)
+                        } else {
+                            service.putExtra("title", call.argument<String>("title"))
+                            service.putExtra("text", call.argument<String>("text"))
+                            startForegroundService(service)
+                        }
                     }.isSuccess)
-                    else -> result.notImplemented()
                 }
+                "seal" -> background(result) { seal(call.arguments as String) }
+                "open" -> background(result) { open(call.arguments as String) }
+                "picturesDir" -> result.success(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
+                )
+                "downloadsDir" -> result.success(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
+                )
+                "scanFiles" -> scan(call.arguments as List<String>) { result.success(null) }
+                "hasPhotoAccess" -> result.success(hasPhotoAccess())
+                "pickPhotos" -> pickPhotos(PhotoRequest(
+                    result, File(call.argument<String>("directory")!!), call.argument<Boolean>("multiple") == true,
+                ))
+                "requestPhotoAccess" -> requestPhotoAccess(result)
+                "trash" -> trash(call.arguments as List<String>, result)
+                "share" -> share(call.arguments as String, result)
+                "installUpdate" -> installUpdate(call.arguments as String, result)
+                "openReleases" -> result.success(runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String)))
+                }.isSuccess)
+                else -> result.notImplemented()
             }
+        }
     }
 
     private fun background(result: MethodChannel.Result, work: () -> Any?) {
@@ -164,6 +190,112 @@ class MainActivity : FlutterActivity() {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
         return String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (receiveShare(intent)) channel.invokeMethod("imagesShared", null)
+    }
+
+    override fun onDestroy() {
+        stopService(Intent(this, GenerationService::class.java))
+        io.shutdown()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun receiveShare(intent: Intent): Boolean {
+        if (intent.type?.startsWith("image/") != true ||
+            intent.action !in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        val uris = runCatching {
+            val images = linkedSetOf<Uri>()
+            if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { images.addAll(it) }
+            } else {
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { images.add(it) }
+            }
+            intent.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { images.add(it) }
+            }
+            require(images.size in 1..16 && images.all { it.scheme == "content" })
+            images.toList()
+        }.getOrElse { emptyList() }
+        incoming.addLast(uris)
+        return true
+    }
+
+    // Keep URI grants native. Only copy into a fresh Flutter-owned cache directory.
+    private fun takeSharedPhotos(directory: String, result: MethodChannel.Result) {
+        val uris = incoming.removeFirstOrNull() ?: return result.success(null)
+        io.execute {
+            try {
+                require(uris.isNotEmpty())
+                var remaining = 128L * 1024 * 1024
+                val paths = uris.mapIndexed { index, uri ->
+                    val ext = when (contentResolver.getType(uri)) {
+                        "image/jpeg" -> "jpg"
+                        "image/webp" -> "webp"
+                        "image/gif" -> "gif"
+                        else -> "png"
+                    }
+                    val file = File(directory, "shared-$index.$ext")
+                    checkNotNull(contentResolver.openInputStream(uri)).use { input ->
+                        file.outputStream().use { output ->
+                            val buffer = ByteArray(65536)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                remaining -= n
+                                require(remaining >= 0)
+                                output.write(buffer, 0, n)
+                            }
+                        }
+                    }
+                    require(file.length() > 0)
+                    file.absolutePath
+                }
+                main.post { result.success(paths) }
+            } catch (_: Exception) {
+                main.post { result.error("photo_read", null, null) }
+            }
+        }
+    }
+
+    private fun chooseImageFolder(result: MethodChannel.Result) {
+        if (folderResult != null) return result.error("busy", null, null)
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents", "primary:Pictures"
+            ))
+        }
+        folderResult = result
+        try {
+            startActivityForResult(picker, REQUEST_FOLDER)
+        } catch (_: Exception) {
+            folderResult = null
+            result.error("unavailable", null, null)
+        }
+    }
+
+    // The gallery and file history need filesystem paths, not arbitrary document providers.
+    private fun finishFolderPick(code: Int, uri: Uri?) {
+        val result = folderResult ?: return
+        folderResult = null
+        if (code != Activity.RESULT_OK || uri == null) return result.success(null)
+        val path = runCatching {
+            require(uri.authority == "com.android.externalstorage.documents")
+            val id = DocumentsContract.getTreeDocumentId(uri)
+            require(id.startsWith("primary:"))
+            val parts = id.substringAfter(':').split('/')
+            require(parts.size > 1 && parts.first() in listOf("Pictures", "DCIM"))
+            require(parts.none { it.isBlank() || it == "." || it == ".." })
+            val base = Environment.getExternalStoragePublicDirectory(parts.first()).canonicalFile
+            val folder = File(base, parts.drop(1).joinToString("/")).canonicalFile
+            require(folder.path.startsWith(base.path + "/"))
+            folder.path
+        }.getOrNull()
+        if (path == null) result.error("invalid_folder", null, null) else result.success(path)
     }
 
     // ---- Media ----
@@ -327,6 +459,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_FOLDER) return finishFolderPick(resultCode, data?.data)
         if (requestCode == REQUEST_PICK_PHOTOS) return finishPhotoPick(resultCode, data)
         if (requestCode != REQUEST_TRASH) return
         val result = trashResult ?: return
@@ -353,8 +486,9 @@ class MainActivity : FlutterActivity() {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, null))
-            result.success(true)
+            result.success(runCatching {
+                startActivity(Intent.createChooser(intent, null))
+            }.isSuccess)
         }
         val private = path.startsWith(filesDir.parent ?: filesDir.path) || path.startsWith(cacheDir.path)
         if (private) {
@@ -368,5 +502,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_PHOTOS = 0xE501
         private const val REQUEST_TRASH = 0xE502
         private const val REQUEST_PICK_PHOTOS = 0xE503
+        private const val REQUEST_FOLDER = 0xE504
     }
 }

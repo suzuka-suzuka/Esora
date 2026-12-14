@@ -23,6 +23,7 @@ import '../../core/local_image.dart';
 import '../../core/mask_grid.dart';
 import '../../core/pixel_snap.dart';
 import '../../core/png_metadata.dart';
+import '../../core/private_image.dart';
 import '../../core/settings.dart';
 import '../../core/token_counter.dart';
 import '../../core/vibe_cache.dart';
@@ -353,6 +354,32 @@ class GenerateController extends ChangeNotifier {
   AccountInfo? account;
   bool keyRejected = false;
   int _accountRevision = 0;
+  int _backgroundRevision = 0;
+  bool _background = false;
+
+  bool get hasTransfers => busy || runningBatches || encodingVibes.isNotEmpty;
+
+  void enterBackground() {
+    _background = true;
+    _backgroundRevision++;
+    _accountRevision++;
+    unawaited(flush());
+  }
+
+  /// Android 切网或休眠后重建补全连接。绘图和编码请求独立，新建连接不会中断它们。
+  Future<void> resumeConnections() async {
+    if (!_background || _disposed) return;
+    _background = false;
+    _tagClient?.close();
+    _tagClient = null;
+    _lastTagRequest = null;
+    if (!busy && encodingVibes.isEmpty) await refreshAccount(recover: true);
+  }
+
+  String _taskError(NaiException e, int revision) =>
+      e.interrupted && (_background || revision != _backgroundRevision)
+      ? tr.backgroundInterrupted
+      : e.message;
 
   /// 生成按钮上面「Opus 免费生成剩余」显示的百分比：Opus 订阅有效、接口给了额度、
   /// 设置里没关掉时才有，否则为空（不显示那条）。
@@ -1017,6 +1044,7 @@ class GenerateController extends ChangeNotifier {
       return;
     }
     final model = params.wireModel;
+    final revision = _backgroundRevision;
     encodingVibes.add(v);
     notifyListeners();
     final client = clientFactory(settings);
@@ -1024,7 +1052,7 @@ class GenerateController extends ChangeNotifier {
       await _encodingFor(client, v, model);
       error = null;
     } on NaiException catch (e) {
-      error = e.message;
+      error = _taskError(e, revision);
     } finally {
       client.close();
       encodingVibes.remove(v);
@@ -1377,18 +1405,22 @@ class GenerateController extends ChangeNotifier {
   /// 把几张图打成 zip，和官网一样每个包最多 250 张。返回每个包的内容。
   Future<List<Uint8List>> zipEntries(List<HistoryEntry> entries) async {
     final out = <Uint8List>[];
+    final clean = settings.privateExport;
     for (var start = 0; start < entries.length; start += 250) {
       final archive = Archive();
       final names = <String, int>{};
       for (final e in entries.skip(start).take(250)) {
         final Uint8List bytes;
         try {
-          bytes = await e.readBytes();
+          final original = await e.readBytes();
+          bytes = clean ? await privateImage(original) : original;
         } on FileSystemException {
           continue;
         }
         final ext = imageExtension(bytes);
-        var name = settings.filenameTemplateEnabled
+        var name = clean
+            ? 'Esora-image-${start + archive.length + 1}.png'
+            : settings.filenameTemplateEnabled
             ? '${downloadName(e)}.$ext'
             : e.file?.uri.pathSegments.last ?? '${e.seed}.$ext';
         final n = names[name] = (names[name] ?? 0) + 1;
@@ -2371,6 +2403,7 @@ class GenerateController extends ChangeNotifier {
 
   /// 跑一个要连服务器的操作：管忙碌状态、错误、关连接，结束后刷新余额。
   Future<void> _run(GenerationTask current, Future<void> Function(NaiClient client) body) async {
+    final revision = _backgroundRevision;
     task = current;
     error = null;
     preview = null;
@@ -2384,7 +2417,7 @@ class GenerateController extends ChangeNotifier {
       client = clientFactory(settings);
       await body(client);
     } on NaiException catch (e) {
-      error = e.message;
+      error = _taskError(e, revision);
     } finally {
       client?.close();
       task = null;
@@ -2392,7 +2425,7 @@ class GenerateController extends ChangeNotifier {
       _clearPending();
       if (!_disposed) notifyListeners();
     }
-    unawaited(refreshAccount());
+    unawaited(refreshAccount(recover: revision != _backgroundRevision));
   }
 
   /// 存图、放进历史栏最前面并选中第一张。
@@ -2600,10 +2633,11 @@ class GenerateController extends ChangeNotifier {
   }
 
   /// 查余额。查不到不影响生成，只是不显示点数。
-  Future<void> refreshAccount() async {
+  Future<void> refreshAccount({bool recover = false}) async {
     final revision = ++_accountRevision;
     AccountInfo? info;
     var rejected = false;
+    if ((_background && !runningBatches) || _disposed) return;
     if (settings.isConnectionSet) {
       NaiClient? client;
       try {
@@ -2611,6 +2645,12 @@ class GenerateController extends ChangeNotifier {
         info = await client.account();
       } on NaiException catch (e) {
         rejected = e.statusCode == 401 || e.statusCode == 403;
+        // 回到前台时网络可能还在恢复，只重试一次只读的账户查询。
+        if (recover && e.interrupted) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          if (!_disposed && revision == _accountRevision) await refreshAccount();
+          return;
+        }
       } finally {
         client?.close();
       }

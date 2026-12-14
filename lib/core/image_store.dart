@@ -7,19 +7,39 @@ import 'android_bridge.dart';
 
 /// 把生成的图片原样存进按日期分的文件夹，不重新编码，图里的生成参数会保留。
 class ImageStore {
-  ImageStore(this.root);
+  ImageStore(this.defaultRoot, {String? customPath}) {
+    _root = customPath != null && Directory(customPath).isAbsolute
+        ? Directory(customPath)
+        : defaultRoot;
+  }
 
-  final Directory root;
+  final Directory defaultRoot;
+  late Directory _root;
+  Directory get root => _root;
+
+  /// 先验证新位置能实际创建文件，取消或校验失败时继续使用原目录。
+  Future<void> changeRoot(Directory target) async {
+    if (!target.isAbsolute) throw FileSystemException('Invalid folder', target.path);
+    await target.create(recursive: true);
+    final probe = File(
+      _join([target.path, 'esora-test-${DateTime.now().microsecondsSinceEpoch}.png']),
+    );
+    await probe.create(exclusive: true);
+    await probe.delete();
+    _root = target;
+  }
 
   /// Windows 上是 `<文档>\Esora\images`；Android 上是系统相册的 `Pictures/Esora`，
   /// 相册里看得到，卸载 Esora 也不会删。
-  static Future<ImageStore> open() async {
+  static Future<ImageStore> open({String? customPath}) async {
     if (Platform.isAndroid) {
       final pictures = await AndroidBridge.picturesDir();
-      if (pictures != null) return ImageStore(Directory(_join([pictures, 'Esora'])));
+      if (pictures != null) {
+        return ImageStore(Directory(_join([pictures, 'Esora'])), customPath: customPath);
+      }
     }
     final docs = await getApplicationDocumentsDirectory();
-    return ImageStore(Directory(_join([docs.path, 'Esora', 'images'])));
+    return ImageStore(Directory(_join([docs.path, 'Esora', 'images'])), customPath: customPath);
   }
 
   /// 存成 `<日期>\<时分秒>_<种子>.png`（给了 [name] 就用它），重名时加序号。

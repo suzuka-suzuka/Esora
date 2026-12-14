@@ -10,7 +10,9 @@ import '../../api/references.dart';
 import '../../app/palette.dart';
 import '../../core/android_bridge.dart';
 import '../../core/image_store.dart';
+import '../../core/image_ops.dart';
 import '../../core/save_location.dart';
+import '../../core/private_image.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'widgets.dart';
@@ -181,8 +183,9 @@ Future<void> _importPrecise(BuildContext context, GenerateController c, List<XFi
 Future<void> handleDroppedFiles(
   BuildContext context,
   GenerateController c,
-  List<XFile> files,
-) async {
+  List<XFile> files, {
+  bool askForTarget = false,
+}) async {
   final usable = [
     for (final f in files)
       if (isImageFile(f.name) || isVibeFile(f.name) || isZipFile(f.name)) f,
@@ -205,10 +208,10 @@ Future<void> handleDroppedFiles(
     await showImageImportDialog(context, c, bytes, filename: file.name);
     return;
   }
-  if (c.vibes.isNotEmpty || usable.any((f) => !isImageFile(f.name))) {
+  if (!askForTarget && (c.vibes.isNotEmpty || usable.any((f) => !isImageFile(f.name)))) {
     return importFilesAsVibes(context, c, usable);
   }
-  if (c.preciseRefs.isNotEmpty) {
+  if (!askForTarget && c.preciseRefs.isNotEmpty) {
     for (final f in usable) {
       if (!await c.addPreciseImage(await f.readAsBytes(), filename: f.name)) return;
     }
@@ -223,6 +226,33 @@ Future<void> handleDroppedFiles(
   for (final f in usable) {
     if (!await c.addPreciseImage(await f.readAsBytes(), filename: f.name)) return;
   }
+}
+
+/// 外部分享总是先让用户选用途，即使生成页已经有参考图也不自动追加。
+Future<void> importSharedPhotos(
+  BuildContext context,
+  GenerateController controller,
+  List<String> paths,
+) async {
+  for (final path in paths) {
+    final bytes = await File(path).readAsBytes();
+    await readImageSize(bytes);
+    if (!context.mounted) return;
+    if (paths.length == 1) {
+      await showImageImportDialog(
+        context,
+        controller,
+        bytes,
+        filename: XFile(path).name,
+        onBaseReady: controller.previewBaseImage,
+      );
+      return;
+    }
+  }
+  if (!context.mounted) return;
+  await handleDroppedFiles(context, controller, [
+    for (final path in paths) XFile(path),
+  ], askForTarget: true);
 }
 
 /// Ctrl+V：剪贴板里的图片或复制的图片文件。
@@ -245,31 +275,75 @@ Future<void> pasteFromClipboard(BuildContext context, GenerateController c) asyn
 
 /// 另存一张图（官网的「下载」；我们生成时已经自动存了一份，这里是另存到别处）。
 Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateController c) async {
-  final bytes = await entry.readBytes();
-  final ext = imageExtension(bytes);
-  // 照官网：默认是「提示词前 80 个字 s-种子」，开了文件名模板时按模板。
-  final name = '${c.downloadName(entry)}.$ext';
-  final path = await chooseSaveLocation(
-    suggestedName: name,
-    acceptedTypeGroups: [
-      XTypeGroup(label: tr.image, extensions: [ext]),
-    ],
+  await _saveImageCopy(
+    context,
+    entry.readBytes,
+    source: entry.file,
+    name: c.settings.privateExport ? null : c.downloadName(entry),
   );
-  if (path == null) return;
+}
+
+Future<void> saveCleanImage(BuildContext context, String path) =>
+    _saveImageCopy(context, File(path).readAsBytes, source: File(path));
+
+Future<void> _saveImageCopy(
+  BuildContext context,
+  Future<Uint8List> Function() read, {
+  required File? source,
+  String? name,
+}) async {
   try {
+    final raw = await read();
+    final bytes = name == null ? await privateImage(raw) : raw;
+    final ext = imageExtension(bytes);
+    final path = await chooseSaveLocation(
+      suggestedName: '${name ?? 'Esora-image'}.$ext',
+      acceptedTypeGroups: [
+        XTypeGroup(label: tr.image, extensions: [ext]),
+      ],
+    );
+    if (path == null) return;
+    if (name == null &&
+        source != null &&
+        await File(path).exists() &&
+        await FileSystemEntity.identical(source.path, path)) {
+      if (context.mounted) showMessage(context, tr.cleanCopyFailed);
+      return;
+    }
     await File(path).writeAsBytes(bytes, flush: true);
     await savedFile(path);
     if (context.mounted) showMessage(context, tr.savedFile(path));
-  } on FileSystemException catch (e) {
-    if (context.mounted) showMessage(context, tr.saveFailed(e.message));
+  } on FormatException {
+    if (context.mounted) showMessage(context, tr.cleanCopyFailed);
+  } on Exception catch (e) {
+    if (context.mounted) showMessage(context, tr.saveFailed(e.toString()));
   }
 }
 
-/// 把图片复制到剪贴板。
-Future<void> copyImage(BuildContext context, HistoryEntry entry) async {
+Future<void> shareImage(BuildContext context, File file, GenerateController c) async {
   try {
-    await Pasteboard.writeImage(await entry.readBytes());
+    final ok = await shareImageFile(file, clean: c.settings.privateCopy);
+    if (!ok && context.mounted) showMessage(context, tr.shareFailed);
+  } on FormatException {
+    if (context.mounted) showMessage(context, tr.cleanCopyFailed);
+  } on Exception {
+    if (context.mounted) showMessage(context, tr.shareFailed);
+  }
+}
+
+/// 生成图、导演工具输入及输出共用同一套剪贴板保护。
+Future<void> copyImage(
+  BuildContext context,
+  GenerateController c,
+  Future<Uint8List> Function() read,
+) async {
+  try {
+    final clean = c.settings.privateCopy;
+    final bytes = await read();
+    await Pasteboard.writeImage(clean ? await privateImage(bytes) : bytes);
     if (context.mounted) showMessage(context, tr.imageCopied);
+  } on FormatException {
+    if (context.mounted) showMessage(context, tr.cleanCopyFailed);
   } on Exception catch (e) {
     if (context.mounted) showMessage(context, tr.copyFailed(e));
   }
