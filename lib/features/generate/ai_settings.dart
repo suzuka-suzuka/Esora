@@ -4,20 +4,18 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/generation.dart';
 import '../../app/palette.dart';
 import '../../core/settings.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'layout/layout_view.dart';
 import 'widgets.dart';
 
-const _shapes = ['竖图', '横图', '方图'];
-const _custom = '自定义';
-
-IconData _shapeIcon(String shape) => switch (shape) {
-  '竖图' => Icons.crop_portrait,
-  '横图' => Icons.crop_landscape,
-  _ => Icons.crop_square,
+IconData _shapeIcon(ImageShape shape) => switch (shape) {
+  ImageShape.portrait => Icons.crop_portrait,
+  ImageShape.landscape => Icons.crop_landscape,
+  ImageShape.square => Icons.crop_square,
 };
 
-SizePreset? _presetOf(String group, String shape) {
+SizePreset? _presetOf(SizeGroup group, ImageShape shape) {
   for (final s in sizePresets) {
     if (s.group == group && s.shape == shape) return s;
   }
@@ -60,18 +58,14 @@ class ResolutionSetting extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = controller.params;
     final preset = sizePresetFor(p.width, p.height);
-    final group = preset?.group ?? _custom;
-    final groups = [
-      ...{for (final s in sizePresets) s.group},
-      _custom,
-    ];
-    final shapeGroup = group == _custom ? '常规' : group;
+    final group = preset?.group ?? SizeGroup.custom;
+    final shapeGroup = group == SizeGroup.custom ? SizeGroup.normal : group;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            const Text('分辨率', style: _titleStyle),
+            Text(context.l10n.resolution, style: _titleStyle),
             const Spacer(),
             _ResolutionBox(controller: controller),
           ],
@@ -81,30 +75,32 @@ class ResolutionSetting extends StatelessWidget {
           children: [
             SizedBox(
               width: 114,
-              child: NaiDropdown<String>(
+              child: NaiDropdown<SizeGroup>(
                 value: group,
-                items: groups,
-                itemLabel: (g) => g,
+                items: SizeGroup.values,
+                itemLabel: (g) => g.label,
                 height: 40,
                 radius: 8,
                 fontSize: 15,
                 expand: true,
                 onSelected: (g) {
-                  if (g == _custom) return;
-                  final s = _presetOf(g, preset?.shape ?? '竖图') ?? _presetOf(g, '竖图');
+                  if (g == SizeGroup.custom) return;
+                  final s =
+                      _presetOf(g, preset?.shape ?? ImageShape.portrait) ??
+                      _presetOf(g, ImageShape.portrait);
                   if (s != null) _apply(s);
                 },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Segmented<String>(
-                values: _shapes,
+              child: Segmented<ImageShape>(
+                values: ImageShape.values,
                 selected: preset?.shape,
                 icon: _shapeIcon,
                 tooltip: (s) {
                   final x = _presetOf(shapeGroup, s);
-                  return x == null ? s : '$s  ${x.width} × ${x.height}';
+                  return x == null ? s.label : '${s.label}  ${x.width} × ${x.height}';
                 },
                 enabled: (s) => _presetOf(shapeGroup, s) != null,
                 onChanged: (s) => _apply(_presetOf(shapeGroup, s)!),
@@ -115,7 +111,7 @@ class ResolutionSetting extends StatelessWidget {
         if (p.width * p.height > maxPixels) ...[
           const SizedBox(height: 6),
           Text(
-            '宽 × 高不能超过 $maxPixels 像素',
+            context.l10n.pixelLimit(maxPixels),
             style: const TextStyle(fontSize: 12, color: Palette.danger),
           ),
         ],
@@ -140,9 +136,9 @@ class ImageCountSetting extends StatelessWidget {
     final maxImages = maxImagesFor(p.width, p.height);
     // 另一个也在起作用，标题右边提一句。
     final hint = batches
-        ? '每批 ${p.nSamples} 张'
+        ? context.l10n.imagesPerBatch(p.nSamples)
         : s.batchCount > 1
-        ? '共 ${s.batchCount} 批'
+        ? context.l10n.totalBatches(s.batchCount)
         : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -150,7 +146,7 @@ class ImageCountSetting extends StatelessWidget {
         Row(
           children: [
             Tooltip(
-              message: batches ? '换成生成张数' : '换成生成批次',
+              message: batches ? context.l10n.switchToImages : context.l10n.switchToBatches,
               child: InkWell(
                 borderRadius: BorderRadius.circular(4),
                 onTap: () {
@@ -160,7 +156,10 @@ class ImageCountSetting extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(batches ? '生成批次' : '生成张数', style: _titleStyle),
+                    Text(
+                      batches ? context.l10n.batchCount : context.l10n.imagesToGenerate,
+                      style: _titleStyle,
+                    ),
                     const SizedBox(width: 4),
                     const Icon(Icons.swap_horiz, size: 16, color: Palette.muted),
                   ],
@@ -224,11 +223,16 @@ class _BatchBox extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Text('批次', style: _labelStyle),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(context.l10n.batch, style: _labelStyle),
+                      ),
+                    ),
                     if (stacked) const Spacer() else const SizedBox(width: 6),
                     FlatIconButton(
                       icon: Icons.remove,
-                      tooltip: '少一批',
+                      tooltip: context.l10n.fewerBatches,
                       size: stacked ? 42 : 26,
                       iconSize: 16,
                       onPressed: count > 1 ? () => _setCount(s.batchCount - 1) : null,
@@ -243,7 +247,7 @@ class _BatchBox extends StatelessWidget {
                     ),
                     FlatIconButton(
                       icon: Icons.add,
-                      tooltip: '多一批',
+                      tooltip: context.l10n.moreBatches,
                       size: stacked ? 42 : 26,
                       iconSize: 16,
                       onPressed: count < AppSettings.maxBatchCount
@@ -262,11 +266,16 @@ class _BatchBox extends StatelessWidget {
                 ),
               Expanded(
                 child: Tooltip(
-                  message: '每批生成完等几秒再开始下一批',
+                  message: context.l10n.cooldownHint,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text('冷却', style: _labelStyle),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(context.l10n.cooldown, style: _labelStyle),
+                        ),
+                      ),
                       if (stacked) const Spacer() else const SizedBox(width: 6),
                       NumberBox(
                         key: const ValueKey('batch-cooldown'),
@@ -285,7 +294,7 @@ class _BatchBox extends StatelessWidget {
                         },
                       ),
                       const SizedBox(width: 6),
-                      const Text('秒', style: _labelStyle),
+                      Text(context.l10n.seconds, style: _labelStyle),
                     ],
                   ),
                 ),
@@ -329,7 +338,7 @@ class _ResolutionBox extends StatelessWidget {
         children: [
           _field(p.width, (v) => controller.update((p) => p.width = v)),
           Tooltip(
-            message: '交换宽高',
+            message: context.l10n.swapSize,
             child: InkWell(
               borderRadius: BorderRadius.circular(4),
               onTap: () => controller.update((p) {
@@ -378,7 +387,10 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+          ),
           const SizedBox(height: 2),
           Text(
             value,
@@ -404,10 +416,10 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
             padding: const EdgeInsets.only(left: 14, right: 6),
             child: Row(
               children: [
-                item('步数', '${p.effectiveSteps}', 2),
-                item('引导', p.scale.toStringAsFixed(1), 2),
-                item('种子', p.seed?.toString() ?? '随机', 3),
-                item('采样器', p.effectiveSampler.label, 4),
+                item(tr.steps, '${p.effectiveSteps}', 2),
+                item(tr.guidance, p.scale.toStringAsFixed(1), 2),
+                item(tr.seed, p.seed?.toString() ?? tr.random, 3),
+                item(tr.sampler, p.effectiveSampler.label, 4),
                 const Icon(Icons.chevron_right, size: 20, color: Palette.muted),
               ],
             ),
@@ -430,16 +442,16 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
           children: [
             Row(
               children: [
-                const Text('AI 设置', style: TextStyle(fontSize: 14, color: Palette.faint)),
+                Text(tr.aiSettings, style: TextStyle(fontSize: 14, color: Palette.faint)),
                 const Spacer(),
                 FlatIconButton(
                   icon: Icons.restart_alt,
-                  tooltip: '恢复默认',
+                  tooltip: tr.restoreDefaults,
                   onPressed: () => _confirmReset(context, c),
                 ),
                 FlatIconButton(
                   icon: Icons.keyboard_arrow_down,
-                  tooltip: '收起',
+                  tooltip: tr.collapse,
                   iconSize: 22,
                   onPressed: () => setState(() => _open = false),
                 ),
@@ -466,7 +478,7 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Row(
                           children: [
-                            const Text('高级设置', style: _titleStyle),
+                            Flexible(child: Text(tr.advancedSettings, style: _titleStyle)),
                             const SizedBox(width: 4),
                             Icon(
                               _advanced ? Icons.keyboard_arrow_down : Icons.chevron_right,
@@ -499,10 +511,13 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
   }
 }
 
-Widget _labeled(String label, Widget child) => Row(
+Widget _labeled(String label, Widget child) => Wrap(
+  alignment: WrapAlignment.spaceBetween,
+  crossAxisAlignment: WrapCrossAlignment.center,
+  spacing: 8,
+  runSpacing: 6,
   children: [
     Text(label, style: _titleStyle),
-    const Spacer(),
     child,
   ],
 );
@@ -518,7 +533,7 @@ class StepsSetting extends StatelessWidget {
     final c = controller;
     final p = c.params;
     return NumberSlider(
-      label: '步数',
+      label: context.l10n.steps,
       value: p.effectiveSteps.toDouble(),
       min: 1,
       max: 50,
@@ -543,28 +558,28 @@ class GuidanceSetting extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         NumberSlider(
-          label: '提示词引导',
+          label: context.l10n.promptGuidance,
           value: p.scale,
           min: 1,
           max: 10,
           step: 0.1,
           onChanged: (v) => c.update((p) => p.scale = v),
           trailing: model.hasVarietyPlus || model.hasDecrisper
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
+              ? Wrap(
                   spacing: 6,
+                  runSpacing: 4,
                   children: [
                     if (model.hasVarietyPlus)
                       _Toggle(
                         label: 'Variety+',
-                        tooltip: '等画面大体成形后才加引导，画面更多样、颜色更饱满，但可能没那么贴合提示词',
+                        tooltip: context.l10n.varietyHint,
                         value: p.varietyPlus,
                         onTap: () => c.update((p) => p.varietyPlus = !p.varietyPlus),
                       ),
                     if (model.hasDecrisper)
                       _Toggle(
                         label: 'Decrisp',
-                        tooltip: '减少引导值高时出现的瑕疵',
+                        tooltip: context.l10n.decrisperHint,
                         value: p.decrisper,
                         onTap: () => c.update((p) => p.decrisper = !p.decrisper),
                       ),
@@ -602,13 +617,13 @@ class SeedSetting extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('种子', style: _titleStyle),
+          Text(context.l10n.seed, style: _titleStyle),
           const SizedBox(height: 8),
           field,
         ],
       );
     }
-    return _labeled('种子', field);
+    return _labeled(context.l10n.seed, field);
   }
 }
 
@@ -642,12 +657,20 @@ class SamplerSetting extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Text('采样器', style: _titleStyle),
+            if (compact)
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(context.l10n.sampler, style: _titleStyle),
+                ),
+              )
+            else
+              Text(context.l10n.sampler, style: _titleStyle),
             if (model.hasSmea) ...[
               const SizedBox(width: 8),
               _Toggle(
-                label: '自动',
-                tooltip: '图片够大时自动换成 SMEA 采样',
+                label: context.l10n.automatic,
+                tooltip: context.l10n.autoSmeaHint,
                 value: p.autoSmea,
                 onTap: () => c.update((p) => p.autoSmea = !p.autoSmea),
               ),
@@ -676,7 +699,7 @@ class SamplerSetting extends StatelessWidget {
               runSpacing: 4,
               children: [
                 Tooltip(
-                  message: ddim ? 'DDIM 不能用 SMEA' : 'SMEA 版的采样器在大图上效果更好。点了以后不再自动切换',
+                  message: ddim ? context.l10n.ddimNoSmea : context.l10n.smeaHint,
                   child: Opacity(
                     opacity: ddim || p.autoSmea ? 0.5 : 1,
                     child: CheckRow(
@@ -694,7 +717,7 @@ class SamplerSetting extends StatelessWidget {
                 ),
                 if (p.effectiveSmea)
                   Tooltip(
-                    message: 'DYN 版让大图更连贯，又不会带出 SMEA 特有的画风',
+                    message: context.l10n.dynHint,
                     child: CheckRow(
                       label: 'DYN',
                       value: p.smeaDyn,
@@ -720,7 +743,7 @@ class CfgRescaleSetting extends StatelessWidget {
     final c = controller;
     final p = c.params;
     return NumberSlider(
-      label: '引导重缩放',
+      label: context.l10n.guidanceRescale,
       value: p.effectiveCfgRescale,
       min: 0,
       max: 1,
@@ -745,7 +768,7 @@ class NoiseScheduleSetting extends StatelessWidget {
     final p = c.params;
     if (!visible(c)) return const SizedBox.shrink();
     return _labeled(
-      '噪声调度',
+      context.l10n.noiseSchedule,
       SizedBox(
         width: 187,
         child: NaiDropdown<NoiseSchedule>(
@@ -775,7 +798,7 @@ class LegacyUcSetting extends StatelessWidget {
     final c = controller;
     if (!visible(c)) return const SizedBox.shrink();
     return CheckRow(
-      label: '旧版提示词调节模式（不推荐）',
+      label: context.l10n.legacyPromptWarning,
       value: c.params.legacyUc,
       onChanged: (v) => c.update((p) => p.legacyUc = v),
     );
@@ -791,7 +814,7 @@ class AiSettingsResetButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FlatIconButton(
     icon: Icons.restart_alt,
-    tooltip: '恢复默认',
+    tooltip: context.l10n.restoreDefaults,
     onPressed: () => _confirmReset(context, controller),
   );
 }
@@ -802,7 +825,7 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
   final p = c.params;
   return switch (id) {
     'steps' => SummaryItem(
-      '步数',
+      tr.steps,
       '${p.effectiveSteps}',
       field: _InlineNumber(
         text: '${p.effectiveSteps}',
@@ -814,7 +837,7 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
       ),
     ),
     'guidance' => SummaryItem(
-      '引导',
+      tr.guidance,
       p.scale.toStringAsFixed(1),
       field: _InlineNumber(
         text: p.scale.toStringAsFixed(1),
@@ -828,17 +851,17 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
       ),
     ),
     'seed' => SummaryItem(
-      '种子',
-      p.seed?.toString() ?? '随机',
+      tr.seed,
+      p.seed?.toString() ?? tr.random,
       field: _InlineNumber(
         text: p.seed?.toString() ?? '',
-        hint: '随机',
+        hint: tr.random,
         apply: (t) => c.update((p) => p.seed = int.tryParse(t)),
       ),
       action: p.seed == null
           ? null
           : Tooltip(
-              message: '每次随机',
+              message: tr.randomEachTime,
               child: InkResponse(
                 radius: 12,
                 onTap: c.clearSeed,
@@ -847,7 +870,7 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
             ),
     ),
     'sampler' => SummaryItem(
-      '采样器',
+      tr.sampler,
       p.effectiveSampler.label,
       onTap: p.isMedium
           ? null
@@ -860,7 +883,7 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
             ),
     ),
     'cfg-rescale' => SummaryItem(
-      '重缩放',
+      tr.rescale,
       p.effectiveCfgRescale.toStringAsFixed(2),
       field: _InlineNumber(
         text: p.effectiveCfgRescale.toStringAsFixed(2),
@@ -877,7 +900,7 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
     'noise-schedule' =>
       NoiseScheduleSetting.visible(c)
           ? SummaryItem(
-              '噪声调度',
+              tr.noiseSchedule,
               p.effectiveNoiseSchedule.label,
               onTap: (context) => _pick(
                 context,
@@ -891,8 +914,8 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
     'legacy-uc' =>
       LegacyUcSetting.visible(c)
           ? SummaryItem(
-              '旧版',
-              p.legacyUc ? '开' : '关',
+              tr.legacy,
+              p.legacyUc ? tr.on : tr.off,
               onTap: (_) => c.update((p) => p.legacyUc = !p.legacyUc),
             )
           : null,
@@ -1043,8 +1066,8 @@ class _InlineNumberState extends State<_InlineNumber> {
 String? _scaleWarning(GenerationParams p) {
   final range = p.model.recommendedScale;
   if (range == null) return null;
-  if (p.scale > range.$2) return '提示词引导太高，图片可能过饱和、发糊';
-  if (p.scale < range.$1) return '提示词引导太低，图片可能杂乱、不合常理';
+  if (p.scale > range.$2) return tr.guidanceTooHigh;
+  if (p.scale < range.$1) return tr.guidanceTooLow;
   return null;
 }
 
@@ -1110,8 +1133,8 @@ class _SeedFieldState extends State<_SeedField> {
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-            decoration: const InputDecoration(
-              hintText: '随机',
+            decoration: InputDecoration(
+              hintText: context.l10n.random,
               contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             ),
             onChanged: _set,
@@ -1120,7 +1143,7 @@ class _SeedFieldState extends State<_SeedField> {
         const SizedBox(width: 4),
         SquareButton(
           icon: Icons.casino_outlined,
-          tooltip: '每次随机',
+          tooltip: context.l10n.randomEachTime,
           width: 32,
           height: 34,
           iconSize: 17,
@@ -1141,10 +1164,10 @@ Future<void> _confirmReset(BuildContext context, GenerateController c) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      content: const Text('把 AI 设置都恢复成默认值？'),
+      content: Text(tr.resetAiSettings),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
-        FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('恢复')),
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text(tr.cancel)),
+        FilledButton(onPressed: () => Navigator.of(context).pop(true), child: Text(tr.restore)),
       ],
     ),
   );

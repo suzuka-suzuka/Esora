@@ -3,20 +3,24 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/generation.dart';
 import '../../app/palette.dart';
 import '../../core/mask_grid.dart';
+import '../../l10n/language.dart';
 import 'character_section.dart' show genderIcon;
 import 'generate_controller.dart';
 import 'widgets.dart';
 
 /// 官网摆角色位置时的参考线：无、三分、黄金分割（Phi）、自定义行列的网格。
 enum _Guide {
-  none('无'),
-  thirds('三分'),
-  golden('Phi'),
-  grid('网格');
+  none,
+  thirds,
+  golden,
+  grid;
 
-  const _Guide(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    _Guide.none => tr.none,
+    _Guide.thirds => tr.thirds,
+    _Guide.golden => 'Phi',
+    _Guide.grid => tr.grid,
+  };
 }
 
 const _phi = 1.6180339887498949;
@@ -241,12 +245,15 @@ class _PositionEditorState extends State<PositionEditor> {
                     if (!grid && compact)
                       SquareButton(
                         icon: Icons.grid_4x4,
-                        tooltip: '参考线',
+                        tooltip: context.l10n.guides,
                         selected: _guide != _Guide.none,
                         onPressed: _showGuides,
                       )
                     else if (!grid) ...[
-                      const Text('参考线', style: TextStyle(fontSize: 14, color: Palette.muted)),
+                      Text(
+                        context.l10n.guides,
+                        style: TextStyle(fontSize: 14, color: Palette.muted),
+                      ),
                       const SizedBox(width: 8),
                       SizedBox(width: 240, child: _guideOptions()),
                       if (_guide == _Guide.grid) ...[const SizedBox(width: 10), _gridSize()],
@@ -254,7 +261,7 @@ class _PositionEditorState extends State<PositionEditor> {
                     if (short) Expanded(child: Center(child: _tabs(chars))) else const Spacer(),
                     FilledButton(
                       onPressed: () => _c.setEditingPositions(false),
-                      child: const Text('完成'),
+                      child: Text(context.l10n.done),
                     ),
                   ],
                 ),
@@ -278,7 +285,7 @@ class _PositionEditorState extends State<PositionEditor> {
     mainAxisSize: MainAxisSize.min,
     children: [
       _Stepper(
-        tooltip: '列数',
+        tooltip: tr.columnCount,
         value: _c.settings.gridColumns,
         onChanged: (v) => _setGuide(() => _c.settings.gridColumns = v),
       ),
@@ -287,7 +294,7 @@ class _PositionEditorState extends State<PositionEditor> {
         child: Text('×', style: TextStyle(color: Palette.muted)),
       ),
       _Stepper(
-        tooltip: '行数',
+        tooltip: tr.rowCount,
         value: _c.settings.gridRows,
         onChanged: (v) => _setGuide(() => _c.settings.gridRows = v),
       ),
@@ -311,10 +318,10 @@ class _PositionEditorState extends State<PositionEditor> {
               children: [
                 Row(
                   children: [
-                    const Text('参考线', style: TextStyle(fontWeight: FontWeight.w600)),
+                    Text(tr.guides, style: TextStyle(fontWeight: FontWeight.w600)),
                     const Spacer(),
                     IconButton(
-                      tooltip: '关闭参考线设置',
+                      tooltip: tr.closeGuides,
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.close),
                     ),

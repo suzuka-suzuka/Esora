@@ -3,22 +3,23 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/cost.dart';
 import '../../api/generation.dart';
 import '../../app/palette.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'widgets.dart';
 
 String _costText(CostEstimate? cost) => cost == null
-    ? '点数未知'
+    ? tr.unknownCost
     : cost.tooLong
     ? tooLongMessage
     : cost.anlas == 0
-    ? (cost.usesStamina ? '免费（用 V5 体力）' : '免费')
-    : '${cost.anlas} 点';
+    ? (cost.usesStamina ? tr.freeWithStamina : tr.free)
+    : tr.anlasAmount(cost.anlas);
 
 String _anlasText(int? anlas) => anlas == null
-    ? '点数未知'
+    ? tr.unknownCost
     : anlas == 0
-    ? '免费'
-    : '$anlas 点';
+    ? tr.free
+    : tr.anlasAmount(anlas);
 
 class _CostLine extends StatelessWidget {
   const _CostLine(this.text);
@@ -27,10 +28,15 @@ class _CostLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 8,
+      runSpacing: 4,
       children: [
-        const Text('预计消耗', style: TextStyle(fontSize: 14, color: Palette.muted)),
-        const Spacer(),
+        Text(
+          context.l10n.estimatedCost,
+          style: const TextStyle(fontSize: 14, color: Palette.muted),
+        ),
         Text(
           text,
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.accent),
@@ -108,13 +114,14 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
         ? null
         : c.enhanceCost(e, strength: _strength, scale: factor, max: isMax);
     final sizeText = scale == null
-        ? '这张图不能增强'
+        ? context.l10n.cannotEnhance
         : isMax
-        ? '约 3MP'
+        ? context.l10n.aboutThreeMp
         : '$w × $h';
 
     return AlertDialog(
-      title: const Text('增强'),
+      title: Text(context.l10n.enhance),
+      scrollable: true,
       content: SizedBox(
         width: 440,
         child: Column(
@@ -122,7 +129,7 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             NumberSlider(
-              label: '幅度',
+              label: context.l10n.magnitude,
               value: _magnitude.toDouble(),
               min: 1,
               max: 5,
@@ -140,7 +147,7 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
             Align(
               alignment: Alignment.centerLeft,
               child: CheckRow(
-                label: '单独设置强度和噪声',
+                label: context.l10n.separateStrengthNoise,
                 value: _custom,
                 onChanged: (v) => setState(() => _custom = v),
               ),
@@ -148,7 +155,7 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
             if (_custom) ...[
               const SizedBox(height: 8),
               NumberSlider(
-                label: '强度',
+                label: context.l10n.strength,
                 value: _strength,
                 min: 0.01,
                 max: 0.99,
@@ -157,7 +164,7 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
               ),
               const SizedBox(height: 12),
               NumberSlider(
-                label: '噪声',
+                label: context.l10n.noise,
                 value: _noise,
                 min: 0,
                 max: 0.99,
@@ -166,10 +173,16 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
               ),
             ],
             const SizedBox(height: 16),
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                const Text('放大', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                const Spacer(),
+                Text(
+                  context.l10n.upscale,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
                 if (scales.isNotEmpty)
                   SizedBox(
                     width: 70.0 * scales.length,
@@ -187,10 +200,15 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
               ],
             ),
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                const Text('尺寸', style: TextStyle(fontSize: 14, color: Palette.muted)),
-                const Spacer(),
+                Text(
+                  context.l10n.dimensions,
+                  style: const TextStyle(fontSize: 14, color: Palette.muted),
+                ),
                 Text('${e.width} × ${e.height} → $sizeText', style: const TextStyle(fontSize: 14)),
               ],
             ),
@@ -199,14 +217,14 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(context.l10n.cancel)),
         FilledButton(
           onPressed: scale == null || (cost?.tooLong ?? false)
               ? null
               : () => Navigator.of(context).pop(
                   () => c.enhance(e, strength: _strength, noise: _noise, scale: factor, max: isMax),
                 ),
-          child: const Text('增强'),
+          child: Text(context.l10n.enhance),
         ),
       ],
     );
@@ -220,10 +238,10 @@ Future<void> confirmVariations(BuildContext context, GenerateController c, Histo
   final count = GenerateController.variationCount(w, h);
   final ok = await _confirm(
     context,
-    title: '生成变体',
-    body: '生成 $count 张变体（$w × $h）',
+    title: tr.generatingVariations,
+    body: tr.generateVariations(count, w, h),
     cost: _costText(cost),
-    action: cost?.tooLong ?? false ? null : '生成',
+    action: cost?.tooLong ?? false ? null : tr.generate,
   );
   if (ok) await c.variations(e);
 }
@@ -234,8 +252,8 @@ Future<void> confirmUpscale(BuildContext context, GenerateController c, HistoryE
   if (cost == null) {
     await _confirm(
       context,
-      title: '放大',
-      body: '${e.width} × ${e.height} 太大了，不能再放大',
+      title: tr.upscale,
+      body: tr.cannotUpscale(e.width, e.height),
       cost: null,
       action: null,
     );
@@ -243,10 +261,10 @@ Future<void> confirmUpscale(BuildContext context, GenerateController c, HistoryE
   }
   final ok = await _confirm(
     context,
-    title: '放大',
+    title: tr.upscale,
     body: '${e.width} × ${e.height} → ${e.width * 4} × ${e.height * 4}',
     cost: _anlasText(cost),
-    action: '放大',
+    action: tr.upscale,
   );
   if (ok) await c.upscale(e);
 }
@@ -276,7 +294,7 @@ Future<bool> _confirm(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: Text(action == null ? '知道了' : '取消'),
+          child: Text(action == null ? tr.gotIt : tr.cancel),
         ),
         if (action != null)
           FilledButton(onPressed: () => Navigator.of(context).pop(true), child: Text(action)),

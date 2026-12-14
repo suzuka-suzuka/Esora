@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/generation.dart';
 import '../../app/palette.dart';
+import '../../l10n/language.dart';
 import 'canvas_editor.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart';
@@ -39,18 +40,18 @@ class BaseImageCard extends StatelessWidget {
           children: [
             CardHeader(
               icon: Icons.photo_outlined,
-              title: '图生图',
-              subtitle: mobileActions == null ? '改造你的图片' : null,
+              title: context.l10n.imageToImage,
+              subtitle: mobileActions == null ? context.l10n.transformImage : null,
               actions: [
                 SquareButton(
                   icon: Icons.upload_outlined,
-                  tooltip: '上传图片',
+                  tooltip: context.l10n.uploadImage,
                   onPressed: edit(() => pickBaseImage(context, c)),
                 ),
                 if (mobileActions == null)
                   SquareButton(
                     icon: Icons.edit_outlined,
-                    tooltip: '从零开始画',
+                    tooltip: context.l10n.drawFromScratch,
                     onPressed: edit(() => editInCanvas(context, c)),
                   ),
               ],
@@ -76,30 +77,30 @@ class BaseImageCard extends StatelessWidget {
                 child: MaskedThumbnail(image: base, prefs: c.settings.maskPrefs),
               ),
             ),
-            title: infill ? '局部重绘' : '图生图',
+            title: infill ? context.l10n.inpaint : context.l10n.imageToImage,
             subtitle: '${base.width} × ${base.height}',
             actions: [
               SquareButton(
                 icon: Icons.brush_outlined,
-                tooltip: base.hasMask ? '编辑蒙版' : '局部重绘',
+                tooltip: base.hasMask ? context.l10n.editMask : context.l10n.inpaint,
                 width: 40,
                 onPressed: edit(() => openInpaintEditor(context, c)),
               ),
               SquareButton(
                 icon: Icons.edit_outlined,
-                tooltip: '在画布里编辑',
+                tooltip: context.l10n.editOnCanvas,
                 width: 40,
                 onPressed: edit(() => editInCanvas(context, c, image: base.bytes)),
               ),
               SquareButton(
                 icon: Icons.upload_outlined,
-                tooltip: '换一张',
+                tooltip: context.l10n.replaceImage,
                 width: 40,
                 onPressed: edit(() => pickBaseImage(context, c)),
               ),
               SquareButton(
                 icon: Icons.delete_outline,
-                tooltip: '移除',
+                tooltip: context.l10n.remove,
                 width: 40,
                 onPressed: idle(c.removeBaseImage),
               ),
@@ -111,7 +112,7 @@ class BaseImageCard extends StatelessWidget {
             // V3 的重绘没有强度，总是完全重画。
             if (p.model.hasInpaintStrength) ...[
               NumberSlider(
-                label: '强度',
+                label: context.l10n.strength,
                 value: p.inpaintStrength,
                 min: 0.01,
                 max: 1,
@@ -123,14 +124,20 @@ class BaseImageCard extends StatelessWidget {
             Row(
               children: [
                 if (base.focused)
-                  const Text('聚焦重绘', style: TextStyle(fontSize: 13, color: Palette.muted)),
-                const Spacer(),
-                TextButton(onPressed: idle(c.clearMask), child: const Text('清除蒙版')),
+                  Expanded(
+                    child: Text(
+                      context.l10n.focusedInpaint,
+                      style: const TextStyle(fontSize: 13, color: Palette.muted),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                TextButton(onPressed: idle(c.clearMask), child: Text(context.l10n.clearMask)),
               ],
             ),
           ] else ...[
             NumberSlider(
-              label: '强度',
+              label: context.l10n.strength,
               value: p.strength,
               min: 0.01,
               max: 0.99,
@@ -139,7 +146,7 @@ class BaseImageCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             NumberSlider(
-              label: '噪声',
+              label: context.l10n.noise,
               value: p.noise,
               min: 0,
               max: 0.99,

@@ -130,12 +130,12 @@ Map<String, Object?> encodeHistory(List<HistoryEntry> history) {
       'index': e.index,
       'batchSize': e.batchSize,
       'action': e.action.name,
-      'tool': ?e.tool,
+      'tool': ?e.toolId,
       'width': e.width,
       'height': e.height,
       'time': e.time.toIso8601String(),
       'original': ?original,
-      'variant': ?e.variant,
+      'variant': ?e.variantId,
       'toolParams': ?e.toolParams,
       if (e.variationOriginal) 'variationOriginal': true,
     };
@@ -221,7 +221,7 @@ List<HistoryEntry> decodeHistory(Object? data, {required bool Function(String pa
   // 一次返回几种的（移除背景的「蒙版 / 生成 / 混合」）重新连起来。
   final groups = Map<Object, List<HistoryEntry>>.identity();
   for (final e in out) {
-    if (e.variant != null) groups.putIfAbsent(e.batch, () => []).add(e);
+    if (e.variantId != null) groups.putIfAbsent(e.batch, () => []).add(e);
   }
   for (final g in groups.values) {
     if (g.length < 2) continue;

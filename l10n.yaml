@@ -1,0 +1,8 @@
+arb-dir: lib/l10n
+template-arb-file: app_zh.arb
+output-dir: lib/l10n/generated
+output-localization-file: app_localizations.dart
+use-escaping: true
+nullable-getter: true
+# Flutter 3.50 生成的默认 delegate 列表仍引用 SDK 旧类。应用沿用 material_ui。
+header: "// ignore_for_file: deprecated_member_use"

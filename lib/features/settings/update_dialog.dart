@@ -7,6 +7,7 @@ import '../../api/app_updates.dart';
 import '../../app/palette.dart';
 import '../../app/version.dart';
 import '../../core/app_updater.dart';
+import '../../l10n/language.dart';
 
 /// 手动检查直接显示进度。启动提醒已经有结果，点开时不再发一次请求。
 class UpdateDialog extends StatefulWidget {
@@ -49,10 +50,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   String _message(Object error) => switch (error) {
     UpdateException e => e.message,
-    TimeoutException() => '连接 GitHub 超时，请检查网络和代理设置',
-    FileSystemException() => '无法读写更新包，请检查磁盘空间和文件权限',
-    FormatException() => '无法解析 GitHub 发布信息',
-    _ => '无法连接 GitHub，请检查网络和代理设置',
+    TimeoutException() => tr.githubTimeout,
+    FileSystemException() => tr.packageIoError,
+    FormatException() => tr.invalidReleaseData,
+    _ => tr.githubOffline,
   };
 
   Future<void> _check() async {
@@ -98,7 +99,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       setState(() {
         _installing = false;
         if (e is UpdateFileChanged) _file = null;
-        _error = e is UpdateException ? e.message : '无法启动更新，请从发布页手动安装';
+        _error = e is UpdateException ? e.message : tr.updateStartFailed;
       });
     }
   }
@@ -107,7 +108,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     try {
       await widget.updater.openReleases(_update);
     } catch (_) {
-      if (mounted) setState(() => _error = '请用浏览器访问 $releasesUrl');
+      if (mounted) setState(() => _error = tr.openInBrowser(releasesUrl));
     }
   }
 
@@ -121,12 +122,12 @@ class _UpdateDialogState extends State<UpdateDialog> {
     final windows = update?.target == UpdateTarget.windows;
     final busy = _checking || received != null || _installing;
     final title = _checking
-        ? '正在检查更新'
+        ? context.l10n.checkingUpdates
         : update != null
-        ? '发现新版本 ${update.tag}'
+        ? context.l10n.newVersion(update.tag)
         : _error != null
-        ? '检查更新失败'
-        : '已是最新版本';
+        ? context.l10n.updateCheckFailed
+        : context.l10n.upToDate;
     return PopScope(
       canPop: !_installing,
       child: AlertDialog(
@@ -139,7 +140,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('当前版本 v$appVersion', style: TextStyle(color: Palette.muted)),
+              Text(context.l10n.currentVersion(appVersion), style: TextStyle(color: Palette.muted)),
               if (update != null) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -163,17 +164,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   const SizedBox(height: 8),
                   Text(
                     received == update.size
-                        ? '正在校验 SHA-256…'
-                        : '已下载 ${_size(received)} / ${_size(update.size)}',
+                        ? context.l10n.verifyingHash
+                        : context.l10n.downloadProgress(_size(received), _size(update.size)),
                   ),
                 ],
                 if (ready && !_installing) ...[
                   const SizedBox(height: 14),
-                  Text(
-                    windows
-                        ? '校验通过。安装时会关闭 Esora，完成后自动重启应用。请先保存正在编辑的内容。'
-                        : '校验通过。请在系统安装器中确认更新。首次安装可能需要允许 Esora 安装应用。',
-                  ),
+                  Text(windows ? context.l10n.windowsUpdateReady : context.l10n.androidUpdateReady),
                 ],
               ],
               if (_checking || _installing) ...[
@@ -191,7 +188,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     TextButton.icon(
                       icon: const Icon(Icons.open_in_new, size: 16),
                       onPressed: _openReleases,
-                      label: const Text('GitHub 发布页'),
+                      label: Text(context.l10n.githubReleases),
                     ),
                     if (update != null &&
                         !ready &&
@@ -201,7 +198,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           widget.onSkip(update.tag);
                           Navigator.of(context).pop();
                         },
-                        child: const Text('跳过此版本'),
+                        child: Text(context.l10n.skipVersion),
                       ),
                   ],
                 ),
@@ -215,21 +212,25 @@ class _UpdateDialogState extends State<UpdateDialog> {
               onPressed: () => Navigator.of(context).pop(),
               child: Text(
                 received != null
-                    ? '取消下载'
+                    ? context.l10n.cancelDownload
                     : _checking
-                    ? '取消'
+                    ? context.l10n.cancel
                     : update != null
-                    ? '稍后'
-                    : '关闭',
+                    ? context.l10n.later
+                    : context.l10n.close,
               ),
             ),
           if (!busy && update != null)
             FilledButton(
               onPressed: ready ? _install : _download,
-              child: Text(ready ? (windows ? '安装并重启' : '安装更新') : '下载更新'),
+              child: Text(
+                ready
+                    ? (windows ? context.l10n.installRestart : context.l10n.installUpdate)
+                    : context.l10n.downloadUpdate,
+              ),
             )
           else if (!busy && _error != null)
-            FilledButton(onPressed: _check, child: const Text('重新检查')),
+            FilledButton(onPressed: _check, child: Text(context.l10n.checkAgain)),
         ],
       ),
     );

@@ -6,13 +6,15 @@ import 'dart:io' show ZLibCodec;
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../l10n/language.dart';
+
 /// 整数像素区域。
 typedef PixelRect = ({int x, int y, int width, int height});
 
 /// 蒙版太小：一格都没选中。
 class MaskTooSmall implements Exception {
   @override
-  String toString() => '蒙版太小了，涂大一点';
+  String toString() => tr.smallMask;
 }
 
 /// 一个像素「涂了多少」：R 通道乘不透明度。
@@ -100,7 +102,7 @@ void _blur(Uint8List coverage, int width, int height) {
 /// coverage 为 0 的像素原样保留，255 的整个换成新的，中间的按不透明度加权混合。
 Uint8List compositeInpainting(Uint8List base, Uint8List generated, Uint8List coverage) {
   if (base.length != generated.length || base.length != coverage.length * 4) {
-    throw ArgumentError('原图、结果和蒙版尺寸不一样');
+    throw ArgumentError(tr.maskSizeMismatch);
   }
   final out = Uint8List.fromList(base);
   for (var p = 0, i = 0; p < coverage.length; p++, i += 4) {

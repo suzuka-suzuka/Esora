@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'image_area.dart' show PinsRail, TransparencyPainter;
 import 'widgets.dart';
@@ -55,7 +56,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   bool _hoverBoard = false;
 
   /// 点了板子以后拿到焦点，才收得到 Delete 键。
-  final _focus = FocusNode(debugLabel: '钉图板');
+  final _focus = FocusNode(debugLabel: tr.pinboard);
 
   // 拖动中的东西：开始时的位置和累计的移动（板子坐标）。
   Rect? _dragStartRect;
@@ -182,7 +183,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
     final rows = <(Object, List<(HistoryEntry?, double, double)>)>[];
     if (_c.busy) {
       final p = _c.params;
-      final generating = (_c.busyLabel ?? '').startsWith('生成中');
+      final generating = _c.task == GenerationTask.generate;
       final sel = _c.selected;
       final (w, h) = generating || sel == null
           ? (p.width.toDouble(), p.height.toDouble())
@@ -676,7 +677,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
       );
       if (edge.x != 0 && edge.y != 0) {
         child = Tooltip(
-          message: '拖动改大小，双击自动调整',
+          message: tr.resizeHint,
           waitDuration: const Duration(milliseconds: 600),
           child: child,
         );
@@ -1108,7 +1109,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                 top: _toScreen((selectedLine.$1 + selectedLine.$2) / 2).dy - 14,
                 child: _RoundButton(
                   icon: Icons.close,
-                  tooltip: '删掉箭头',
+                  tooltip: tr.deleteArrow,
                   onPressed: () {
                     _c.removeBoardItem(selected.id);
                     setState(() => _selectedArrow = null);
@@ -1116,11 +1117,11 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                 ),
               ),
             if (board.items.isEmpty && !widget.feed)
-              const Positioned.fill(
+              Positioned.fill(
                 child: IgnorePointer(
                   child: Center(
                     child: Text(
-                      '用图片下方的钉图按钮把图钉到这里',
+                      tr.pinboardHint,
                       style: TextStyle(color: Palette.faint, fontSize: 14),
                     ),
                   ),
@@ -1223,10 +1224,10 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                         color: Palette.background.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(3),
                       ),
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         child: Text(
-                          '原图',
+                          tr.sourceImage,
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -1239,7 +1240,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                   top: 6,
                   child: _RoundButton(
                     icon: pinned ? Icons.push_pin : Icons.push_pin_outlined,
-                    tooltip: pinned ? '从钉图板拿掉' : '钉到钉图板',
+                    tooltip: pinned ? tr.unpin : tr.pinToBoard,
                     active: pinned,
                     onPressed: () => _c.togglePin(entry),
                   ),
@@ -1340,21 +1341,21 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                       if (item is PinnedImage) ...[
                         _RoundButton(
                           icon: Icons.open_in_new,
-                          tooltip: '去看这张图',
+                          tooltip: tr.goToImage,
                           onPressed: () => _c.goToPinnedImage(item),
                         ),
                         const SizedBox(width: 3),
                       ],
                       _RoundButton(
                         icon: locked ? Icons.lock : Icons.lock_open,
-                        tooltip: locked ? '解锁' : '锁定位置',
+                        tooltip: locked ? tr.unlock : tr.lockPosition,
                         active: locked,
                         onPressed: () => _c.toggleLock(item.id),
                       ),
                       const SizedBox(width: 3),
                       _RoundButton(
                         icon: Icons.close,
-                        tooltip: '从板上拿掉',
+                        tooltip: tr.removeFromBoard,
                         onPressed: () => _c.removeBoardItem(item.id),
                       ),
                     ],
@@ -1368,7 +1369,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                   right: 0,
                   bottom: 0,
                   child: Tooltip(
-                    message: '拖动缩放，双击自动调整大小',
+                    message: tr.scaleHint,
                     waitDuration: const Duration(milliseconds: 600),
                     child: MouseRegion(
                       cursor: SystemMouseCursors.resizeDownRight,
@@ -1535,8 +1536,8 @@ class _NoteBodyState extends State<_NoteBody> {
                   maxLines: null,
                   expands: true,
                   style: _noteStyle,
-                  decoration: const InputDecoration(
-                    hintText: '便签',
+                  decoration: InputDecoration(
+                    hintText: context.l10n.note,
                     hintStyle: TextStyle(fontSize: 28, color: Palette.faint),
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
@@ -1618,7 +1619,7 @@ class _Header extends StatelessWidget {
           if (floating) const SizedBox(width: 12) else const Spacer(),
           FlatIconButton(
             icon: Icons.sticky_note_2_outlined,
-            tooltip: '加便签',
+            tooltip: context.l10n.addNote,
             size: 38,
             iconSize: 20,
             onPressed: onAddNote,
@@ -1629,7 +1630,7 @@ class _Header extends StatelessWidget {
             borderRadius: BorderRadius.circular(4),
             child: FlatIconButton(
               icon: Icons.north_east,
-              tooltip: '画箭头（在两样东西之间拖动）',
+              tooltip: context.l10n.drawArrow,
               size: 38,
               iconSize: 20,
               color: arrowMode ? Palette.accent : null,
@@ -1648,23 +1649,23 @@ class _BoardMenu extends StatelessWidget {
 
   final GenerateController controller;
 
-  String _name(PinBoard b) => b.name.isEmpty ? '钉图板' : b.name;
+  String _name(PinBoard b) => b.name.isEmpty ? tr.pinboard : b.name;
 
   Future<void> _rename(BuildContext context, PinBoard board) async {
     final text = TextEditingController(text: board.name);
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('改名'),
+        title: Text(tr.rename),
         content: TextField(
           controller: text,
           autofocus: true,
-          decoration: const InputDecoration(hintText: '钉图板'),
+          decoration: InputDecoration(hintText: tr.pinboard),
           onSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, text.text), child: const Text('确定')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, text.text), child: Text(tr.confirm)),
         ],
       ),
     );
@@ -1675,13 +1676,13 @@ class _BoardMenu extends StatelessWidget {
   /// 「3 张图、1 张便签」：板上有什么（没有的那样不写）。
   static String _contents(PinBoard board) {
     final parts = [
-      if (board.pins.isNotEmpty) '${board.pins.length} 张图',
-      if (board.notes.isNotEmpty) '${board.notes.length} 张便签',
-      if (board.arrows.isNotEmpty) '${board.arrows.length} 根箭头',
+      if (board.pins.isNotEmpty) tr.boardImages(board.pins.length),
+      if (board.notes.isNotEmpty) tr.boardNotes(board.notes.length),
+      if (board.arrows.isNotEmpty) tr.boardArrows(board.arrows.length),
     ];
     return parts.length < 2
         ? parts.join()
-        : '${parts.sublist(0, parts.length - 1).join('、')}和 ${parts.last}';
+        : tr.andList(parts.sublist(0, parts.length - 1).join(tr.listSeparator), parts.last);
   }
 
   Future<bool> _confirm(BuildContext context, String title, String content, String action) async {
@@ -1691,7 +1692,7 @@ class _BoardMenu extends StatelessWidget {
         title: Text(title),
         content: Text(content),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('算了')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr.neverMind)),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
         ],
       ),
@@ -1704,9 +1705,9 @@ class _BoardMenu extends StatelessWidget {
     if (board.items.isNotEmpty &&
         !await _confirm(
           context,
-          '删掉「${_name(board)}」？',
-          '板上的 ${_contents(board)}会一起删掉，不能撤销。图片文件和历史不受影响',
-          '删掉',
+          tr.deleteBoardTitle(_name(board)),
+          tr.deleteBoardHint(_contents(board)),
+          tr.deleteItem,
         )) {
       return;
     }
@@ -1717,9 +1718,9 @@ class _BoardMenu extends StatelessWidget {
   Future<void> _clear(BuildContext context, PinBoard board) async {
     if (!await _confirm(
       context,
-      '清空「${_name(board)}」？',
-      '板上的 ${_contents(board)}都会拿掉，图片文件和历史不受影响',
-      '清空',
+      tr.clearBoardTitle(_name(board)),
+      tr.clearBoardHint(_contents(board)),
+      tr.clear,
     )) {
       return;
     }
@@ -1752,7 +1753,7 @@ class _BoardMenu extends StatelessWidget {
                 ),
                 FlatIconButton(
                   icon: Icons.edit_outlined,
-                  tooltip: '改名',
+                  tooltip: context.l10n.rename,
                   size: 30,
                   iconSize: 14,
                   onPressed: () => _rename(context, b),
@@ -1760,7 +1761,7 @@ class _BoardMenu extends StatelessWidget {
                 if (c.pinBoards.length > 1)
                   FlatIconButton(
                     icon: Icons.delete_outline,
-                    tooltip: '删掉这块板',
+                    tooltip: context.l10n.deleteBoard,
                     size: 30,
                     iconSize: 14,
                     onPressed: () => _delete(context, b),
@@ -1773,12 +1774,12 @@ class _BoardMenu extends StatelessWidget {
         MenuItemButton(
           leadingIcon: const Icon(Icons.add, size: 16),
           onPressed: c.addBoard,
-          child: const Text('新钉图板'),
+          child: Text(context.l10n.newBoard),
         ),
         MenuItemButton(
           leadingIcon: const Icon(Icons.delete_sweep_outlined, size: 16),
           onPressed: active.items.isEmpty ? null : () => _clear(context, active),
-          child: const Text('清空这块板'),
+          child: Text(context.l10n.clearBoard),
         ),
       ],
       builder: (context, menu, _) => InkWell(

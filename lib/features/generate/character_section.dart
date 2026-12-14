@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/generation.dart';
 import '../../app/palette.dart';
 import '../../core/token_counter.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'prompt_field.dart';
 import 'widgets.dart';
@@ -37,19 +38,27 @@ class CharacterSection extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('角色提示词', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                        Text(
+                          context.l10n.characterPrompts,
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
                         SizedBox(height: 2),
-                        Text('给画面里的角色分别写提示词', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                        Text(
+                          context.l10n.characterPromptsHint,
+                          style: TextStyle(fontSize: 13, color: Palette.muted),
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
                   PopupMenuButton<CharacterGender>(
-                    tooltip: full ? '${p.model.label} 最多 $max 个角色' : '添加角色',
+                    tooltip: full
+                        ? context.l10n.characterLimit(p.model.label, max)
+                        : context.l10n.addCharacter,
                     enabled: !full,
                     position: PopupMenuPosition.under,
                     onSelected: controller.addCharacter,
@@ -81,13 +90,16 @@ class CharacterSection extends StatelessWidget {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Text('位置', style: TextStyle(fontSize: 14, color: Palette.muted)),
+                    Text(
+                      context.l10n.position,
+                      style: TextStyle(fontSize: 14, color: Palette.muted),
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Segmented<bool>(
                         values: const [false, true],
                         selected: p.customPositions,
-                        label: (v) => v ? '自定义' : 'AI 选择',
+                        label: (v) => v ? context.l10n.custom : context.l10n.aiChoice,
                         onChanged: (v) {
                           controller.update((p) => p.customPositions = v);
                           if (!v) controller.setEditingPositions(false);
@@ -97,7 +109,9 @@ class CharacterSection extends StatelessWidget {
                     const SizedBox(width: 6),
                     SquareButton(
                       icon: Icons.ads_click,
-                      tooltip: controller.editingPositions ? '结束摆放' : '在图上摆放角色位置',
+                      tooltip: controller.editingPositions
+                          ? context.l10n.finishPositioning
+                          : context.l10n.placeCharacters,
                       width: 40,
                       selected: controller.editingPositions,
                       onPressed: () {
@@ -112,14 +126,17 @@ class CharacterSection extends StatelessWidget {
           ),
         ),
         if (controller.charactersOverlap)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 6),
-            child: HintText('角色叠在一起容易出图质量差。调整一下位置，或者改成「AI 选择」', color: Palette.warning),
+            child: HintText(context.l10n.overlappingCharacters, color: Palette.warning),
           ),
         if (p.characters.length > max)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: HintText('${p.model.label} 最多 $max 个角色，多出来的不会发送', color: Palette.danger),
+            child: HintText(
+              context.l10n.extraCharacters(p.model.label, max),
+              color: Palette.danger,
+            ),
           ),
         for (final (i, c) in p.characters.indexed)
           Padding(
@@ -198,43 +215,48 @@ class _CharacterCardState extends State<CharacterCard> {
                 children: [
                   Icon(genderIcon(c.gender), size: 15, color: Palette.muted),
                   const SizedBox(width: 6),
-                  Text(
-                    '角色 ${widget.index + 1}',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Palette.muted,
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        context.l10n.characterNumber(widget.index + 1),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Palette.muted,
+                        ),
+                      ),
                     ),
                   ),
-                  const Spacer(),
                   FlatIconButton(
                     icon: Icons.arrow_drop_up,
                     iconSize: 24,
-                    tooltip: '上移',
+                    tooltip: context.l10n.moveUp,
                     onPressed: widget.index > 0 ? () => controller.moveCharacter(c, -1) : null,
                   ),
                   FlatIconButton(
                     icon: Icons.arrow_drop_down,
                     iconSize: 24,
-                    tooltip: '下移',
+                    tooltip: context.l10n.moveDown,
                     onPressed: widget.index < widget.count - 1
                         ? () => controller.moveCharacter(c, 1)
                         : null,
                   ),
                   FlatIconButton(
                     icon: Icons.check,
-                    tooltip: c.enabled ? '已启用，点一下停用' : '已停用，点一下启用',
+                    tooltip: c.enabled ? context.l10n.enabledHint : context.l10n.disabledHint,
                     color: c.enabled ? Palette.text : Palette.faint,
                     onPressed: () => controller.update((_) => c.enabled = !c.enabled),
                   ),
                   FlatIconButton(
                     icon: Icons.delete_outline,
-                    tooltip: '删除角色',
+                    tooltip: context.l10n.deleteCharacter,
                     onPressed: () => controller.removeCharacter(c),
                   ),
                   FlatIconButton(
                     icon: _collapsed ? Icons.unfold_more : Icons.unfold_less,
-                    tooltip: _collapsed ? '展开' : '收起',
+                    tooltip: _collapsed ? context.l10n.expand : context.l10n.collapse,
                     onPressed: () => setState(() => _collapsed = !_collapsed),
                   ),
                 ],
@@ -249,7 +271,7 @@ class _CharacterCardState extends State<CharacterCard> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TabToggle(
-                        labels: const ['提示词', '负面提示词'],
+                        labels: [context.l10n.prompt, context.l10n.negativePrompt],
                         index: _tab,
                         onChanged: (i) => setState(() => _tab = i),
                       ),
@@ -264,7 +286,7 @@ class _CharacterCardState extends State<CharacterCard> {
                         enabled: !ucLocked,
                         minLines: 2,
                         maxLines: 8,
-                        hintText: ucLocked ? '节省档不能写负面提示词' : null,
+                        hintText: ucLocked ? context.l10n.economyNoNegative : null,
                         onChanged: (value) {
                           if (_tab == 0) {
                             c.prompt = value;

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../core/png_metadata.dart';
+import '../l10n/language.dart';
 import 'generation.dart';
 import 'references.dart';
 
@@ -248,11 +249,11 @@ ImportedMetadata? readNaiMetadata(
   final refStrengths = comment['reference_strength_multiple'];
   final director = comment['director_reference_strengths'];
   final notReproducible = switch (comment['request_type']) {
-    'Img2ImgRequest' => '图生图',
-    'NativeInfillingRequest' => '局部重绘',
+    'Img2ImgRequest' => tr.imageToImage,
+    'NativeInfillingRequest' => tr.inpaint,
     _ when refStrengths is List && refStrengths.isNotEmpty && (refs is! List || refs.isEmpty) =>
-      'Vibe 迁移，又没带编码',
-    _ when director is List && director.isNotEmpty => '精准参考',
+      tr.vibeWithoutEncoding,
+    _ when director is List && director.isNotEmpty => tr.preciseReference,
     _ => null,
   };
 

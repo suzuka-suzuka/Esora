@@ -8,7 +8,7 @@ AppSupportURL=https://github.com/suzuka-suzuka/Esora/issues
 AppUpdatesURL=https://github.com/suzuka-suzuka/Esora/releases/latest
 VersionInfoVersion={#FileVersion}
 VersionInfoProductVersion={#FileVersion}
-VersionInfoDescription=絵空 Esora 安装程序
+VersionInfoDescription=絵空 Esora Setup
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -32,7 +32,16 @@ SignTool=esora
 SignedUninstaller=yes
 
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zhCN"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "zhTW"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
+
+[CustomMessages]
+en.MissingUpdateTarget=Cannot find the Esora installation to update. Run the installer manually.
+zhCN.MissingUpdateTarget=找不到要更新的 Esora，请手动运行安装程序。
+zhTW.MissingUpdateTarget=找不到要更新的 Esora，請手動執行安裝程式。
+ja.MissingUpdateTarget=更新する Esora が見つかりません。インストーラーを手動で実行してください。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
@@ -64,7 +73,7 @@ begin
   Result := (Target <> '') and FileExists(AddBackslash(Target) + 'esora.exe')
     and FileExists(AddBackslash(Target) + 'data\app.so');
   if not Result then
-    MsgBox('找不到要更新的 Esora，请手动运行安装程序。', mbError, MB_OK);
+    MsgBox(CustomMessage('MissingUpdateTarget'), mbError, MB_OK);
 end;
 
 // 只有从已登记的安装目录发起更新时才维护卸载信息和快捷方式。

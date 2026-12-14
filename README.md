@@ -1,8 +1,18 @@
 # 絵空 Esora
 
-NovelAI 第三方绘图客户端，支持 Windows 和 Android，使用简体中文界面。可以用 NovelAI 官方的持久令牌，也可以用兼容 NovelAI 接口的第三方服务。
+简体中文 · [繁體中文](docs/README.zh-Hant.md) · [English](docs/README.en.md) · [日本語](docs/README.ja.md)
+
+Esora 是一款 Windows 和 Android 上的 NovelAI 第三方绘图客户端，支持简体中文、繁体中文、英语和日语。可以用 NovelAI 官方的持久令牌，也可以用兼容 NovelAI 接口的第三方服务。
 
 > Esora 不是 NovelAI 官方产品，和 NovelAI 没有关系。
+
+## 界面语言
+
+打开「设置 → 界面 → 界面语言」。手机上从左上角菜单进入「应用设置」。选「简体中文」「繁體中文」「English」或「日本語」后立即生效，重启后保留选择。
+
+默认跟随系统，按系统语言列表依次匹配。中文优先按简繁文字标记匹配，没有标记时港澳台地区使用繁体中文。所有语言都不匹配时使用英语。切换语言不会改写提示词、片段或图片参数。
+
+从 v0.4.0 起可以切换界面语言。使用旧版本时，请先更新应用。
 
 ## 能做什么
 
@@ -25,7 +35,7 @@ NovelAI 第三方绘图客户端，支持 Windows 和 Android，使用简体中�
 
 ### Windows
 
-- **安装版（推荐）** 下载 `-windows-x64-setup.exe`，按中文向导安装。默认装到当前用户的 `%LOCALAPPDATA%\Programs\Esora`，无需管理员权限。可以在 Windows 的「已安装的应用」中卸载。
+- **安装版（推荐）** 下载 `-windows-x64-setup.exe`，选择安装向导语言，按提示安装。默认装到当前用户的 `%LOCALAPPDATA%\Programs\Esora`，无需管理员权限。可以在 Windows 的「已安装的应用」中卸载。
 - **免安装版** 点击发布说明中的「免安装版」下载 ZIP，完整解压后双击 `esora.exe`。保留同目录的 DLL 和 `data` 文件夹。卸载时删除解压目录即可。
 
 两种版本共用当前 Windows 账户的设置和图库。卸载安装版会保留这些数据。安装程序使用自签名证书，Windows 可能显示「未知发布者」。请从本仓库下载，并用发布页的 `SHA256SUMS.txt` 核对文件。
@@ -81,7 +91,7 @@ Windows 版使用 DPAPI，Android 版使用 Android Keystore，保存时会加�
 
 ## 目前的限制
 
-- 目前只提供简体中文界面。Android 版暂不支持向图库添加自选文件夹。
+- Android 版暂不支持向图库添加自选文件夹。
 - 存图文件夹的位置还不能改。
 - 官方账号只能用持久令牌，不支持用邮箱和密码登录。
 
@@ -89,9 +99,12 @@ Windows 版使用 DPAPI，Android 版使用 Android Keystore，保存时会加�
 
 ```powershell
 flutter pub get
+flutter gen-l10n
 flutter test
 flutter run -d windows
 ```
+
+界面文案放在 [lib/l10n](lib/l10n)，以 `app_zh.arb` 为模板。新增文案时同步更新 `app_zh_Hant.arb`、`app_en.arb`、`app_ja.arb`，各语言的占位符名称保持一致。运行 `flutter gen-l10n` 重新生成 Dart 文件，再用 `flutter test test/localization_test.dart` 检查语言切换和布局。`lib/l10n/generated/` 由 Flutter 生成，无需提交。
 
 构建 Android 版需要 Android SDK（platform 36、build-tools 36、NDK 28.2）和 JDK 17 以上。
 
@@ -120,7 +133,7 @@ Android APK 需要在配置好正式签名的机器上单独构建。用 `flutte
 - 通用包用 `Esora-v版本号-android.apk`。
 - 分架构包用 `Esora-v版本号-android-arm64-v8a.apk`、`Esora-v版本号-android-armeabi-v7a.apk`、`Esora-v版本号-android-x86_64.apk`。
 
-客户端按标签和文件名匹配更新，使用 GitHub Release 资产的 `digest` 校验。Android 包尚未上传时手机不会提示安装 Windows 版本。发布说明中的「## 本次更新」一节会显示在更新对话框里。
+客户端按标签和文件名匹配更新，使用 GitHub Release 资产的 `digest` 校验。Android 包尚未上传时手机不会提示安装 Windows 版本。发布说明可用二级标题 `## 本次更新`、`## 更新內容`、`## What's New` 和 `## 変更点` 分别提供简体中文、繁体中文、英语和日语的改动列表。更新对话框优先显示当前语言，只有一份说明时保留原文。
 
 ## 许可证
 

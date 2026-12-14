@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/palette.dart';
 import '../../../core/touch.dart';
+import '../../../l10n/language.dart';
 import '../widgets.dart';
 import 'gizmo.dart';
 import 'model3d_editor.dart';
@@ -22,14 +23,14 @@ class Model3DToolCard extends StatelessWidget {
     if (editor.error != null) {
       status = editor.error;
     } else if (editor.loading) {
-      status = '正在载入模型…';
+      status = context.l10n.loadingModel;
     } else if (models.isEmpty) {
-      status = '点「导入」加一个模型（.vrm .glb .pmx .gltf，gltf 带外部文件的打成 .zip）';
+      status = context.l10n.importModelHint;
     } else if (tool == Model3DTool.pose) {
       final bone = s?.selectedBone;
-      status = bone == null ? '点模型上的骨骼点选中一根骨骼' : '骨骼：${boneLabel(bone)}';
+      status = bone == null ? context.l10n.selectBone : context.l10n.boneName(boneLabel(bone));
     } else if (s?.selected == null) {
-      status = '点模型选中它';
+      status = context.l10n.selectModel;
     }
     return Container(
       constraints: const BoxConstraints(maxWidth: 620),
@@ -69,14 +70,14 @@ class Model3DToolCard extends StatelessWidget {
                 ),
               _TextButton(
                 icon: Icons.file_upload_outlined,
-                label: '导入',
-                tooltip: '导入 3D 模型',
+                label: context.l10n.importFile,
+                tooltip: context.l10n.import3d,
                 onPressed: editor.error == null ? editor.pickAndImport : null,
               ),
               _TextButton(
                 icon: Icons.restart_alt,
-                label: '复位',
-                tooltip: '选中的模型回到原来的位置',
+                label: context.l10n.resetTransform,
+                tooltip: context.l10n.resetTransformHint,
                 onPressed: s?.selected == null ? null : editor.resetSelected,
               ),
               MiniSegmented<TransformMode>(
@@ -100,7 +101,7 @@ class Model3DToolCard extends StatelessWidget {
           const SizedBox(height: 2),
           if (editor.error == null)
             Text(
-              touchOnly ? '单指拖动转镜头，两指移动平移，张合拉近拉远' : '左键拖转镜头，右键拖平移，滚轮远近；W A S D Q E 移动镜头',
+              touchOnly ? context.l10n.cameraTouch : context.l10n.cameraMouse,
               style: TextStyle(fontSize: 11, color: Palette.muted),
             ),
         ],
@@ -148,7 +149,7 @@ class _ModelChip extends StatelessWidget {
           ),
           FlatIconButton(
             icon: Icons.close,
-            tooltip: '移除模型',
+            tooltip: context.l10n.removeModel,
             size: 22,
             iconSize: 13,
             onPressed: onRemove,

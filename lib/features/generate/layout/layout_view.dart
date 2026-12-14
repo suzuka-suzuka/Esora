@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/palette.dart';
 import '../../../core/settings.dart';
+import '../../../l10n/language.dart';
 import '../widgets.dart';
 import 'page_layout.dart';
 
@@ -168,7 +169,7 @@ class _LayoutViewState extends State<LayoutView> {
         decoration: decoration,
         child: _Rail(
           icon: _icon(p.icon) ?? Icons.view_sidebar_outlined,
-          tooltip: '展开${layoutText(p.name)}',
+          tooltip: tr.expandPanel(layoutText(p.name)),
           expandToRight: left,
           onTap: () => _setPanelCollapsed(p, false),
         ),
@@ -514,13 +515,14 @@ class _LayoutViewState extends State<LayoutView> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(
                 children: [
-                  Text(
-                    layoutText(g.title),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  Flexible(
+                    child: Text(
+                      layoutText(g.title),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
                   ),
                   const SizedBox(width: 4),
                   Icon(collapsed ? Icons.chevron_right : Icons.keyboard_arrow_down, size: 20),
-                  const Spacer(),
                   ?header,
                 ],
               ),
@@ -559,7 +561,7 @@ class _LayoutViewState extends State<LayoutView> {
                     ),
                   for (final (i, item) in values.indexed)
                     Expanded(
-                      flex: const [7, 8, 18, 27][min(i, 3)],
+                      flex: const [10, 12, 16, 22][min(i, 3)],
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: _SummaryCell(item: item),
@@ -572,7 +574,7 @@ class _LayoutViewState extends State<LayoutView> {
                     )
                   else
                     Tooltip(
-                      message: '展开',
+                      message: tr.expand,
                       child: InkWell(
                         borderRadius: const BorderRadius.horizontal(right: Radius.circular(8)),
                         onTap: toggle,
@@ -609,7 +611,7 @@ class _LayoutViewState extends State<LayoutView> {
                 ?header,
                 FlatIconButton(
                   icon: Icons.keyboard_arrow_down,
-                  tooltip: '收起',
+                  tooltip: tr.collapse,
                   iconSize: 22,
                   onPressed: toggle,
                 ),
@@ -633,7 +635,8 @@ class _LayoutViewState extends State<LayoutView> {
   Widget _row(LayoutRow r, VoidCallback? onCollapse) {
     final gap = (r.gap ?? 8).toDouble();
     final children = <Widget>[];
-    for (final n in r.items) {
+    for (var i = 0; i < r.items.length; i++) {
+      final n = r.items[i];
       if (n is! LayoutElement) continue;
       final info = elementInfo(n.id);
       final flex = n.flex;
@@ -649,10 +652,35 @@ class _LayoutViewState extends State<LayoutView> {
         w = widget.buildElement(context, n, ElementSlot(inRow: true, onCollapsePanel: onCollapse));
       }
       if (w == null) continue;
-      if (children.isNotEmpty && gap > 0 && children.last is! Spacer) {
+      final afterSpacer = children.lastOrNull is Spacer;
+      if (children.isNotEmpty && gap > 0 && !afterSpacer) {
         children.add(SizedBox(width: gap));
       }
       final natural = flex == 0 || (flex == null && (info?.contentSized ?? false));
+      // 余额文字比图标长，和相邻的留白共用剩余空间，窄屏时允许余额框缩小。
+      if (natural && n.id == 'anlas-balance') {
+        final next = r.items.elementAtOrNull(i + 1);
+        if (afterSpacer) {
+          final spacer = children.removeLast() as Spacer;
+          children.add(
+            Expanded(
+              flex: spacer.flex,
+              child: Align(alignment: Alignment.centerRight, child: w),
+            ),
+          );
+        } else if (next is LayoutElement && next.id == 'spacer') {
+          i++;
+          children.add(
+            Expanded(
+              flex: max(1, (next.flex ?? 1).toInt()),
+              child: Align(alignment: Alignment.centerLeft, child: w),
+            ),
+          );
+        } else {
+          children.add(Flexible(child: w));
+        }
+        continue;
+      }
       children.add(natural ? w : Expanded(flex: max(1, (flex ?? 1).toInt()), child: w));
     }
     final row = Row(
@@ -819,8 +847,14 @@ class _PanelHeader extends StatelessWidget {
           padding: const EdgeInsets.only(left: 12, right: 6),
           child: Row(
             children: [
-              Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              const Spacer(),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ),
               Icon(
                 collapseToLeft ? Icons.chevron_left : Icons.chevron_right,
                 size: 20,
@@ -868,12 +902,13 @@ class _SummaryCell extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    softWrap: false,
-                    style: const TextStyle(fontSize: 13, color: Palette.muted),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      item.label,
+                      style: const TextStyle(fontSize: 13, color: Palette.muted),
+                    ),
                   ),
                 ),
                 if (item.action case final action?) ...[const SizedBox(width: 4), action],

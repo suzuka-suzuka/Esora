@@ -5,15 +5,19 @@ import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
+import '../l10n/language.dart';
+
 /// 联网时走不走代理。
 enum ProxyMode {
-  system('跟随系统'),
-  none('不使用代理'),
-  manual('手动设置');
+  system,
+  none,
+  manual;
 
-  const ProxyMode(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    ProxyMode.system => tr.followSystem,
+    ProxyMode.none => tr.noProxy,
+    ProxyMode.manual => tr.manualProxy,
+  };
 }
 
 /// 一个 HTTP 代理服务器。Dart 只支持 HTTP 代理，不支持 SOCKS。
@@ -34,35 +38,35 @@ class ProxyServer {
   static final _address = RegExp(r'^(?:(.*)@)?(\[[0-9A-Fa-f:.]+\]|[^\s:@/\[\]]+):(\d{1,5})$');
 
   /// 把用户填的代理地址整理好：`127.0.0.1:7890`、`http://127.0.0.1:7890`、
-  /// `http://用户名:密码@主机:端口` 都行。格式不对时抛 [FormatException]，消息是给人看的中文。
+  /// `http://用户名:密码@主机:端口` 都行。格式不对时抛 [FormatException]，消息可直接显示给用户。
   static ProxyServer parse(String text) {
     var value = text.trim();
-    if (value.isEmpty) throw const FormatException('还没填代理地址');
+    if (value.isEmpty) throw FormatException(tr.missingProxy);
     final scheme = RegExp(r'^([A-Za-z][A-Za-z0-9+.-]*)://').firstMatch(value);
     if (scheme != null) {
       final name = scheme.group(1)!.toLowerCase();
       if (name.startsWith('socks')) {
-        throw const FormatException('不支持 SOCKS 代理，请改用 HTTP 端口或混合端口');
+        throw FormatException(tr.socksUnsupported);
       }
-      if (name != 'http') throw const FormatException('只支持 HTTP 代理（http:// 开头或不写）');
+      if (name != 'http') throw FormatException(tr.httpOnly);
       value = value.substring(scheme.end);
     }
     value = value.replaceFirst(RegExp(r'/+$'), '');
     final match = _address.firstMatch(value);
     if (match == null) {
       throw FormatException(
-        RegExp(r':\d+$').hasMatch(value) ? '代理地址格式不对' : '代理地址要带端口，例如 127.0.0.1:7890',
+        RegExp(r':\d+$').hasMatch(value) ? tr.invalidProxy : tr.proxyPortRequired,
       );
     }
     final port = int.parse(match.group(3)!);
-    if (port < 1 || port > 65535) throw const FormatException('代理端口要在 1 到 65535 之间');
+    if (port < 1 || port > 65535) throw FormatException(tr.invalidProxyPort);
     var host = match.group(2)!;
     if (host.startsWith('[')) host = host.substring(1, host.length - 1);
     final userInfo = match.group(1);
     if (userInfo == null) return ProxyServer(host, port);
     final colon = userInfo.indexOf(':');
     if (colon <= 0 || colon == userInfo.length - 1) {
-      throw const FormatException('代理的用户名和密码要一起填：http://用户名:密码@主机:端口');
+      throw FormatException(tr.proxyCredentials);
     }
     String decode(String s) {
       try {
@@ -75,7 +79,7 @@ class ProxyServer {
     final username = decode(userInfo.substring(0, colon));
     final password = decode(userInfo.substring(colon + 1));
     if ('$username$password'.contains(';') || username.contains(':')) {
-      throw const FormatException('代理的用户名不能有冒号，用户名和密码都不能有分号');
+      throw FormatException(tr.proxyInvalidCharacters);
     }
     return ProxyServer(host, port, username: username, password: password);
   }
@@ -259,13 +263,13 @@ class ProxyHttpClient extends http.BaseClient {
     try {
       via = _route(request.url);
     } on FormatException catch (e) {
-      throw http.ClientException('代理设置有误：${e.message}', request.url);
+      throw http.ClientException(tr.proxyError(e.message), request.url);
     }
     try {
       return await _inner.send(request);
     } on http.ClientException catch (e) {
       if (via == null) rethrow;
-      throw http.ClientException('${e.message.trim()}（走的代理 ${via.label}，确认代理软件开着、端口没填错）', e.uri);
+      throw http.ClientException(tr.proxyConnectionError(e.message.trim(), via.label), e.uri);
     }
   }
 

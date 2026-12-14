@@ -28,6 +28,7 @@ import '../../core/token_counter.dart';
 import '../../core/vibe_cache.dart';
 import '../../core/vibe_store.dart';
 
+import '../../l10n/language.dart';
 import 'generation_progress.dart';
 import 'history_store.dart';
 import 'token_usage.dart';
@@ -54,19 +55,26 @@ class HistoryEntry {
     required this.seed,
     required this.batchSize,
     this.action = GenerateAction.generate,
-    this.tool,
+    String? tool,
     this.file,
     this.bytes,
     int? width,
     int? height,
     this.original,
-    this.variant,
+    String? variant,
     this.toolParams,
     this.index = 0,
     this.variationOriginal = false,
     DateTime? time,
     Object? batch,
-  }) : width = width ?? params.width,
+  }) : toolId = imageToolId(tool),
+       variantId = switch (variant) {
+         '蒙版' => 'mask',
+         '生成' => 'generated',
+         '混合' => 'blend',
+         _ => variant,
+       },
+       width = width ?? params.width,
        height = height ?? params.height,
        time = time ?? DateTime.now(),
        batch = batch ?? Object();
@@ -92,8 +100,9 @@ class HistoryEntry {
   /// 文生图、图生图还是局部重绘，历史栏里用小图标标出来。
   final GenerateAction action;
 
-  /// 用图片工具做出来的（增强、变体、放大、导演工具）时是工具名。
-  final String? tool;
+  /// 工具和结果类型只存 ID，显示时才翻译，切换语言不改变文件名模板。
+  final String? toolId;
+  String? get tool => imageToolLabel(toolId);
 
   /// 存下来的文件；没存上时为空，图片留在内存里。
   final File? file;
@@ -107,7 +116,13 @@ class HistoryEntry {
   final HistoryEntry? original;
 
   /// 一次返回几张时这张是哪一种（移除背景的「蒙版 / 生成 / 混合」）。
-  final String? variant;
+  final String? variantId;
+  String? get variant => switch (variantId) {
+    'mask' => tr.mask,
+    'generated' => tr.generatedVariant,
+    'blend' => tr.blend,
+    _ => variantId,
+  };
 
   /// 同一次返回的几种（包括自己）；只有一张时为空。
   List<HistoryEntry> variants = const [];
@@ -258,6 +273,9 @@ class ImportOptions {
   }
 }
 
+/// 任务判断只看类型，用户切换显示语言不会影响进度、预览或批量生成。
+enum GenerationTask { generate, encodeVibe, enhance, variations, upscale, director }
+
 /// 生成页的状态：参数、参考图、账户、历史和生成过程。
 class GenerateController extends ChangeNotifier {
   GenerateController({
@@ -342,10 +360,19 @@ class GenerateController extends ChangeNotifier {
     return a.usagePercent;
   }
 
-  bool busy = false;
+  GenerationTask? task;
+  bool get busy => task != null;
 
   /// 正在做什么（生成中、放大中……），显示在生成按钮和图片区。
-  String? busyLabel;
+  String? get busyLabel => switch (task) {
+    GenerationTask.generate => tr.generating,
+    GenerationTask.encodeVibe => tr.encodingVibe,
+    GenerationTask.enhance => tr.enhancing,
+    GenerationTask.variations => tr.generatingVariations,
+    GenerationTask.upscale => tr.upscaling,
+    GenerationTask.director => tr.runningTool(directorTool.label),
+    null => null,
+  };
 
   /// 流式生成的中间预览（官网默认头几步不显示，这时为空）。
   Uint8List? preview;
@@ -610,20 +637,20 @@ class GenerateController extends ChangeNotifier {
       if (!meter.overflows) {
         _tooLong.remove(key);
       } else if (!usage.estimated && _tooLong.add(key)) {
-        _tell('$name太长，超出的部分会被截掉。现在用了 ${meter.counts.join(' + ')} / ${meter.limit} 个词元');
+        _tell(tr.promptTruncated(name, meter.counts.join(' + '), meter.limit));
       }
     }
 
-    check('prompt', p.characters.isEmpty ? '提示词' : '基础提示词', usage.promptMeter);
-    if (!p.isMedium) check('negative', '负面提示词', usage.negativeMeter);
+    check('prompt', p.characters.isEmpty ? tr.prompt : tr.basePrompt, usage.promptMeter);
+    if (!p.isMedium) check('negative', tr.negativePrompt, usage.negativeMeter);
     for (var i = 0; i < p.characters.length; i++) {
-      check('char$i', '角色 ${i + 1} 的提示词', usage.characterMeter(i, negative: false));
-      check('charUc$i', '角色 ${i + 1} 的负面提示词', usage.characterMeter(i, negative: true));
+      check('char$i', tr.characterPrompt(i + 1), usage.characterMeter(i, negative: false));
+      check('charUc$i', tr.characterNegativePrompt(i + 1), usage.characterMeter(i, negative: true));
     }
     if (!p.model.hasCharacters) {
       for (final (key, text) in [('prompt', p.prompt), ('negative', p.negativePrompt)]) {
         if (longestRandomOptions(text).split('|').length > 5) {
-          _tellOnce('promptMixTooMany-$key', '提示词混合最多 6 段，多出来的「|」会被忽略');
+          _tellOnce('promptMixTooMany-$key', tr.blendLimit);
         }
       }
     }
@@ -788,7 +815,7 @@ class GenerateController extends ChangeNotifier {
 
     if (model.hasModeToggle && src.mode != p.mode) {
       p.mode = src.mode;
-      notices.add('模式切换成了 ${src.mode.label}');
+      notices.add(tr.modeChanged(src.mode.label));
     }
     if (o.prompt) p.prompt = clean(src.prompt);
     if (o.uc) {
@@ -807,7 +834,7 @@ class GenerateController extends ChangeNotifier {
       var list = o.appendCharacters ? [...p.characters, ...imported] : imported;
       if (list.length > model.maxCharacters) {
         notices.add(
-          '最多 ${model.maxCharacters} 个角色，只导入了 ${(model.maxCharacters - before).clamp(0, 99)} 个',
+          tr.importedCharacters(model.maxCharacters, (model.maxCharacters - before).clamp(0, 99)),
         );
         list = list.take(model.maxCharacters).toList();
       }
@@ -866,7 +893,7 @@ class GenerateController extends ChangeNotifier {
       (width, height) = await readImageSize(bytes);
     } catch (_) {
       // 不是图片或者格式不认识。
-      error = '这张图读不出来，换一张试试';
+      error = tr.tryAnotherImage;
       notifyListeners();
       return false;
     }
@@ -893,7 +920,7 @@ class GenerateController extends ChangeNotifier {
     try {
       bytes = await entry.readBytes();
     } on FileSystemException catch (e) {
-      error = '读不到这张图：${e.message}（${e.path}）';
+      error = tr.readImagePathFailed(e.message, e.path ?? '');
       notifyListeners();
       return false;
     }
@@ -941,7 +968,7 @@ class GenerateController extends ChangeNotifier {
     try {
       thumb = await thumbnailPng(bytes);
     } catch (_) {
-      error = '这张图读不出来，换一张试试';
+      error = tr.tryAnotherImage;
       notifyListeners();
       return null;
     }
@@ -981,7 +1008,7 @@ class GenerateController extends ChangeNotifier {
   Future<void> encodeVibeNow(VibeReference v) async {
     if (encodingVibes.contains(v) || v.image == null || !params.model.encodesVibes) return;
     if (!settings.isConnectionSet) {
-      error = '先在设置里填服务地址和密钥';
+      error = tr.setConnectionFirst;
       notifyListeners();
       return;
     }
@@ -1007,7 +1034,7 @@ class GenerateController extends ChangeNotifier {
     final existing = v.encodingFor(model);
     if (existing != null) return existing;
     final image = v.image;
-    if (image == null) throw NaiException('「${v.name}」没有当前模型的编码，只能用原图重新编码');
+    if (image == null) throw NaiException(tr.missingVibeEncoding(v.name));
     final hash = _hashOf(v);
     var data = await vibeCache?.read(hash, model, v.informationExtracted);
     if (data == null) {
@@ -1015,7 +1042,7 @@ class GenerateController extends ChangeNotifier {
       try {
         png = await toPng(image);
       } catch (e) {
-        throw NaiException('「${v.name}」的图读不出来：$e');
+        throw NaiException(tr.unreadableVibe(v.name, e));
       }
       data = await client.encodeVibe(
         image: png,
@@ -1096,7 +1123,7 @@ class GenerateController extends ChangeNotifier {
     try {
       await readImageSize(bytes);
     } catch (_) {
-      error = '这张图读不出来，换一张试试';
+      error = tr.tryAnotherImage;
       notifyListeners();
       return false;
     }
@@ -1141,14 +1168,14 @@ class GenerateController extends ChangeNotifier {
     return Uint8List.fromList(ZipEncoder().encode(archive));
   }
 
-  /// 读官网打包下载的精准参考 zip，加到列表后面。出错时返回中文说明。
+  /// 读官网打包下载的精准参考 zip，加到列表后面。出错时返回说明。
   Future<String?> importPreciseZip(Uint8List bytes) async {
     try {
       final archive = ZipDecoder().decodeBytes(bytes);
       final metaFile = archive.findFile('metadata.json');
-      if (metaFile == null) return '压缩包里没有 metadata.json，不是官网导出的精准参考包';
+      if (metaFile == null) return tr.noReferenceMetadata;
       final meta = jsonDecode(utf8.decode(metaFile.content));
-      if (meta is! List) return '压缩包里的 metadata.json 看不懂';
+      if (meta is! List) return tr.invalidReferenceMetadata;
       final added = <PreciseReference>[];
       for (final item in meta) {
         if (item is! Map || item['filename'] is! String) continue;
@@ -1169,14 +1196,14 @@ class GenerateController extends ChangeNotifier {
           ),
         );
       }
-      if (added.isEmpty) return '压缩包里没有能用的精准参考图';
+      if (added.isEmpty) return tr.noReferenceImages;
       _ensureModel((m) => m.hasPreciseReference);
       preciseRefs.addAll(added);
       error = null;
       notifyListeners();
       return null;
     } on Exception catch (e) {
-      return '导入精准参考压缩包失败：$e';
+      return tr.referenceImportFailed(e);
     }
   }
 
@@ -1197,20 +1224,20 @@ class GenerateController extends ChangeNotifier {
 
   String? _preciseProblem(ImageModel model, GenerateAction action) {
     if (!model.hasPreciseReference) {
-      return '${model.label} 不能用精准参考，换成 V4.5 或 V5 才会发送';
+      return tr.modelNoPrecise(model.label);
     }
     if (action == GenerateAction.infill && !model.hasPreciseInInpaint) {
-      return '${model.label} 局部重绘时不能用精准参考，这次不会发送';
+      return tr.noPreciseInpaint(model.label);
     }
     return null;
   }
 
   String? _vibeProblem(ImageModel model, GenerateAction action) {
-    if (!model.hasVibes) return 'V5 不能用 Vibe，换成旧版模型才会发送';
+    if (!model.hasVibes) return tr.v5NoVibe;
     if (action == GenerateAction.infill && model.encodesVibes) {
-      return '${model.label} 局部重绘时不能用 Vibe，这次不会发送';
+      return tr.noVibeInpaint(model.label);
     }
-    if (_sendPrecise(model, action)) return '已经有精准参考了，两种只能用一种，Vibe 这次不会发送';
+    if (_sendPrecise(model, action)) return tr.vibeConflict;
     return null;
   }
 
@@ -1393,7 +1420,7 @@ class GenerateController extends ChangeNotifier {
     height: e.height,
     index: e.index,
     id: e.file?.uri.pathSegments.last.split('.').first,
-    type: _generationType(e.action, e.tool),
+    type: _generationType(e.action, e.toolId),
     characters: _metaCharacters(e.params),
   );
 
@@ -1419,18 +1446,12 @@ class GenerateController extends ChangeNotifier {
 
   /// 官网文件名里的 {type}：局部重绘、增强、变体、放大、图生图、导演工具名；普通生成是空的。
   static String _generationType(GenerateAction action, String? tool) {
-    switch (tool) {
-      case '增强':
-        return 'enhanced';
-      case '变体':
-        return 'variations';
-      case '放大':
-        return 'upscale';
-      case final String t:
-        for (final d in DirectorTool.values) {
-          if (d.label == t) return d.id;
-        }
-        return '';
+    if (tool != null) {
+      if (const {'enhanced', 'variations', 'upscale'}.contains(tool) ||
+          DirectorTool.values.any((d) => d.id == tool)) {
+        return tool;
+      }
+      return '';
     }
     return switch (action) {
       GenerateAction.infill => 'inpaint',
@@ -1441,16 +1462,16 @@ class GenerateController extends ChangeNotifier {
 
   // ---------------------------------------------------------------- 生成
 
-  /// 生成前检查，有问题返回中文说明。
+  /// 生成前检查，有问题返回说明。
   String? validate() {
     final p = params;
-    if (p.prompt.trim().isEmpty && p.activeCharacters.isEmpty) return '先写点提示词';
-    if (p.width % 64 != 0 || p.height % 64 != 0) return '宽和高都要是 64 的倍数';
-    if (p.width * p.height > maxPixels) return '图片太大了：宽 × 高不能超过 $maxPixels 像素';
+    if (p.prompt.trim().isEmpty && p.activeCharacters.isEmpty) return tr.enterPromptFirst;
+    if (p.width % 64 != 0 || p.height % 64 != 0) return tr.dimensionMultiple;
+    if (p.width * p.height > maxPixels) return tr.imagePixelLimit(maxPixels);
     final seed = p.seed;
-    if (seed != null && !isValidSeed(seed)) return '种子要是 0 到 $maxSeed 之间的整数';
+    if (seed != null && !isValidSeed(seed)) return tr.seedRange(maxSeed);
     if (p.effectiveSampler == Sampler.ddim && ddimBadSteps.contains(p.effectiveSteps)) {
-      return 'DDIM 配 ${p.effectiveSteps} 步已知会出错，换个步数或采样器';
+      return tr.ddimBadSteps(p.effectiveSteps);
     }
     if (cost?.tooLong ?? false) return tooLongMessage;
     return _referenceProblem(p, action);
@@ -1459,15 +1480,18 @@ class GenerateController extends ChangeNotifier {
   String? _referenceProblem(GenerationParams p, GenerateAction action) {
     if (_sendVibes(p.model, action)) {
       if (enabledVibes.length > maxVibes) {
-        return 'Vibe 最多同时用 $maxVibes 张，关掉或移除几张';
+        return tr.vibeLimit(maxVibes);
       }
       for (final v in enabledVibes) {
         if (v.image == null && !p.model.encodesVibes) {
-          return '「${v.name}」只导入了编码，${p.model.label} 要用原图';
+          return tr.vibeRequiresSource(v.name, p.model.label);
         }
         if (v.image == null && v.encodingFor(p.wireModel) == null) {
-          return '「${v.name}」只导入了编码，没有 ${p.model.label}、信息提取 '
-              '${v.informationExtracted.toStringAsFixed(2)} 的版本。换模型、改信息提取，或者用原图';
+          return tr.vibeEncodingMismatch(
+            v.name,
+            p.model.label,
+            v.informationExtracted.toStringAsFixed(2),
+          );
         }
       }
     }
@@ -1478,7 +1502,7 @@ class GenerateController extends ChangeNotifier {
   bool _ready() {
     if (busy) return false;
     if (!settings.isConnectionSet) {
-      error = '先在设置里填服务地址和密钥';
+      error = tr.setConnectionFirst;
       notifyListeners();
       return false;
     }
@@ -1497,22 +1521,22 @@ class GenerateController extends ChangeNotifier {
     // 官网：固定种子、参数和上一次完全一样时不再生成（结果会一模一样）。
     final key = _generationKey();
     if (key != null && key == _lastGenerationKey) {
-      return _fail('参数和上一次生成完全一样。换个种子，或者清空种子再生成');
+      return _fail(tr.duplicateGeneration);
     }
 
     final request = _resolvePrompts(_requestParams());
     final seed = request.seed ?? randomSeed();
     final base = baseImage;
-    await _run('生成中', (client) async {
+    await _run(GenerationTask.generate, (client) async {
       final _PreparedBase? prepared;
       try {
         prepared = base == null ? null : await _prepareBase(base, request.width, request.height);
       } on NaiException {
         rethrow;
       } on MaskTooSmall {
-        throw NaiException('蒙版太小了，涂大一点再试');
+        throw NaiException(tr.paintLargerMask);
       } catch (e) {
-        throw NaiException('基础图处理失败：$e');
+        throw NaiException(tr.baseImageFailed(e));
       }
       final action = actionFor(hasImage: prepared != null, hasMask: prepared?.mask != null);
       final focused = prepared?.requestWidth != null;
@@ -1533,7 +1557,7 @@ class GenerateController extends ChangeNotifier {
         try {
           images = [for (final img in images) await compose(img)];
         } catch (e) {
-          throw NaiException('重绘结果贴回原图失败：$e');
+          throw NaiException(tr.mergeInpaintFailed(e));
         }
       }
       await _addResults(
@@ -1541,7 +1565,7 @@ class GenerateController extends ChangeNotifier {
         params: request,
         seed: seed,
         action: action,
-        tool: focused ? '聚焦重绘' : null,
+        tool: focused ? 'focused-inpaint' : null,
         width: focused ? request.width : null,
         height: focused ? request.height : null,
       );
@@ -1595,7 +1619,7 @@ class GenerateController extends ChangeNotifier {
       batchIndex = null;
       cooldownLeft = null;
       if (!_disposed) {
-        if (batchStopping) _tell('已停止，生成了 $done / $total 批');
+        if (batchStopping) _tell(tr.batchesStopped(done, total));
         batchStopping = false;
         notifyListeners();
       }
@@ -1798,8 +1822,8 @@ class GenerateController extends ChangeNotifier {
         ..prompt = resolve(c.prompt)
         ..uc = resolve(c.uc);
     }
-    if (circular.isNotEmpty) _tell('片段互相引用，已去掉：${circular.join('、')}');
-    if (missing.isNotEmpty) _tell('找不到这些片段，已去掉：${missing.join('、')}');
+    if (circular.isNotEmpty) _tell(tr.circularChunks(circular.join(tr.listSeparator)));
+    if (missing.isNotEmpty) _tell(tr.missingChunks(missing.join(tr.listSeparator)));
     return p;
   }
 
@@ -1966,7 +1990,7 @@ class GenerateController extends ChangeNotifier {
         _estimateProgress(parameters);
         images = await client.generateImage(body);
       }
-      if (images.isEmpty) throw NaiException('服务器没有返回图片');
+      if (images.isEmpty) throw NaiException(tr.noImageReturned);
       _learnGenerationRate(parameters, watch.elapsedMilliseconds);
       _endProgress(done: true);
       return images;
@@ -2082,7 +2106,7 @@ class GenerateController extends ChangeNotifier {
         final (tw, th) = preciseReferenceSize(w, h, v5: v5);
         png = await fitReference(r.image, tw, th, cover: v5);
       } catch (e) {
-        throw NaiException('精准参考图处理失败：$e');
+        throw NaiException(tr.preciseProcessingFailed(e));
       }
       inputs.add(
         PreciseInput(
@@ -2104,7 +2128,7 @@ class GenerateController extends ChangeNotifier {
       try {
         png = await fitReference(v.image!, 448, 448, cover: false);
       } catch (e) {
-        throw NaiException('「${v.name}」的图读不出来：$e');
+        throw NaiException(tr.unreadableVibe(v.name, e));
       }
       inputs.add(
         VibeInput(
@@ -2123,7 +2147,7 @@ class GenerateController extends ChangeNotifier {
     var encoded = false;
     for (final v in enabledVibes) {
       if (!vibeEncoded(v)) {
-        busyLabel = '编码 Vibe';
+        task = GenerationTask.encodeVibe;
         if (!_disposed) notifyListeners();
       }
       final had = v.encodings.length;
@@ -2137,8 +2161,8 @@ class GenerateController extends ChangeNotifier {
         ),
       );
     }
-    if (busyLabel == '编码 Vibe') {
-      busyLabel = '生成中';
+    if (task == GenerationTask.encodeVibe) {
+      task = GenerationTask.generate;
       if (!_disposed) notifyListeners();
     }
     if (encoded) _vibesChanged();
@@ -2214,14 +2238,14 @@ class GenerateController extends ChangeNotifier {
   }) async {
     if (!_ready()) return;
     if (params.prompt.trim().isEmpty && params.activeCharacters.isEmpty) {
-      return _fail('增强要用当前的提示词，先写点提示词');
+      return _fail(tr.enhanceNeedsPrompt);
     }
     final useMax = max && params.model.isV5;
     final request = _resolvePrompts(
       _enhanceParams(entry, strength: strength, noise: noise, scale: useMax ? 1 : scale),
     );
     final seed = request.seed ?? randomSeed();
-    await _run('增强中', (client) async {
+    await _run(GenerationTask.enhance, (client) async {
       final image = await _fitEntry(entry, request.width, request.height);
       final images = await _generateImages(
         client,
@@ -2237,7 +2261,7 @@ class GenerateController extends ChangeNotifier {
         params: request,
         seed: seed,
         action: GenerateAction.img2img,
-        tool: '增强',
+        tool: 'enhanced',
         sizeFromImage: useMax,
         original: entry,
       );
@@ -2269,7 +2293,7 @@ class GenerateController extends ChangeNotifier {
     if (!_ready()) return;
     final request = _variationParams(entry);
     final seed = randomSeed();
-    await _run('生成变体', (client) async {
+    await _run(GenerationTask.variations, (client) async {
       final image = await _fitEntry(entry, request.width, request.height);
       final images = await _generateImages(
         client,
@@ -2283,7 +2307,7 @@ class GenerateController extends ChangeNotifier {
         params: request,
         seed: seed,
         action: GenerateAction.img2img,
-        tool: '变体',
+        tool: 'variations',
         variationOf: entry,
       );
     });
@@ -2294,17 +2318,17 @@ class GenerateController extends ChangeNotifier {
   /// 官网的「放大」：放大 4 倍，不改画面内容。
   Future<void> upscale(HistoryEntry entry) async {
     if (!_ready()) return;
-    if (upscaleCostFor(entry) == null) return _fail('这张图太大了，不能再放大');
-    await _run('放大中', (client) async {
+    if (upscaleCostFor(entry) == null) return _fail(tr.tooLargeToUpscale);
+    await _run(GenerationTask.upscale, (client) async {
       final png = await _entryPng(entry);
       final images = await client.upscale(png);
-      if (images.isEmpty) throw NaiException('服务器没有返回图片');
+      if (images.isEmpty) throw NaiException(tr.noImageReturned);
       await _addResults(
         images,
         params: entry.params,
         seed: entry.seed,
         action: entry.action,
-        tool: '放大',
+        tool: 'upscale',
         sizeFromImage: true,
         original: entry,
       );
@@ -2315,7 +2339,7 @@ class GenerateController extends ChangeNotifier {
     try {
       return await entry.readBytes();
     } on FileSystemException catch (e) {
-      throw NaiException('读不到这张图：${e.message}（${e.path}）');
+      throw NaiException(tr.readImagePathFailed(e.message, e.path ?? ''));
     }
   }
 
@@ -2324,7 +2348,7 @@ class GenerateController extends ChangeNotifier {
     try {
       return await toPng(bytes);
     } catch (e) {
-      throw NaiException('这张图读不出来：$e');
+      throw NaiException(tr.imageLoadError(e));
     }
   }
 
@@ -2333,16 +2357,15 @@ class GenerateController extends ChangeNotifier {
     try {
       return await fitToPng(bytes, width, height);
     } catch (e) {
-      throw NaiException('这张图读不出来：$e');
+      throw NaiException(tr.imageLoadError(e));
     }
   }
 
   // ---------------------------------------------------------------- 公共流程
 
   /// 跑一个要连服务器的操作：管忙碌状态、错误、关连接，结束后刷新余额。
-  Future<void> _run(String label, Future<void> Function(NaiClient client) body) async {
-    busy = true;
-    busyLabel = label;
+  Future<void> _run(GenerationTask current, Future<void> Function(NaiClient client) body) async {
+    task = current;
     error = null;
     preview = null;
     _imagesArrived = false;
@@ -2358,8 +2381,7 @@ class GenerateController extends ChangeNotifier {
       error = e.message;
     } finally {
       client?.close();
-      busy = false;
-      busyLabel = null;
+      task = null;
       preview = null;
       _clearPending();
       if (!_disposed) notifyListeners();
@@ -2378,7 +2400,7 @@ class GenerateController extends ChangeNotifier {
     int? height,
     bool sizeFromImage = false,
     HistoryEntry? original,
-    List<String>? variantLabels,
+    List<String>? variantIds,
     Map<String, Object?>? toolParams,
     HistoryEntry? variationOf,
   }) async {
@@ -2392,7 +2414,7 @@ class GenerateController extends ChangeNotifier {
           seed: variationOf.seed,
           batchSize: 1,
           action: variationOf.action,
-          tool: variationOf.tool,
+          tool: variationOf.toolId,
           file: variationOf.file,
           bytes: variationOf.bytes,
           width: variationOf.width,
@@ -2438,7 +2460,7 @@ class GenerateController extends ChangeNotifier {
       try {
         file = await imageStore.save(bytes, seed: actualSeed, time: time, name: name);
       } on FileSystemException catch (e) {
-        saveError ??= '图片生成了，但没存上：${e.message}（${e.path}）';
+        saveError ??= tr.saveGeneratedFailed(e.message, e.path ?? '');
       }
       entries.add(
         HistoryEntry(
@@ -2452,7 +2474,7 @@ class GenerateController extends ChangeNotifier {
           width: w,
           height: h,
           original: original,
-          variant: variantLabels != null && i < variantLabels.length ? variantLabels[i] : null,
+          variant: variantIds != null && i < variantIds.length ? variantIds[i] : null,
           toolParams: toolParams,
           index: first + i,
           time: time,
@@ -2460,7 +2482,7 @@ class GenerateController extends ChangeNotifier {
         ),
       );
     }
-    if (variantLabels != null && entries.length > 1) {
+    if (variantIds != null && entries.length > 1) {
       for (final e in entries) {
         e.variants = entries;
       }
@@ -2617,7 +2639,7 @@ class GenerateController extends ChangeNotifier {
     }
     params.highEffortOnly = preciseRefs.isNotEmpty;
     if (params.model.hasEffort && params.effort == Effort.medium && params.highEffortOnly) {
-      _tellOnce('preciseHighEffort', '精准参考要用标准档：有精准参考图时按标准档生成，删掉精准参考图就回到节省档');
+      _tellOnce('preciseHighEffort', tr.preciseRequiresStandard);
     }
     super.notifyListeners();
   }

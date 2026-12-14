@@ -11,14 +11,12 @@ import '../../core/image_store.dart';
 import '../../core/local_image.dart';
 import '../../core/save_location.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart';
 import 'widgets.dart';
 
-const _thumbTip =
-    'Ctrl+点击：复用参数（不含种子）\n'
-    'Shift+点击：复用种子\n'
-    'Ctrl+Alt+点击：多选；Shift+Alt+点击：选一段';
+String get _thumbTip => tr.historyShortcuts;
 
 Future<bool> _confirm(BuildContext context, String title, String text, String button) async =>
     await showDialog<bool>(
@@ -28,7 +26,7 @@ Future<bool> _confirm(BuildContext context, String title, String text, String bu
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('算了')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr.neverMind)),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(button)),
         ],
       ),
@@ -46,9 +44,9 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
   if (entries.isEmpty) return;
   final ok = await _confirm(
     context,
-    selected ? '下载选中的图片？' : '下载全部图片？',
-    selected ? '会把选中的 ${entries.length} 张打成 ZIP 下载' : '图片很多时可能要等一会儿，也可能失败',
-    '下载 ZIP',
+    selected ? tr.downloadSelectedTitle : tr.downloadAllTitle,
+    selected ? tr.downloadZipHint(entries.length) : tr.largeZipWarning,
+    tr.downloadZip,
   );
   if (!ok || !context.mounted) return;
   final now = DateTime.now();
@@ -62,16 +60,16 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
   if (count == 1) {
     single = await chooseSaveLocation(
       suggestedName: '${base}_1-of-1.zip',
-      acceptedTypeGroups: const [
-        XTypeGroup(label: '压缩包', extensions: ['zip']),
+      acceptedTypeGroups: [
+        XTypeGroup(label: tr.archive, extensions: ['zip']),
       ],
     );
     if (single == null) return;
   } else {
-    folder = await chooseSaveFolder(confirmButtonText: '存到这里');
+    folder = await chooseSaveFolder(confirmButtonText: tr.saveHere);
     if (folder == null) return;
   }
-  if (context.mounted) showMessage(context, '正在打包 ${entries.length} 张图（$count 个 ZIP）…');
+  if (context.mounted) showMessage(context, tr.packingImages(entries.length, count));
   try {
     final zips = await c.zipEntries(entries);
     for (final (i, zip) in zips.indexed) {
@@ -79,9 +77,11 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
       await File(path).writeAsBytes(zip, flush: true);
       await savedFile(path);
     }
-    if (context.mounted) showMessage(context, Platform.isAndroid ? '图片已存到「下载」' : '图片已下载');
+    if (context.mounted) {
+      showMessage(context, Platform.isAndroid ? tr.savedToDownloads : tr.imagesDownloaded);
+    }
   } on FileSystemException catch (e) {
-    if (context.mounted) showMessage(context, '保存失败：${e.message}');
+    if (context.mounted) showMessage(context, tr.saveFailed(e.message));
   }
 }
 
@@ -147,11 +147,9 @@ class _HistoryPanelState extends State<HistoryPanel> {
     final selected = c.historySelection.isNotEmpty;
     final ok = await _confirm(
       context,
-      selected ? '删掉选中的图？' : '清空历史？',
-      selected
-          ? '从历史里删掉选中的 ${c.historySelection.length} 张图（文件保留在图片文件夹里）'
-          : '确定要清空历史吗？图片文件会保留在图片文件夹里',
-      selected ? '删掉选中的' : '清空历史',
+      selected ? tr.removeSelectedTitle : tr.clearHistoryTitle,
+      selected ? tr.removeSelectedHint(c.historySelection.length) : tr.clearHistoryHint,
+      selected ? tr.removeSelected : tr.clearHistory,
     );
     if (!ok) return;
     if (selected) {
@@ -228,7 +226,9 @@ class _HistoryPanelState extends State<HistoryPanel> {
                 children: [
                   Expanded(
                     child: Text(
-                      selecting ? '已选 ${controller.historySelection.length} 张' : '历史',
+                      selecting
+                          ? context.l10n.selectedImages(controller.historySelection.length)
+                          : context.l10n.history,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
@@ -239,7 +239,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                       FlatIconButton(
                         size: 44,
                         icon: Icons.deselect,
-                        tooltip: '取消选择',
+                        tooltip: context.l10n.deselect,
                         onPressed: controller.clearHistorySelection,
                       )
                     else
@@ -247,7 +247,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                         size: 44,
                         icon: lock ? Icons.lock_outline : Icons.lock_open,
                         color: lock ? Palette.accent : Palette.muted,
-                        tooltip: lock ? '恢复自动滚动' : '锁定滚动位置',
+                        tooltip: lock ? context.l10n.autoScroll : context.l10n.lockScroll,
                         onPressed: () {
                           controller.settings.historyScrollLock = !lock;
                           controller.settingsChanged();
@@ -256,13 +256,15 @@ class _HistoryPanelState extends State<HistoryPanel> {
                     FlatIconButton(
                       size: 44,
                       icon: Icons.download_outlined,
-                      tooltip: selecting ? '选中的打包下载（ZIP）' : '全部打包下载（ZIP）',
+                      tooltip: selecting ? context.l10n.zipSelected : context.l10n.zipAll,
                       onPressed: () => downloadHistoryZip(context, controller),
                     ),
                     FlatIconButton(
                       size: 44,
                       icon: Icons.delete_outline,
-                      tooltip: selecting ? '删掉选中的（文件保留）' : '清空历史（文件保留）',
+                      tooltip: selecting
+                          ? context.l10n.removeSelectedKeepFiles
+                          : context.l10n.clearKeepFiles,
                       onPressed: _deleteSelected,
                     ),
                   ],
@@ -270,7 +272,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                     size: 48,
                     iconSize: 22,
                     icon: Icons.close,
-                    tooltip: '关闭历史',
+                    tooltip: context.l10n.closeHistory,
                     onPressed: onCollapse,
                   ),
                 ],
@@ -313,15 +315,21 @@ class _HistoryPanelState extends State<HistoryPanel> {
                 padding: const EdgeInsets.only(left: 12, right: 6),
                 child: Row(
                   children: [
-                    const Text('历史', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                    if (selecting) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        '已选 ${controller.historySelection.length}',
-                        style: const TextStyle(fontSize: 12, color: Palette.accent),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: selecting
+                            ? Text(
+                                context.l10n.selectedCount(controller.historySelection.length),
+                                style: const TextStyle(fontSize: 12, color: Palette.accent),
+                              )
+                            : Text(
+                                context.l10n.history,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                              ),
                       ),
-                    ],
-                    const Spacer(),
+                    ),
                     if (onCollapse != null)
                       const Icon(Icons.chevron_right, size: 20, color: Palette.muted),
                   ],
@@ -339,7 +347,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                     icon: Icons.close,
                     iconSize: 14,
                     size: 28,
-                    tooltip: '取消选择',
+                    tooltip: context.l10n.deselect,
                     onPressed: controller.clearHistorySelection,
                   )
                 else
@@ -348,7 +356,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                     iconSize: 14,
                     size: 28,
                     color: lock ? Palette.accent : Palette.faint,
-                    tooltip: '锁定滚动位置（出新图时不自动滚动）',
+                    tooltip: context.l10n.lockScrollHint,
                     onPressed: () {
                       controller.settings.historyScrollLock = !lock;
                       controller.settingsChanged();
@@ -358,14 +366,16 @@ class _HistoryPanelState extends State<HistoryPanel> {
                   icon: Icons.download_outlined,
                   iconSize: 15,
                   size: 28,
-                  tooltip: selecting ? '选中的打包下载（ZIP）' : '全部打包下载（ZIP）',
+                  tooltip: selecting ? context.l10n.zipSelected : context.l10n.zipAll,
                   onPressed: history.isEmpty ? null : () => downloadHistoryZip(context, controller),
                 ),
                 FlatIconButton(
                   icon: Icons.delete_outline,
                   iconSize: 15,
                   size: 28,
-                  tooltip: selecting ? '删掉选中的（文件保留）' : '清空历史（文件保留）',
+                  tooltip: selecting
+                      ? context.l10n.removeSelectedKeepFiles
+                      : context.l10n.clearKeepFiles,
                   onPressed: history.isEmpty ? null : _deleteSelected,
                 ),
               ],
@@ -383,7 +393,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 10),
               child: SquareButton(
                 icon: Icons.folder_open_outlined,
-                tooltip: '打开图片文件夹',
+                tooltip: context.l10n.openImageFolder,
                 onPressed: () => openFolder(controller.imageStore.root),
               ),
             ),
@@ -405,7 +415,7 @@ class _PinsButton extends StatelessWidget {
     final c = controller;
     final on = c.viewingPins;
     return Tooltip(
-      message: on ? '回到生成的图' : '看钉图板',
+      message: on ? context.l10n.backToResults : context.l10n.openBoard,
       child: Material(
         color: on ? Palette.raised : Colors.transparent,
         borderRadius: BorderRadius.circular(4),
@@ -427,7 +437,7 @@ class _PinsButton extends StatelessWidget {
               children: [
                 const Icon(Icons.push_pin_outlined, size: 14),
                 const SizedBox(width: 6),
-                const Text('钉图', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(context.l10n.pin, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 const SizedBox(width: 6),
                 Text(
                   '${c.activeBoard.pins.length}',
@@ -608,7 +618,8 @@ class _ThumbState extends State<_Thumb> {
 
   Future<void> _remove() async {
     final e = widget.entry;
-    if (await _confirm(context, '删掉这张图？', '从历史里拿掉（文件保留在图片文件夹里）', '删掉') && mounted) {
+    if (await _confirm(context, tr.removeImageTitle, tr.removeImageHint, tr.deleteItem) &&
+        mounted) {
       widget.controller.removeFromHistory(e);
     }
   }
@@ -632,14 +643,15 @@ class _ThumbState extends State<_Thumb> {
           shrinkWrap: true,
           children: [
             if (widget.directorMode) ...[
-              if (e.toolParams != null) item(context, _HistoryAction.tool, Icons.tune, '复用导演工具设置'),
+              if (e.toolParams != null)
+                item(context, _HistoryAction.tool, Icons.tune, tr.reuseTool),
             ] else ...[
-              item(context, _HistoryAction.reuse, Icons.tune, '复用参数（不含种子）'),
-              item(context, _HistoryAction.seed, Icons.casino_outlined, '只复用种子'),
-              item(context, _HistoryAction.both, Icons.restore, '复用参数和种子'),
+              item(context, _HistoryAction.reuse, Icons.tune, tr.reuseWithoutSeed),
+              item(context, _HistoryAction.seed, Icons.casino_outlined, tr.reuseSeedOnly),
+              item(context, _HistoryAction.both, Icons.restore, tr.reuseWithSeed),
             ],
-            item(context, _HistoryAction.select, Icons.checklist, '多选'),
-            item(context, _HistoryAction.remove, Icons.delete_outline, '从历史中移除'),
+            item(context, _HistoryAction.select, Icons.checklist, tr.multiSelect),
+            item(context, _HistoryAction.remove, Icons.delete_outline, tr.removeFromHistory),
           ],
         ),
       ),
@@ -653,11 +665,11 @@ class _ThumbState extends State<_Thumb> {
           reuseSeed: action != _HistoryAction.reuse,
         );
         final what = switch (action) {
-          _HistoryAction.reuse => '参数',
-          _HistoryAction.seed => '种子',
-          _ => '参数和种子',
+          _HistoryAction.reuse => tr.parameters,
+          _HistoryAction.seed => tr.seed,
+          _ => tr.parametersAndSeed,
         };
-        showMessage(context, '已复用这张图的$what');
+        showMessage(context, tr.reusedFromImage(what));
         widget.onReused?.call();
       case _HistoryAction.tool:
         if (c.copyToolSettings(e)) widget.onReused?.call();
@@ -700,11 +712,11 @@ class _ThumbState extends State<_Thumb> {
     }
     widget.controller.reuse(e, reuseParams: ctrl, reuseSeed: shift);
     final what = ctrl && shift
-        ? '参数和种子'
+        ? tr.parametersAndSeed
         : ctrl
-        ? '参数'
-        : '种子';
-    showMessage(context, '已复用这张图的$what');
+        ? tr.parameters
+        : tr.seed;
+    showMessage(context, tr.reusedFromImage(what));
   }
 
   @override
@@ -765,7 +777,7 @@ class _ThumbState extends State<_Thumb> {
                           child: Center(
                             child: FlatIconButton(
                               icon: Icons.refresh,
-                              tooltip: '图片加载失败，点击重试',
+                              tooltip: context.l10n.retryImage,
                               onPressed: () {
                                 image.evict();
                                 setState(() => _retry++);
@@ -792,7 +804,7 @@ class _ThumbState extends State<_Thumb> {
                   Positioned(
                     left: 4,
                     top: 4,
-                    child: badge(const Text('原图', style: TextStyle(fontSize: 11))),
+                    child: badge(Text(context.l10n.sourceImage, style: TextStyle(fontSize: 11))),
                   )
                 else if (e.batchSize > 1)
                   Positioned(

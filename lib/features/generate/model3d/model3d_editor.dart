@@ -13,6 +13,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart' hide Matrix4;
 import 'package:vector_math/vector_math.dart' hide Colors;
 
+import '../../../l10n/language.dart';
 import '../canvas_document.dart';
 import 'gizmo.dart';
 import 'model3d_engine.dart';
@@ -21,12 +22,15 @@ import 'pmx.dart';
 
 /// 官网 3D 图层的两种工具。
 enum Model3DTool {
-  modelTransform('模型变换', 'T', Icons.open_with),
-  pose('姿势', 'P', Icons.accessibility_new);
+  modelTransform('T', Icons.open_with),
+  pose('P', Icons.accessibility_new);
 
-  const Model3DTool(this.label, this.key, this.icon);
+  const Model3DTool(this.key, this.icon);
 
-  final String label;
+  String get label => switch (this) {
+    Model3DTool.modelTransform => tr.modelTransform,
+    Model3DTool.pose => tr.pose,
+  };
   final String key;
   final IconData icon;
 }
@@ -35,7 +39,8 @@ enum Model3DTool {
 typedef View3D = ({Offset origin, double scale, Size canvas});
 
 /// 官网导入按钮接受的文件（官网还收 .pmd 和图片，这里还不支持）。
-const model3DTypes = XTypeGroup(label: '3D 模型', extensions: ['vrm', 'glb', 'gltf', 'pmx', 'zip']);
+XTypeGroup get model3DTypes =>
+    XTypeGroup(label: tr.model3d, extensions: ['vrm', 'glb', 'gltf', 'pmx', 'zip']);
 
 /// 要导入的一个文件。[path] 是它在磁盘上的位置（PMX 要从旁边找贴图）。
 class Model3DFile {
@@ -157,9 +162,7 @@ class Model3DEditor extends ChangeNotifier {
         },
         onError: (Object e) {
           if (_disposed) return;
-          slot.error = e.toString().contains('Impeller')
-              ? '当前渲染模式不支持 3D 模型。切回普通图层可继续绘图'
-              : '3D 图层用不了：$e';
+          slot.error = e.toString().contains('Impeller') ? tr.unsupported3d : tr.layer3dFailed(e);
           if (_workingLayer == l.id) onMessage(slot.error!);
           _notify();
         },
@@ -190,7 +193,7 @@ class Model3DEditor extends ChangeNotifier {
       if (r.warning != null) onMessage(r.warning!);
     } catch (e) {
       slot.failed.add(m.id);
-      onMessage('读不出「${m.name}」：$e');
+      onMessage(tr.modelReadFailed(m.name, e));
     }
     slot.loading.remove(m.id);
     if (_disposed) return;
@@ -314,7 +317,7 @@ class Model3DEditor extends ChangeNotifier {
   /// 官网「Import」：选文件导入到当前 3D 图层。
   Future<void> pickAndImport() async {
     if (!active) return;
-    final files = await openFiles(acceptedTypeGroups: const [model3DTypes]);
+    final files = await openFiles(acceptedTypeGroups: [model3DTypes]);
     final list = <Model3DFile>[];
     for (final f in files) {
       list.add(Model3DFile(f.name, await f.readAsBytes(), path: f.path));
@@ -352,7 +355,7 @@ class Model3DEditor extends ChangeNotifier {
     try {
       model = parsePmx(f.bytes);
     } on FormatException catch (e) {
-      onMessage('读不出「${f.name}」：${e.message}');
+      onMessage(tr.modelReadFailed(f.name, e.message));
       return null;
     }
     final resources = <String, Uint8List>{};
@@ -382,7 +385,7 @@ class Model3DEditor extends ChangeNotifier {
   Model3DSource? _sourceOf(String name, Uint8List bytes) {
     final lower = name.toLowerCase();
     if (lower.endsWith('.pmd')) {
-      onMessage('还不支持 PMD（旧版 MMD 格式）：可以先用 PMXEditor 另存成 PMX 再导入（$name）');
+      onMessage(tr.unsupportedPmd(name));
       return null;
     }
     if (lower.endsWith('.zip')) {
@@ -394,12 +397,12 @@ class Model3DEditor extends ChangeNotifier {
             if (f.isFile) f.name.replaceAll('\\', '/'): Uint8List.fromList(f.content),
         };
       } catch (_) {
-        onMessage('「$name」不是能读的 zip');
+        onMessage(tr.invalidZip(name));
         return null;
       }
       final picked = pickModelFromArchive(files);
       if (picked == null) {
-        onMessage('「$name」里没有 .vrm、.glb、.pmx 或 .gltf');
+        onMessage(tr.zipWithoutModel(name));
         return null;
       }
       return Model3DSource(
@@ -411,7 +414,7 @@ class Model3DEditor extends ChangeNotifier {
     }
     final format = model3DFormatOf(name);
     if (format == null) {
-      onMessage('「$name」不是能导入的 3D 模型');
+      onMessage(tr.invalidModel(name));
       return null;
     }
     return Model3DSource(name: model3DName(name), format: format, bytes: bytes);
@@ -762,8 +765,9 @@ class Model3DEditor extends ChangeNotifier {
   }
 
   /// 给测试和界面看的：图层面板里 3D 图层的说明。
-  static String describe(Model3DLayer s) =>
-      s.models.isEmpty ? '3D（空）' : '3D：${s.models.map((m) => m.name).join('、')}';
+  static String describe(Model3DLayer s) => s.models.isEmpty
+      ? tr.empty3d
+      : tr.modelNames(s.models.map((m) => m.name).join(tr.listSeparator));
 
   @override
   void dispose() {

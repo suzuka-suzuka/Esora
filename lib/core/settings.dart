@@ -6,25 +6,33 @@ import 'package:path_provider/path_provider.dart';
 
 import '../api/generation.dart';
 import '../api/proxy.dart';
+import '../l10n/language.dart';
 import 'prompt_chunks.dart';
 import 'secret_box.dart';
 
 export '../api/proxy.dart' show ProxyMode;
+export '../l10n/language.dart' show AppLanguage;
 export 'prompt_chunks.dart';
 
 /// 蒙版的花纹（官网「蒙版显示设置」）。
 enum MaskPattern {
-  solid('纯色'),
-  stripes('斜线'),
-  crosshatch('交叉线'),
-  dots('圆点'),
-  grid('网格'),
-  checker('棋盘格'),
-  hearts('爱心');
+  solid,
+  stripes,
+  crosshatch,
+  dots,
+  grid,
+  checker,
+  hearts;
 
-  const MaskPattern(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    MaskPattern.solid => tr.solid,
+    MaskPattern.stripes => tr.stripes,
+    MaskPattern.crosshatch => tr.crosshatch,
+    MaskPattern.dots => tr.dots,
+    MaskPattern.grid => tr.grid,
+    MaskPattern.checker => tr.checkerboard,
+    MaskPattern.hearts => tr.hearts,
+  };
 }
 
 /// 局部重绘编辑器的工具设置和蒙版显示设置，和官网一样记住上次的选择。
@@ -84,13 +92,15 @@ class MaskPrefs {
 
 /// 画布的笔尖（官网 Round / Soft Round / Square）。
 enum BrushTip {
-  round('圆头'),
-  softRound('柔边'),
-  square('方头');
+  round,
+  softRound,
+  square;
 
-  const BrushTip(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    BrushTip.round => tr.roundBrush,
+    BrushTip.softRound => tr.softBrush,
+    BrushTip.square => tr.squareBrushTip,
+  };
 }
 
 /// 画布编辑器的工具设置，和官网 canvas-toolSettings 一样记住。
@@ -159,6 +169,7 @@ bool get supportsSystemProxy => debugSupportsSystemProxy ?? !Platform.isAndroid;
 /// 需要记住的东西：连接信息、上次用的生成参数和几个开关。
 class AppSettings {
   AppSettings({
+    this.language = AppLanguage.system,
     this.baseUrl = '',
     this.apiKey = '',
     ProxyMode proxyMode = ProxyMode.system,
@@ -223,6 +234,7 @@ class AppSettings {
        importOptions = importOptions ?? {},
        seenHints = seenHints ?? {};
 
+  AppLanguage language;
   String baseUrl;
 
   /// 存进设置文件时由 [SettingsStore] 加密（Windows 用 DPAPI），内存里是明文。
@@ -378,6 +390,7 @@ class AppSettings {
   bool get isConnectionSet => baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;
 
   Map<String, Object?> toJson() => {
+    'language': language.tag,
     'baseUrl': baseUrl,
     'apiKey': apiKey,
     'proxyMode': proxyMode.name,
@@ -438,6 +451,7 @@ class AppSettings {
     final options = json['importOptions'];
     final hints = json['seenHints'];
     return AppSettings(
+      language: AppLanguage.fromTag(json['language']),
       baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
       apiKey: json['apiKey'] is String ? json['apiKey'] as String : '',
       proxyMode: ProxyMode.values.asNameMap()[json['proxyMode']] ?? ProxyMode.system,
@@ -626,9 +640,7 @@ class SettingsStore {
       return sealed;
     }
 
-    final sealed = {
-      for (final field in _secretFields) field: ?await seal(field, json[field]),
-    };
+    final sealed = {for (final field in _secretFields) field: ?await seal(field, json[field])};
     // 加密失败的项照旧明文写，免得密钥丢了。
     return {
       for (final MapEntry(:key, :value) in json.entries)

@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../core/tokenizers.dart';
+import '../l10n/language.dart';
 
 // 和官网一致的选项：模型、档位、质量词、负面预设、采样器、尺寸。
 // 预设文字来自官网前端代码（2026-12-08 核对）。
@@ -158,32 +159,38 @@ const mediumSteps = 14;
 
 enum Effort {
   // 官网日文版也是按作用意译：Medium =「節約」，High =「通常」。
-  high('标准'),
-  medium('节省');
+  high,
+  medium;
 
-  const Effort(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    Effort.high => tr.economyStandard,
+    Effort.medium => tr.economy,
+  };
 }
 
 enum PromptMode {
-  anime('动漫'),
-  furry('Furry');
+  anime,
+  furry;
 
-  const PromptMode(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    PromptMode.anime => tr.anime,
+    PromptMode.furry => 'Furry',
+  };
 }
 
 /// 质量词预设。name 就是官网请求里的 qualityPresetId。
 enum QualityPreset {
-  standard('标准', 1),
-  light('轻量', 3),
-  none('关闭', 0);
+  standard(1),
+  light(3),
+  none(0);
 
-  const QualityPreset(this.label, this.tagHint);
+  const QualityPreset(this.tagHint);
 
-  final String label;
+  String get label => switch (this) {
+    QualityPreset.standard => tr.standard,
+    QualityPreset.light => tr.lightQuality,
+    QualityPreset.none => tr.offOption,
+  };
 
   /// 请求里的 tag_hint_qt（官网的预设编号表）。
   final int tagHint;
@@ -207,15 +214,21 @@ String qualityTagsFor(ImageModel model, QualityPreset preset) {
 }
 
 enum UcPreset {
-  heavy('重度', 'heavy', 2),
-  light('轻度', 'light', 3),
-  furryFocus('Furry 重点', 'furryFocus', 5),
-  humanFocus('人物重点', 'humanFocus', 4),
-  none('关闭', 'none', 0);
+  heavy('heavy', 2),
+  light('light', 3),
+  furryFocus('furryFocus', 5),
+  humanFocus('humanFocus', 4),
+  none('none', 0);
 
-  const UcPreset(this.label, this.id, this.tagHint);
+  const UcPreset(this.id, this.tagHint);
 
-  final String label;
+  String get label => switch (this) {
+    UcPreset.heavy => tr.heavy,
+    UcPreset.light => tr.light,
+    UcPreset.furryFocus => tr.furryFocus,
+    UcPreset.humanFocus => tr.humanFocus,
+    UcPreset.none => tr.offOption,
+  };
 
   /// 官网请求里的 ucPresetId，也用来保存设置。
   final String id;
@@ -398,30 +411,58 @@ List<NoiseSchedule> noiseSchedulesFor(ImageModel model) => model.isV3
     ? NoiseSchedule.values
     : NoiseSchedule.values.where((n) => n != NoiseSchedule.native).toList();
 
+enum SizeGroup {
+  normal,
+  large,
+  wallpaper,
+  small,
+  custom;
+
+  String get label => switch (this) {
+    normal => tr.normalSize,
+    large => tr.largeSize,
+    wallpaper => tr.wallpaper,
+    small => tr.smallSize,
+    custom => tr.custom,
+  };
+}
+
+enum ImageShape {
+  portrait,
+  landscape,
+  square;
+
+  String get label => switch (this) {
+    portrait => tr.portrait,
+    landscape => tr.landscape,
+    square => tr.square,
+  };
+}
+
 class SizePreset {
   const SizePreset(this.group, this.shape, this.width, this.height);
 
-  final String group;
-  final String shape;
+  final SizeGroup group;
+  final ImageShape shape;
   final int width;
   final int height;
 
-  String get label => '$group · $shape';
+  String get label => '${group.label} · ${shape.label}';
 }
 
 /// 官网的尺寸预设。常规及以下的尺寸 Opus 可以免费生成。
 const sizePresets = [
-  SizePreset('常规', '竖图', 832, 1216),
-  SizePreset('常规', '横图', 1216, 832),
-  SizePreset('常规', '方图', 1024, 1024),
-  SizePreset('大图', '竖图', 1024, 1536),
-  SizePreset('大图', '横图', 1536, 1024),
-  SizePreset('大图', '方图', 1472, 1472),
-  SizePreset('壁纸', '竖图', 1088, 1920),
-  SizePreset('壁纸', '横图', 1920, 1088),
-  SizePreset('小图', '竖图', 512, 768),
-  SizePreset('小图', '横图', 768, 512),
-  SizePreset('小图', '方图', 640, 640),
+  SizePreset(SizeGroup.normal, ImageShape.portrait, 832, 1216),
+  SizePreset(SizeGroup.normal, ImageShape.landscape, 1216, 832),
+  SizePreset(SizeGroup.normal, ImageShape.square, 1024, 1024),
+  SizePreset(SizeGroup.large, ImageShape.portrait, 1024, 1536),
+  SizePreset(SizeGroup.large, ImageShape.landscape, 1536, 1024),
+  SizePreset(SizeGroup.large, ImageShape.square, 1472, 1472),
+  SizePreset(SizeGroup.wallpaper, ImageShape.portrait, 1088, 1920),
+  SizePreset(SizeGroup.wallpaper, ImageShape.landscape, 1920, 1088),
+  SizePreset(SizeGroup.small, ImageShape.portrait, 512, 768),
+  SizePreset(SizeGroup.small, ImageShape.landscape, 768, 512),
+  SizePreset(SizeGroup.small, ImageShape.square, 640, 640),
 ];
 
 SizePreset? sizePresetFor(int width, int height) {
@@ -500,14 +541,19 @@ int nearestMultiple(double value, int step) {
 
 /// 精准参考的类型。服装参考只有 V5 有。
 enum ReferenceType {
-  character('角色', 'character'),
-  style('风格', 'style'),
-  characterAndStyle('角色和风格', 'character&style'),
-  costume('服装', 'costume');
+  character('character'),
+  style('style'),
+  characterAndStyle('character&style'),
+  costume('costume');
 
-  const ReferenceType(this.label, this.id);
+  const ReferenceType(this.id);
 
-  final String label;
+  String get label => switch (this) {
+    ReferenceType.character => tr.character,
+    ReferenceType.style => tr.style,
+    ReferenceType.characterAndStyle => tr.characterAndStyle,
+    ReferenceType.costume => tr.clothing,
+  };
   final String id;
 
   bool availableFor(ImageModel model) => this != costume || model.isV5;
@@ -550,28 +596,70 @@ const maxVibes = 16;
 
 /// 导演工具，顺序照官网导演工具页的工具栏。
 enum DirectorTool {
-  removeBackground('移除背景', 'bg-removal', '去掉背景，只留下人物'),
-  lineArt('线稿', 'lineart', '把图描成线稿'),
-  sketch('草图', 'sketch', '把图还原成草图阶段'),
-  colorize('上色', 'colorize', '给草图或线稿上色。可以用提示词引导上色，还能对画面做些小改动'),
-  emotion('表情', 'emotion', '改变人物的表情'),
-  declutter('去杂物', 'declutter', '去掉画在图上的文字、对话框之类的杂物'),
+  removeBackground('bg-removal'),
+  lineArt('lineart'),
+  sketch('sketch'),
+  colorize('colorize'),
+  emotion('emotion'),
+  declutter('declutter'),
 
   /// 官网的 Pixel Snap：在本机算，不花点数。
-  pixelSnap('像素修整', 'pixel-snap', '整理 AI 画的像素画，对齐成一格一格的像素');
+  pixelSnap('pixel-snap');
 
-  const DirectorTool(this.label, this.id, this.description);
+  const DirectorTool(this.id);
 
-  final String label;
+  String get label => switch (this) {
+    DirectorTool.removeBackground => tr.removeBackground,
+    DirectorTool.lineArt => tr.lineArt,
+    DirectorTool.sketch => tr.sketch,
+    DirectorTool.colorize => tr.colorize,
+    DirectorTool.emotion => tr.emotion,
+    DirectorTool.declutter => tr.declutter,
+    DirectorTool.pixelSnap => tr.pixelSnap,
+  };
   final String id;
-  final String description;
+  String get description => switch (this) {
+    DirectorTool.removeBackground => tr.removeBackgroundHint,
+    DirectorTool.lineArt => tr.lineArtHint,
+    DirectorTool.sketch => tr.sketchHint,
+    DirectorTool.colorize => tr.colorizeHint,
+    DirectorTool.emotion => tr.emotionHint,
+    DirectorTool.declutter => tr.declutterHint,
+    DirectorTool.pixelSnap => tr.pixelSnapHint,
+  };
 
   /// 要不要连服务器（像素修整在本机算）。
   bool get remote => this != pixelSnap;
 
   /// 移除背景一次返回三张：蒙版、生成、混合（官网结果上方的三个标签）。
-  List<String>? get variantLabels => this == removeBackground ? const ['蒙版', '生成', '混合'] : null;
+  List<String>? get variantIds =>
+      this == removeBackground ? const ['mask', 'generated', 'blend'] : null;
 }
+
+/// 历史和图库旧索引用简体中文记工具名。读取时兼容旧值，新记录只保存稳定的 ID。
+String? imageToolId(String? value) => switch (value) {
+  '增强' => 'enhanced',
+  '变体' => 'variations',
+  '放大' => 'upscale',
+  '聚焦重绘' => 'focused-inpaint',
+  '移除背景' => DirectorTool.removeBackground.id,
+  '线稿' => DirectorTool.lineArt.id,
+  '草图' => DirectorTool.sketch.id,
+  '上色' => DirectorTool.colorize.id,
+  '表情' => DirectorTool.emotion.id,
+  '去杂物' => DirectorTool.declutter.id,
+  '像素修整' => DirectorTool.pixelSnap.id,
+  _ => value,
+};
+
+String? imageToolLabel(String? id) => switch (id) {
+  null => null,
+  'enhanced' => tr.enhance,
+  'variations' => tr.variations,
+  'upscale' => tr.upscale,
+  'focused-inpaint' => tr.focusedInpaint,
+  _ => DirectorTool.values.where((t) => t.id == id).firstOrNull?.label ?? id,
+};
 
 /// 官网导演工具请求的尺寸：先缩到不超过 3145728 - 2000 像素，再不到 1011712 像素就放大到约 1MP。
 (int, int) augmentRequestSize(int width, int height) {
@@ -589,38 +677,68 @@ enum DirectorTool {
 }
 
 /// 「表情」的强度（官网 defry 0–5）。
-const emotionStrengths = ['正常', '稍弱', '弱', '更弱', '很弱', '最弱'];
+List<String> get emotionStrengths => [
+  tr.normalStrength,
+  tr.slightlyWeaker,
+  tr.weak,
+  tr.weaker,
+  tr.veryWeak,
+  tr.weakest,
+];
 
 /// 导演工具「表情」的选项。
 enum Emotion {
-  neutral('平静'),
-  happy('开心'),
-  sad('难过'),
-  angry('生气'),
-  scared('害怕'),
-  surprised('惊讶'),
-  tired('疲惫'),
-  excited('兴奋'),
-  nervous('紧张'),
-  thinking('思考'),
-  confused('困惑'),
-  shy('害羞'),
-  disgusted('嫌弃'),
-  smug('得意'),
-  bored('无聊'),
-  laughing('大笑'),
-  irritated('烦躁'),
-  aroused('心动'),
-  embarrassed('尴尬'),
-  worried('担心'),
-  love('爱慕'),
-  determined('坚定'),
-  hurt('受伤'),
-  playful('调皮');
+  neutral,
+  happy,
+  sad,
+  angry,
+  scared,
+  surprised,
+  tired,
+  excited,
+  nervous,
+  thinking,
+  confused,
+  shy,
+  disgusted,
+  smug,
+  bored,
+  laughing,
+  irritated,
+  aroused,
+  embarrassed,
+  worried,
+  love,
+  determined,
+  hurt,
+  playful;
 
-  const Emotion(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    Emotion.neutral => tr.calm,
+    Emotion.happy => tr.happy,
+    Emotion.sad => tr.sad,
+    Emotion.angry => tr.angry,
+    Emotion.scared => tr.scared,
+    Emotion.surprised => tr.surprised,
+    Emotion.tired => tr.tired,
+    Emotion.excited => tr.excited,
+    Emotion.nervous => tr.nervous,
+    Emotion.thinking => tr.thinking,
+    Emotion.confused => tr.confused,
+    Emotion.shy => tr.shy,
+    Emotion.disgusted => tr.disgusted,
+    Emotion.smug => tr.smug,
+    Emotion.bored => tr.bored,
+    Emotion.laughing => tr.laughing,
+    Emotion.irritated => tr.irritated,
+    Emotion.aroused => tr.flustered,
+    Emotion.embarrassed => tr.embarrassed,
+    Emotion.worried => tr.worried,
+    Emotion.love => tr.inLove,
+    Emotion.determined => tr.determined,
+    Emotion.hurt => tr.hurt,
+    Emotion.playful => tr.playful,
+  };
 }
 
 /// 增强的「幅度」：每档对应的强度和噪声。

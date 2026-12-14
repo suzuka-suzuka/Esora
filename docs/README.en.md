@@ -1,0 +1,43 @@
+# 絵空 Esora
+
+[简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · English · [日本語](README.ja.md)
+
+Esora is an independent NovelAI image generation client for Windows and Android. Use a NovelAI persistent token or connect to a compatible service. Esora is unaffiliated with NovelAI.
+
+## Choose a language
+
+Go to **Settings → Interface → App language**. On Android, open the top-left menu and choose **App settings**. Select **简体中文**, **繁體中文**, **English** or **日本語**. The change takes effect immediately and persists after you close the app. Your prompts, snippets and image parameters stay intact.
+
+**System default** follows your preferred languages in order. Chinese follows the system script setting. When no script is specified, Taiwan, Hong Kong and Macao use Traditional Chinese. If none of your languages match, Esora uses English.
+
+Language selection is available from v0.4.0. If you use an earlier version, update Esora first.
+
+## Install
+
+Download one package from [GitHub Releases](https://github.com/suzuka-suzuka/Esora/releases/latest).
+
+- **Windows 10 or 11, x64** — Run the file ending in `-windows-x64-setup.exe`. Choose the installer language and follow the wizard. The default location is `%LOCALAPPDATA%\Programs\Esora`. Installation is per user. Windows may display an unknown publisher because the installer is self-signed. Check the file against `SHA256SUMS.txt` on the release page.
+- **Portable Windows build** — Extract the entire Windows ZIP and run `esora.exe`. Keep the DLLs and the `data` folder alongside it. Both Windows builds share your settings and gallery. Uninstalling the desktop app leaves these files in place.
+- **Android 11 or later** — Most devices use `-android-arm64-v8a.apk`. Choose `-android.apk` if unsure. Install just one APK. Uninstalling clears app settings, including your saved key.
+
+## Connect and generate
+
+1. In **Settings → Connection**, enter `https://image.novelai.net` as the **Server URL** and a persistent token starting with `pst-` as the **API key**. Create the token in your NovelAI account settings. For a compatible service, use its base URL and key.
+2. Windows follows the system proxy by default. Android uses the current network and does not automatically read the Wi-Fi proxy. To specify a proxy, turn on **Set proxy manually** and enter an HTTP or mixed port such as `127.0.0.1:7890`. SOCKS ports are unsupported.
+3. Choose **Test connection** to check your balance. Open **Generate**, enter a prompt, review the estimated Anlas cost and generate an image.
+
+Esora supports V3 through V5, character prompts and positioning, tag suggestions, prompt snippets and live previews. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections, outpainting and posing VRM, PMX and GLB models.
+
+Drop or paste an image on Windows, or choose one from your phone's gallery, to import its generation settings. Use **Gallery** to search by prompt or seed, mark favorites and reuse settings.
+
+## Files and privacy
+
+Esora saves the original PNG returned by the service, including embedded generation parameters. On Windows, images are grouped by date under `Documents\Esora\images\`. Settings, history and logs are under `%APPDATA%\Esora\Esora\`. On Android, generated images go to `Pictures/Esora/` and exported files go to Downloads. Access to photos may be needed to find images from a previous installation.
+
+Keys and proxy credentials are encrypted using Windows DPAPI or Android Keystore. If system encryption fails, the app can fall back to plain text. Keep the settings file private. Review `errors.log` before sharing it via **Settings → About → Error log**.
+
+## Updates
+
+Release builds check GitHub at startup. Manage checks or check manually under **Settings → About**. Esora downloads an update only after you choose **Download update**, then verifies its size and SHA-256 digest. Finish active jobs and save your work before installing. Windows restarts the app after updating. Android may ask you to allow installation from Esora. Versions up to v0.2.0 need one manual update.
+
+See the [project README](../README.md) for build instructions, the [GPL-3.0 license](../LICENSE) and [third-party notices](../licenses/README.md).

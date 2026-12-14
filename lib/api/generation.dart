@@ -2,18 +2,23 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../l10n/language.dart';
 import 'models.dart';
 
 export 'models.dart';
 
 enum CharacterGender {
-  female('女', 'girl, '),
-  male('男', 'boy, '),
-  other('其他', '');
+  female('girl, '),
+  male('boy, '),
+  other('');
 
-  const CharacterGender(this.label, this.starter);
+  const CharacterGender(this.starter);
 
-  final String label;
+  String get label => switch (this) {
+    CharacterGender.female => tr.female,
+    CharacterGender.male => tr.male,
+    CharacterGender.other => tr.other,
+  };
 
   /// 新建角色时预填的提示词。
   final String starter;
@@ -114,13 +119,15 @@ class CharacterPrompt {
 
 /// 生成方式：文生图、图生图（有基础图）、局部重绘（基础图加蒙版）。
 enum GenerateAction {
-  generate('文生图'),
-  img2img('图生图'),
-  infill('局部重绘');
+  generate,
+  img2img,
+  infill;
 
-  const GenerateAction(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    GenerateAction.generate => tr.textToImage,
+    GenerateAction.img2img => tr.imageToImage,
+    GenerateAction.infill => tr.inpaint,
+  };
 }
 
 /// 图生图强度的默认值，和官网一样。
@@ -765,7 +772,7 @@ Map<String, Object?> buildGenerateRequest(
   bool stream = false,
   bool straightAlpha = true,
 }) {
-  assert(mask == null || image != null, '有蒙版就必须有基础图');
+  assert(mask == null || image != null, tr.maskNeedsImage);
   // 官网的 V5 Curated 局部重绘借用 V4.5 Curated 的重绘模型，参数也按 V4.5 发。
   if (mask != null && p.model == ImageModel.v5Curated) p = p.copy()..model = ImageModel.v45Curated;
   final model = p.model;

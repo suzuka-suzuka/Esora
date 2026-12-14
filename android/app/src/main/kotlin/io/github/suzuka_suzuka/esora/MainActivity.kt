@@ -170,7 +170,8 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     private fun pickPhotos(request: PhotoRequest) {
-        if (photoRequest != null) return request.result.error("busy", "相册已打开", null)
+        // 界面语言可以与 Android 系统语言不同，交给 Flutter 按错误码显示提示。
+        if (photoRequest != null) return request.result.error("busy", null, null)
         val pick = Intent(Intent.ACTION_PICK).setType("image/*").apply {
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, request.multiple)
         }
@@ -200,7 +201,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         photoRequest = null
-        request.result.error("unavailable", "手机上没有可用的相册", null)
+        request.result.error("unavailable", null, null)
     }
 
     private fun finishPhotoPick(resultCode: Int, data: Intent?) {
@@ -237,7 +238,7 @@ class MainActivity : FlutterActivity() {
                 }
                 main.post { request.result.success(paths) }
             } catch (_: Exception) {
-                main.post { request.result.error("photo_read", "无法读取相册中的图片，请重新选择", null) }
+                main.post { request.result.error("photo_read", null, null) }
             }
         }
     }

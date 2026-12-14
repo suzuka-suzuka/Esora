@@ -3,13 +3,15 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../l10n/language.dart';
+
 /// 格子坐标的矩形（含 [x]、[y]，宽高至少 1）。
 typedef CellRect = ({int x, int y, int width, int height});
 
 class MaskGrid {
   MaskGrid(this.width, this.height, [Uint8List? cells])
     : cells = cells ?? Uint8List(width * height) {
-    if (this.cells.length != width * height) throw ArgumentError('格子数不对');
+    if (this.cells.length != width * height) throw ArgumentError(tr.invalidGridSize);
   }
 
   /// 画布 [canvasWidth] × [canvasHeight] 像素对应的空蒙版。

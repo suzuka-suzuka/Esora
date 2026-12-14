@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/language.dart';
 import 'tokenizers.dart';
 
 /// 管着三个分词器：第一次用到时在后台 isolate 里读词表，读好了通知界面重画。
@@ -34,7 +35,7 @@ class TokenCounter extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       // 读不了就一直用粗估，不再重试。
-      debugPrint('读不了 ${kind.file}：$e');
+      debugPrint(tr.readFailed(kind.file, e));
     }
   }
 

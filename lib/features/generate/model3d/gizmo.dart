@@ -5,15 +5,19 @@ import 'dart:ui';
 
 import 'package:vector_math/vector_math.dart';
 
+import '../../../l10n/language.dart';
+
 /// 官网的三种手柄：Move / Rotate / Scale。
 enum TransformMode {
-  translate('移动'),
-  rotate('旋转'),
-  scale('缩放');
+  translate,
+  rotate,
+  scale;
 
-  const TransformMode(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    TransformMode.translate => tr.move,
+    TransformMode.rotate => tr.rotate,
+    TransformMode.scale => tr.scale,
+  };
 }
 
 /// 手柄的哪一部分：三根轴，或者中间（自由移动 / 等比缩放）。

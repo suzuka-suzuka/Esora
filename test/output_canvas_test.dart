@@ -123,8 +123,7 @@ void main() {
       ..width = 1024
       ..height = 1024;
     c
-      ..busy = true
-      ..busyLabel = '生成中'
+      ..task = GenerationTask.generate
       ..pendingBatch = true;
     c.settingsChanged();
     await tester.pump();
@@ -144,7 +143,7 @@ void main() {
     expect(tester.getRect(pending).center.dy, closeTo(view.center.dy, 1));
 
     c
-      ..busy = false
+      ..task = null
       ..pendingBatch = false;
     await tester.pumpWidget(const SizedBox());
     c.dispose();
@@ -448,9 +447,7 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('双击空白只缩小看全部，看全部时再双击不动；双击图把放大的镜头还原；点钉图板去钉图板；最新一批的底边和板子对齐', (
-    tester,
-  ) async {
+  testWidgets('双击空白只缩小看全部，看全部时再双击不动；双击图把放大的镜头还原；点钉图板去钉图板；最新一批的底边和板子对齐', (tester) async {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

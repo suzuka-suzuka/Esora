@@ -9,6 +9,7 @@ import 'package:flutter_scene/scene.dart' hide Material;
 import 'package:flutter_vrm/flutter_vrm.dart';
 import 'package:vector_math/vector_math.dart';
 
+import '../../../l10n/language.dart';
 import 'model3d_state.dart';
 import 'pmx.dart';
 import 'pmx_texture.dart';
@@ -178,7 +179,7 @@ class SceneModel3DEngine implements Model3DEngine {
             model = avatar.root;
           } on FormatException {
             model = await Node.fromGlbBytes(src.bytes, maxTextureSize: _maxTextureSize);
-            warning = '「${src.name}」的人形骨骼不全，按普通模型载入（没有卡通着色）';
+            warning = tr.incompleteRig(src.name);
           }
         }
       case Model3DFormat.pmx:
@@ -187,10 +188,13 @@ class SceneModel3DEngine implements Model3DEngine {
         avatar = await _loadAvatar(conversion.glb);
         model = avatar.root;
         if (missing.isNotEmpty) {
-          final shown = missing.take(3).join('、');
-          warning =
-              '「${src.name}」缺 ${missing.length} 张贴图：$shown${missing.length > 3 ? ' 等' : ''}'
-              '（拖入 .pmx 时要和贴图放在原来的文件夹里，或者整个文件夹打成 zip）';
+          final shown = missing.take(3).join(tr.listSeparator);
+          warning = tr.missingTextures(
+            src.name,
+            missing.length,
+            shown,
+            missing.length > 3 ? tr.andMore : '',
+          );
         }
       case Model3DFormat.glb:
         model = await Node.fromGlbBytes(src.bytes, maxTextureSize: _maxTextureSize);
@@ -205,7 +209,7 @@ class SceneModel3DEngine implements Model3DEngine {
                     .where((e) => e.key.endsWith('/$key') || key.endsWith('/${e.key}'))
                     .firstOrNull
                     ?.value;
-            if (hit == null) throw StateError('缺少文件 $uri（带外部文件的 glTF 请打成 zip 导入）');
+            if (hit == null) throw StateError(tr.missingGltfFile(uri));
             return hit;
           },
           maxTextureSize: _maxTextureSize,
@@ -338,9 +342,7 @@ class SceneModel3DEngine implements Model3DEngine {
     }
 
     walk(model);
-    final keys = <Node, String>{
-      for (final (i, j) in joints.indexed) j: '$i:${j.name.isEmpty ? '关节$i' : j.name}',
-    };
+    final keys = <Node, String>{for (final (i, j) in joints.indexed) j: '$i:${j.name}'};
     return [
       for (final j in joints)
         _Bone(keys[j]!, j, j.localTransform.clone(), () {

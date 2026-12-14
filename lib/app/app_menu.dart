@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/language.dart';
 import 'esora_logo.dart';
 import 'palette.dart';
 
@@ -48,7 +49,7 @@ class AppMenuButton extends StatelessWidget {
       width: size,
       height: size,
       child: IconButton(
-        tooltip: '菜单',
+        tooltip: context.l10n.menu,
         padding: EdgeInsets.zero,
         icon: const Icon(Icons.menu, size: 22, color: Palette.muted),
         onPressed: open,
@@ -124,7 +125,7 @@ class AppDrawer extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: '关闭菜单',
+                    tooltip: context.l10n.closeMenu,
                     icon: const Icon(Icons.close, size: 20, color: Palette.muted),
                     onPressed: () => Navigator.of(context).pop(),
                   ),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 
 /// 生图和导演工具共用。仅缩放图片，不让按钮和切换条跟着移动。
 class TouchPreview extends StatelessWidget {
@@ -15,8 +16,8 @@ class TouchPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!touchOnly) return child;
     return Semantics(
-      label: '全屏预览',
-      hint: '双指缩放，单击打开大图',
+      label: context.l10n.fullscreenPreview,
+      hint: context.l10n.pinchToZoom,
       button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -36,7 +37,7 @@ class TouchPreview extends StatelessWidget {
                   right: 8,
                   top: 8,
                   child: IconButton.filledTonal(
-                    tooltip: '关闭大图',
+                    tooltip: context.l10n.closeFullscreen,
                     onPressed: () => Navigator.pop(context),
                     icon: const Icon(Icons.close),
                   ),

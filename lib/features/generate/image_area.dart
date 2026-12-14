@@ -9,6 +9,7 @@ import '../../core/favorites.dart';
 import '../../core/image_store.dart';
 import '../../core/settings.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 import 'canvas_editor.dart';
 import 'compare_view.dart';
 import 'director_page.dart';
@@ -251,8 +252,8 @@ class _EntryImage extends StatelessWidget {
                 image: entry.image,
                 fit: BoxFit.fill,
                 gaplessPlayback: true,
-                errorBuilder: (_, _, _) => const Center(
-                  child: Text('图片读不出来（文件可能被移走了）', style: TextStyle(color: Palette.muted)),
+                errorBuilder: (_, _, _) => Center(
+                  child: Text(context.l10n.imageMissing, style: TextStyle(color: Palette.muted)),
                 ),
               ),
             ),
@@ -264,17 +265,17 @@ class _EntryImage extends StatelessWidget {
 }
 
 /// 透明背景的几种显示方式（官网的「透明背景」）。
-const transparencyBackgrounds = {
-  'checker': '主题棋盘格',
-  'checkerLight': '浅色棋盘格',
-  'checkerDark': '深色棋盘格',
-  'none': '无',
-  'black': '黑',
-  'white': '白',
-  'gray': '灰',
-  'red': '红',
-  'green': '绿',
-  'blue': '蓝',
+Map<String, String> get transparencyBackgrounds => {
+  'checker': tr.checkerTheme,
+  'checkerLight': tr.checkerLight,
+  'checkerDark': tr.checkerDark,
+  'none': tr.none,
+  'black': tr.black,
+  'white': tr.white,
+  'gray': tr.gray,
+  'red': tr.red,
+  'green': tr.green,
+  'blue': tr.blue,
 };
 
 /// 在图片底下画透明背景。
@@ -335,7 +336,7 @@ class PinsRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final arrow = toPins ? Icons.keyboard_double_arrow_left : Icons.keyboard_double_arrow_right;
     return Tooltip(
-      message: toPins ? '去钉图板' : '回到生成的图',
+      message: toPins ? context.l10n.goToBoard : context.l10n.backToResults,
       child: Material(
         color: Palette.panel,
         borderRadius: BorderRadius.circular(6),
@@ -388,7 +389,12 @@ class _ErrorToast extends StatelessWidget {
             const SizedBox(width: 10),
             Flexible(child: SelectableText(text, style: const TextStyle(fontSize: 14))),
             const SizedBox(width: 4),
-            FlatIconButton(icon: Icons.close, tooltip: '关闭', iconSize: 16, onPressed: onClose),
+            FlatIconButton(
+              icon: Icons.close,
+              tooltip: context.l10n.close,
+              iconSize: 16,
+              onPressed: onClose,
+            ),
           ],
         ),
       ),
@@ -443,13 +449,16 @@ class _FavoriteButton extends StatelessWidget {
         final on = path != null && favorites.isFavoriteFile(path);
         return _BarButton(
           icon: on ? Icons.star : Icons.star_outline,
-          tooltip: on ? '取消收藏' : '收藏',
+          tooltip: on ? context.l10n.unfavorite : context.l10n.favorite,
           active: on,
           onPressed: path == null
               ? null
               : () async {
                   if (!await favorites.toggleFavoriteFile(path) && context.mounted) {
-                    showMessage(context, on ? '没能取消收藏，文件可能正被别的程序占用' : '没能收藏，文件可能正被别的程序占用');
+                    showMessage(
+                      context,
+                      on ? context.l10n.unfavoriteFailed : context.l10n.addFavoriteFailed,
+                    );
                   }
                 },
         );
@@ -594,29 +603,29 @@ class _ViewerBar extends StatelessWidget {
     return switch (id) {
       'actions.enhance' => _BarButton(
         icon: Icons.auto_awesome_outlined,
-        tooltip: '增强',
+        tooltip: context.l10n.enhance,
         onPressed: idle(() => showEnhanceDialog(context, c, e)),
       ),
       'actions.variations' => _BarButton(
         icon: Icons.burst_mode_outlined,
-        tooltip: '变体',
+        tooltip: context.l10n.variations,
         cost: c.variationsCost(e)?.anlas,
         onPressed: idle(() => confirmVariations(context, c, e)),
       ),
       'actions.upscale' => _BarButton(
         icon: Icons.zoom_out_map,
-        tooltip: '放大 4 倍',
+        tooltip: context.l10n.upscaleFour,
         cost: c.upscaleCostFor(e),
         onPressed: idle(() => confirmUpscale(context, c, e)),
       ),
       'actions.set-init' => _BarButton(
         icon: Icons.add_photo_alternate_outlined,
-        tooltip: '用作基础图',
+        tooltip: context.l10n.useAsBase,
         onPressed: idle(() => showBaseIfSaved(c.useAsBaseImage(e))),
       ),
       'actions.edit' => _BarButton(
         icon: Icons.edit_outlined,
-        tooltip: '编辑图片',
+        tooltip: context.l10n.editImage,
         onPressed: idle(() async {
           final bytes = await e.readBytes();
           if (context.mounted) await showBaseIfSaved(editInCanvas(context, c, image: bytes));
@@ -624,7 +633,7 @@ class _ViewerBar extends StatelessWidget {
       ),
       'actions.inpaint' => _BarButton(
         icon: Icons.brush_outlined,
-        tooltip: '局部重绘',
+        tooltip: context.l10n.inpaint,
         onPressed: idle(() async {
           if (await c.useAsBaseImage(e) && context.mounted) {
             await showBaseIfSaved(openInpaintEditor(context, c));
@@ -633,7 +642,7 @@ class _ViewerBar extends StatelessWidget {
       ),
       'actions.send-to-tools' when !mobileToolbar => _BarButton(
         icon: Icons.auto_fix_high,
-        tooltip: '导演工具',
+        tooltip: context.l10n.directorTools,
         onPressed: idle(
           () => openDirectorPage(context, c, entry: e, onOpenSettings: onOpenSettings),
         ),
@@ -654,13 +663,13 @@ class _ViewerBar extends StatelessWidget {
         children: [
           _BarButton(
             icon: c.isPinned(e) ? Icons.push_pin : Icons.push_pin_outlined,
-            tooltip: c.isPinned(e) ? '从钉图板拿掉' : '钉到钉图板',
+            tooltip: c.isPinned(e) ? context.l10n.unpin : context.l10n.pinToBoard,
             active: c.isPinned(e),
             onPressed: () => c.togglePin(e),
           ),
           _BarButton(
             icon: Icons.compare,
-            tooltip: c.comparing ? '退出对比' : '和钉的图对比',
+            tooltip: c.comparing ? context.l10n.exitCompare : context.l10n.comparePinned,
             active: c.comparing,
             onPressed: c.toggleCompare,
           ),
@@ -668,7 +677,7 @@ class _ViewerBar extends StatelessWidget {
       ),
       'save.copy' => _BarButton(
         icon: Icons.copy_outlined,
-        tooltip: '复制图片',
+        tooltip: context.l10n.copyImage,
         onPressed: () => copyImage(context, e),
       ),
       // 我们生成时已经自动存了文件，所以「下载」旁边多一个「在文件夹中显示」，再加一个收藏（复制一份到收藏文件夹）。
@@ -680,18 +689,18 @@ class _ViewerBar extends StatelessWidget {
           if (canShareFiles)
             _BarButton(
               icon: Icons.share_outlined,
-              tooltip: '分享',
+              tooltip: context.l10n.share,
               onPressed: e.file == null ? null : () => shareFile(e.file!.path),
             )
           else ...[
             _BarButton(
               icon: Icons.download_outlined,
-              tooltip: withShortcut('另存为', 'Ctrl+S'),
+              tooltip: withShortcut(context.l10n.saveAs, 'Ctrl+S'),
               onPressed: () => saveEntryAs(context, e, controller),
             ),
             _BarButton(
               icon: Icons.folder_open_outlined,
-              tooltip: '在文件夹中显示',
+              tooltip: context.l10n.revealInFolder,
               onPressed: e.file == null ? null : () => revealInExplorer(e.file!.path),
             ),
           ],
@@ -822,18 +831,22 @@ class _SeedWidget extends StatelessWidget {
     final e = entry;
     void copySeed() {
       Clipboard.setData(ClipboardData(text: '${e.seed}'));
-      showMessage(context, '已复制种子 ${e.seed}');
+      showMessage(context, context.l10n.copiedSeed(e.seed));
     }
 
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _BarButton(icon: Icons.tune, tooltip: '复用参数（不含种子）', onPressed: () => c.reuse(e)),
+        _BarButton(
+          icon: Icons.tune,
+          tooltip: context.l10n.reuseWithoutSeed,
+          onPressed: () => c.reuse(e),
+        ),
         GestureDetector(
           onSecondaryTap: copySeed,
           // 手机上没有右键：长按复制，不弹提示（长按本来是弹提示的手势）。
           child: Tooltip(
-            message: touchOnly ? '' : '点击填入种子，右键复制',
+            message: touchOnly ? '' : context.l10n.seedHint,
             child: InkWell(
               borderRadius: BorderRadius.circular(4),
               onTap: () => c.reuse(e, reuseParams: false, reuseSeed: true),
@@ -880,7 +893,7 @@ class _OldCompare extends StatelessWidget {
       onPointerUp: (_) => c.setShowingOriginal(false),
       onPointerCancel: (_) => c.setShowingOriginal(false),
       child: Tooltip(
-        message: '按住看${entry.tool ?? '处理'}之前的图',
+        message: context.l10n.holdOriginal(entry.tool ?? context.l10n.processing),
         child: SizedBox(
           height: touchOnly ? 44 : 32,
           child: Padding(
@@ -896,7 +909,7 @@ class _OldCompare extends StatelessWidget {
                 // 竖着的工具条太窄，只放图标。
                 if (!_BarButton._vertical(context)) ...[
                   const SizedBox(width: 5),
-                  const Text('旧图', style: TextStyle(fontSize: 13)),
+                  Text(context.l10n.original, style: TextStyle(fontSize: 13)),
                 ],
               ],
             ),
@@ -927,7 +940,7 @@ class _DisplaySettings extends StatelessWidget {
             s.imageScaleUp = v ?? true;
             c.settingsChanged();
           },
-          child: const Text('小图放大显示'),
+          child: Text(context.l10n.enlargeSmallImages),
         ),
         if (c.params.model.hasTransparentBackground)
           SubmenuButton(
@@ -946,17 +959,17 @@ class _DisplaySettings extends StatelessWidget {
                 onPressed: () => _pickColor(context),
                 child: Text(
                   s.transparencyBackground.startsWith('#')
-                      ? '自定义颜色（${s.transparencyBackground}）'
-                      : '自定义颜色…',
+                      ? context.l10n.customColorValue(s.transparencyBackground)
+                      : context.l10n.customColor,
                 ),
               ),
             ],
-            child: const Text('透明背景'),
+            child: Text(context.l10n.transparentBackground),
           ),
       ],
       builder: (context, menu, _) => _BarButton(
         icon: mobile ? Icons.visibility_outlined : Icons.settings_outlined,
-        tooltip: mobile ? '图片显示设置' : '显示设置',
+        tooltip: mobile ? context.l10n.imageDisplaySettings : context.l10n.displaySettings,
         active: menu.isOpen,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
@@ -971,17 +984,17 @@ class _DisplaySettings extends StatelessWidget {
     final hex = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('透明背景颜色'),
+        title: Text(tr.transparencyColor),
         content: TextField(
           controller: text,
           autofocus: true,
           decoration: const InputDecoration(hintText: '#RRGGBB'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr.cancel)),
           FilledButton(
             onPressed: () => Navigator.pop(context, text.text.trim()),
-            child: const Text('确定'),
+            child: Text(tr.confirm),
           ),
         ],
       ),
@@ -990,7 +1003,7 @@ class _DisplaySettings extends StatelessWidget {
     if (hex == null) return;
     final value = hex.startsWith('#') ? hex : '#$hex';
     if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) {
-      if (context.mounted) showMessage(context, '颜色要写成 #RRGGBB');
+      if (context.mounted) showMessage(context, tr.hexColorHint);
       return;
     }
     s.transparencyBackground = value.toUpperCase();
@@ -1051,7 +1064,7 @@ class _OverflowZoneState extends State<_OverflowZone> {
         children: [
           _BarButton(
             icon: Icons.more_horiz,
-            tooltip: '更多',
+            tooltip: context.l10n.more,
             onPressed: () => menu.isOpen ? menu.close() : menu.open(),
           ),
         ],

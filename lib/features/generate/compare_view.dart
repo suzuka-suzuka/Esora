@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/generation.dart';
 import '../../app/palette.dart';
 import '../../core/settings.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'image_area.dart' show TransparencyPainter;
 import 'widgets.dart';
@@ -60,7 +61,7 @@ class _Shown {
 
 class _CompareViewState extends State<CompareView> {
   final _leftCam = _Cam(), _ownRightCam = _Cam();
-  final _focus = FocusNode(debugLabel: '对比');
+  final _focus = FocusNode(debugLabel: tr.compare);
 
   /// 按住空格：右边临时显示参照图。
   bool _peek = false;
@@ -358,12 +359,16 @@ class _CompareViewState extends State<CompareView> {
                           child: Stack(children: [_layer(ref, pr)]),
                         ),
                       ),
-                      Positioned(left: pr.view.left + 8, top: pr.view.top + 8, child: _tag('参照')),
+                      Positioned(
+                        left: pr.view.left + 8,
+                        top: pr.view.top + 8,
+                        child: _tag(tr.referenceImageShort),
+                      ),
                       if (!_peek)
                         Positioned(
                           right: box.width - cv.right + 8,
                           top: cv.top + 8,
-                          child: _tag('当前'),
+                          child: _tag(tr.current),
                         ),
                     ],
                   ),
@@ -449,7 +454,7 @@ class _CompareViewState extends State<CompareView> {
               key: const ValueKey('compare-ref'),
               cam: _leftCam,
               shown: ref,
-              label: '参照',
+              label: context.l10n.referenceImageShort,
               anchor: 1,
             ),
           ),
@@ -459,7 +464,7 @@ class _CompareViewState extends State<CompareView> {
               key: const ValueKey('compare-current'),
               cam: _rightCam,
               shown: _peek ? ref : current,
-              label: _peek ? '参照' : '当前',
+              label: _peek ? context.l10n.referenceImageShort : context.l10n.current,
               anchor: -1,
             ),
           ),
@@ -504,10 +509,10 @@ class _CompareViewState extends State<CompareView> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  const Padding(
+                                  Padding(
                                     padding: EdgeInsets.fromLTRB(12, 0, 12, 6),
                                     child: Text(
-                                      '参数差异',
+                                      context.l10n.parameterDiff,
                                       style: TextStyle(fontWeight: FontWeight.w600),
                                     ),
                                   ),
@@ -610,23 +615,23 @@ class _Toolbar extends StatelessWidget {
           const SizedBox(width: 12),
           toggle(
             Icons.keyboard_double_arrow_left,
-            '把右边这张当参照',
+            context.l10n.useRightAsReference,
             false,
             entry == null || entry == refPin.entry ? null : c.compareWithCurrent,
           ),
           const SizedBox(width: 8),
-          toggle(Icons.view_column_outlined, '并排', !wipe, () => onMode('side')),
-          toggle(Icons.compare, '叠在一起，拖分割线看', wipe, () => onMode('wipe')),
+          toggle(Icons.view_column_outlined, context.l10n.sideBySide, !wipe, () => onMode('side')),
+          toggle(Icons.compare, context.l10n.wipeCompare, wipe, () => onMode('wipe')),
           toggle(
             s.compareSync || wipe ? Icons.link : Icons.link_off,
-            '两边一起缩放、平移',
+            context.l10n.syncCompare,
             s.compareSync || wipe,
             wipe ? null : onToggleSync,
           ),
           const SizedBox(width: 8),
           toggle(
             Icons.difference_outlined,
-            '参数差异',
+            context.l10n.parameterDiff,
             s.compareDiff && showDiff == null,
             showDiff ??
                 () {
@@ -634,7 +639,7 @@ class _Toolbar extends StatelessWidget {
                   c.settingsChanged();
                 },
           ),
-          toggle(Icons.close, '退出对比', false, c.toggleCompare),
+          toggle(Icons.close, context.l10n.exitCompare, false, c.toggleCompare),
         ],
       ),
     );
@@ -654,7 +659,7 @@ class _Thumb extends StatelessWidget {
     const h = 36.0;
     final w = (h * pin.entry.width / max(1, pin.entry.height)).clamp(20.0, 72.0);
     return Tooltip(
-      message: selected ? '参照图' : '用这张当参照',
+      message: selected ? context.l10n.comparisonImage : context.l10n.useForComparison,
       waitDuration: const Duration(milliseconds: 500),
       child: InkWell(
         onTap: onTap,
@@ -722,13 +727,13 @@ ParamDiff diffParams(HistoryEntry ref, HistoryEntry cur) {
     }
   }
 
-  words('提示词', a.prompt, b.prompt);
-  words('负面', a.negativePrompt, b.negativePrompt);
+  words(tr.prompt, a.prompt, b.prompt);
+  words(tr.negativeShort, a.negativePrompt, b.negativePrompt);
   for (var i = 0; i < max(a.characters.length, b.characters.length); i++) {
     final ca = i < a.characters.length ? a.characters[i] : null;
     final cb = i < b.characters.length ? b.characters[i] : null;
-    words('角色 ${i + 1}', ca?.prompt ?? '', cb?.prompt ?? '');
-    words('角色 ${i + 1} 负面', ca?.uc ?? '', cb?.uc ?? '');
+    words(tr.characterNumber(i + 1), ca?.prompt ?? '', cb?.prompt ?? '');
+    words(tr.characterNegative(i + 1), ca?.uc ?? '', cb?.uc ?? '');
   }
 
   final values = <({String label, String from, String to})>[];
@@ -737,31 +742,31 @@ ParamDiff diffParams(HistoryEntry ref, HistoryEntry cur) {
     if (x != y) values.add((label: label, from: x, to: y));
   }
 
-  value('模型', a.model.label, b.model.label);
-  if (a.model.hasEffort || b.model.hasEffort) value('档位', a.effort.label, b.effort.label);
-  value('尺寸', '${ref.width} × ${ref.height}', '${cur.width} × ${cur.height}');
-  value('种子', ref.seed, cur.seed);
-  value('步数', a.steps, b.steps);
-  value('引导', a.scale, b.scale);
-  value('重缩放', a.cfgRescale, b.cfgRescale);
-  value('采样器', a.sampler.label, b.sampler.label);
-  value('噪声调度', a.noiseSchedule.label, b.noiseSchedule.label);
-  value('质量词', a.quality.label, b.quality.label);
-  value('负面预设', a.ucPreset.label, b.ucPreset.label);
+  value(tr.model, a.model.label, b.model.label);
+  if (a.model.hasEffort || b.model.hasEffort) value(tr.effort, a.effort.label, b.effort.label);
+  value(tr.dimensions, '${ref.width} × ${ref.height}', '${cur.width} × ${cur.height}');
+  value(tr.seed, ref.seed, cur.seed);
+  value(tr.steps, a.steps, b.steps);
+  value(tr.guidance, a.scale, b.scale);
+  value(tr.rescale, a.cfgRescale, b.cfgRescale);
+  value(tr.sampler, a.sampler.label, b.sampler.label);
+  value(tr.noiseSchedule, a.noiseSchedule.label, b.noiseSchedule.label);
+  value(tr.qualityTags, a.quality.label, b.quality.label);
+  value(tr.negativePreset, a.ucPreset.label, b.ucPreset.label);
   value('Variety+', a.varietyPlus, b.varietyPlus);
-  value('方式', ref.action.label, cur.action.label);
+  value(tr.method, ref.action.label, cur.action.label);
   if (ref.action == GenerateAction.img2img || cur.action == GenerateAction.img2img) {
-    value('强度', a.strength, b.strength);
-    value('噪声', a.noise, b.noise);
+    value(tr.strength, a.strength, b.strength);
+    value(tr.noise, a.noise, b.noise);
   }
-  value('处理', ref.tool ?? '无', cur.tool ?? '无');
+  value(tr.processing, ref.tool ?? tr.none, cur.tool ?? tr.none);
   return ParamDiff(tags: tags, values: values);
 }
 
 String _show(Object? v) => switch (v) {
-  null => '无',
-  true => '开',
-  false => '关',
+  null => tr.none,
+  true => tr.on,
+  false => tr.off,
   double d => d.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), ''),
   _ => '$v',
 };
@@ -789,7 +794,7 @@ class _DiffPanel extends StatelessWidget {
       child: diff == null
           ? null
           : diff.same
-          ? const Text('参数一样', style: label)
+          ? Text(context.l10n.identicalParameters, style: label)
           : SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

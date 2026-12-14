@@ -134,7 +134,7 @@ void main() {
       RepaintBoundary(
         key: screen,
         child: EsoraApp(
-          settings: AppSettings(),
+          settings: AppSettings(language: AppLanguage.simplified),
           settingsStore: _MemorySettingsStore(temp),
           imageStore: ImageStore(folder),
         ),

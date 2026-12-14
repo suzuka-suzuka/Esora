@@ -2,6 +2,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../../../l10n/language.dart';
 import 'pmx.dart';
 
 /// 把一张贴图准备成能放进 glb 的样子；格式不支持（比如 DDS）时返回 null。
@@ -175,7 +176,7 @@ List<double> toonShadowOf(Uint8List rgba, int width, int height) {
       case 32:
         return [b[at + 2], b[at + 1], b[at], b[at + 3]];
     }
-    throw const FormatException('TGA 位深不支持');
+    throw FormatException(tr.unsupportedTga);
   }
 
   final palette = <List<int>>[];

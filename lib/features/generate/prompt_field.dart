@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/nai_client.dart' show TagSuggestion;
 import '../../app/palette.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 
 /// 带权重高亮的输入框控制器：`{}` 加强、`[]` 减弱、`1.5::文字::` 数字权重，
@@ -360,8 +361,11 @@ class _PromptFieldState extends State<PromptField> {
     return line.length > 40 ? '${line.substring(0, 40)}…' : line;
   }
 
-  static String _count(int n) =>
-      n >= 10000 ? '${(n / 10000).toStringAsFixed(n >= 100000 ? 0 : 1)} 万' : '$n';
+  static String _count(int n) => n >= 10000
+      ? tr.tagCountTenThousands(
+          (n / (tr.localeName == 'en' ? 1000 : 10000)).toStringAsFixed(n >= 100000 ? 0 : 1),
+        )
+      : '$n';
 
   void _accept(_Suggestion s) {
     final c = widget.controller;

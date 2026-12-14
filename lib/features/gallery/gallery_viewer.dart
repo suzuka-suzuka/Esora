@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 import '../generate/generate_controller.dart';
 import '../generate/widgets.dart';
 import 'gallery_controller.dart';
@@ -115,7 +116,7 @@ class _GalleryViewerState extends State<GalleryViewer> {
                             children: [
                               FlatIconButton(
                                 icon: Icons.close,
-                                tooltip: withShortcut('关闭', 'Esc'),
+                                tooltip: withShortcut(context.l10n.close, 'Esc'),
                                 size: touchOnly ? 44 : 32,
                                 onPressed: _close,
                               ),
@@ -133,7 +134,10 @@ class _GalleryViewerState extends State<GalleryViewer> {
                               const SizedBox(width: 8),
                               FlatIconButton(
                                 icon: Icons.info_outline,
-                                tooltip: withShortcut(info ? '收起参数' : '显示参数', 'I'),
+                                tooltip: withShortcut(
+                                  info ? context.l10n.hideParameters : context.l10n.showParameters,
+                                  'I',
+                                ),
                                 size: touchOnly ? 44 : 32,
                                 color: info ? Palette.accent : null,
                                 onPressed: () => setState(() => _info = !info),
@@ -172,7 +176,7 @@ class _GalleryViewerState extends State<GalleryViewer> {
                                   child: Center(
                                     child: SquareButton(
                                       icon: Icons.chevron_left,
-                                      tooltip: withShortcut('上一张', '←'),
+                                      tooltip: withShortcut(context.l10n.previousImage, '←'),
                                       height: touchOnly ? 44 : 40,
                                       iconSize: 24,
                                       onPressed: () => _g.step(-1),
@@ -187,7 +191,7 @@ class _GalleryViewerState extends State<GalleryViewer> {
                                   child: Center(
                                     child: SquareButton(
                                       icon: Icons.chevron_right,
-                                      tooltip: withShortcut('下一张', '→'),
+                                      tooltip: withShortcut(context.l10n.nextImage, '→'),
                                       height: touchOnly ? 44 : 40,
                                       iconSize: 24,
                                       onPressed: () => _g.step(1),

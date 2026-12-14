@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../core/settings.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart' show showMessage;
 import 'prompt_field.dart';
@@ -99,7 +100,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
     switch (result) {
       case _Delete():
         _c.deleteChunk(chunk!);
-        showMessage(context, '片段已删除');
+        showMessage(context, tr.snippetDeleted);
       case _Save(:final label, :final expansion, :final color, :final categoryId):
         final old = chunk?.label;
         final target =
@@ -111,7 +112,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
           ..color = color;
         _c.saveChunk(target, oldLabel: old);
         if (moved) _c.moveChunk(target, categoryId);
-        showMessage(context, '片段已保存');
+        showMessage(context, tr.snippetSaved);
     }
     _changed();
   }
@@ -125,14 +126,14 @@ class _PromptChunksViewState extends State<PromptChunksView> {
     switch (result) {
       case _Delete():
         _c.deleteChunkCategory(category!);
-        showMessage(context, '分类已删除');
+        showMessage(context, tr.categoryDeleted);
       case _Save(:final label, :final color):
         final target = category ?? ChunkCategory(label: label);
         target
           ..label = label
           ..color = color;
         _c.saveChunkCategory(target);
-        showMessage(context, '分类已保存');
+        showMessage(context, tr.categorySaved);
     }
     _changed();
   }
@@ -141,21 +142,21 @@ class _PromptChunksViewState extends State<PromptChunksView> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('删除所有提示词片段？'),
-        content: const Text('确定要删除所有提示词片段吗？删了不能恢复\n提示词里引用它们的地方会换成片段的内容'),
+        title: Text(tr.deleteSnippetsTitle),
+        content: Text(tr.deleteSnippetsHint),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr.cancel)),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Palette.warning),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('全部删除'),
+            child: Text(tr.deleteAll),
           ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
     _c.deleteAllChunks();
-    showMessage(context, '所有提示词片段已删除');
+    showMessage(context, tr.snippetsDeleted);
     _changed();
   }
 
@@ -163,7 +164,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
     if (insertChunkReference(chunk.label)) {
       widget.onInserted?.call();
     } else {
-      showMessage(context, '先点一下提示词框，再点片段插入');
+      showMessage(context, tr.focusPromptFirst);
     }
   }
 
@@ -199,11 +200,15 @@ class _PromptChunksViewState extends State<PromptChunksView> {
       children: [
         Row(
           children: [
-            tab(0, '提示词片段'),
-            tab(1, '设置'),
+            tab(0, context.l10n.promptChunks),
+            tab(1, context.l10n.settings),
             const Spacer(),
             if (widget.onClose != null)
-              FlatIconButton(icon: Icons.close, tooltip: '关闭', onPressed: widget.onClose),
+              FlatIconButton(
+                icon: Icons.close,
+                tooltip: context.l10n.close,
+                onPressed: widget.onClose,
+              ),
           ],
         ),
         const Divider(height: 1),
@@ -219,7 +224,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CheckRow(
-          label: '关闭标签建议',
+          label: tr.disableSuggestions,
           value: !_s.tagSuggestions,
           onChanged: (v) {
             _s.tagSuggestions = !v;
@@ -229,7 +234,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
         ),
         const SizedBox(height: 8),
         CheckRow(
-          label: '高亮权重',
+          label: tr.highlightWeights,
           value: _s.highlightEmphasis,
           onChanged: (v) {
             _s.highlightEmphasis = v;
@@ -251,20 +256,17 @@ class _PromptChunksViewState extends State<PromptChunksView> {
         spacing: 8,
         runSpacing: 4,
         children: [
-          const Text(
-            '点片段插入提示词，拖动可排序。也可以输入 @ 选择片段，或用 !macro:名字! 引用',
-            style: TextStyle(fontSize: 12, color: Palette.muted),
-          ),
+          Text(tr.snippetsHint, style: TextStyle(fontSize: 12, color: Palette.muted)),
           Wrap(
             children: [
               TextButton.icon(
                 icon: const Icon(Icons.create_new_folder_outlined, size: 16),
-                label: const Text('新建分类'),
+                label: Text(tr.newCategory),
                 onPressed: () => _editCategory(),
               ),
               TextButton.icon(
                 icon: const Icon(Icons.add, size: 16),
-                label: const Text('新建片段'),
+                label: Text(tr.newSnippet),
                 onPressed: () => _editChunk(),
               ),
             ],
@@ -273,9 +275,9 @@ class _PromptChunksViewState extends State<PromptChunksView> {
       ),
       const SizedBox(height: 8),
       if (empty)
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(vertical: 32),
-          child: Center(child: HintText('还没有自定义片段，点「新建片段」添加')),
+          child: Center(child: HintText(tr.emptySnippets)),
         )
       else ...[
         for (final cat in categories) _section(cat),
@@ -288,7 +290,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Palette.warning),
             onPressed: _s.chunks.isEmpty && categories.isEmpty ? null : _deleteAll,
-            child: const Text('全部删除'),
+            child: Text(tr.deleteAll),
           ),
         ],
       ),
@@ -332,7 +334,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
           const SizedBox(width: 4),
           Expanded(
             child: Text(
-              category?.label ?? '未分类',
+              category?.label ?? tr.uncategorized,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
@@ -342,14 +344,14 @@ class _PromptChunksViewState extends State<PromptChunksView> {
               icon: Icons.edit_outlined,
               iconSize: 14,
               size: 26,
-              tooltip: '编辑分类',
+              tooltip: tr.editCategory,
               onPressed: () => _editCategory(category),
             ),
           FlatIconButton(
             icon: Icons.add,
             iconSize: 14,
             size: 26,
-            tooltip: '在这里新建片段',
+            tooltip: tr.newSnippetHere,
             onPressed: () => _editChunk(null, category?.id),
           ),
         ],
@@ -409,10 +411,10 @@ class _PromptChunksViewState extends State<PromptChunksView> {
                 padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
                 color: candidates.isEmpty ? null : Palette.hover.withValues(alpha: 0.4),
                 child: chunks.isEmpty
-                    ? const Align(
+                    ? Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          '空分类',
+                          tr.emptyCategory,
                           style: TextStyle(
                             fontSize: 12,
                             fontStyle: FontStyle.italic,
@@ -450,7 +452,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
             icon: Icons.edit_outlined,
             iconSize: 12,
             size: 22,
-            tooltip: '编辑片段',
+            tooltip: tr.editSnippet,
             onPressed: () => _editChunk(chunk),
           ),
         ],
@@ -544,11 +546,11 @@ class _ChunkEditorState extends State<_ChunkEditor> {
 
   String? get _problem {
     final n = _name.text.trim();
-    if (n.isEmpty) return '要有名字';
+    if (n.isEmpty) return tr.nameRequired;
     if (widget.isCategory) return null;
-    if (n.contains('!')) return '名字里不能有 !';
-    if (widget.taken.contains(n)) return '已经有叫这个名字的片段了';
-    if (_content.text.trim().isEmpty) return '要有内容';
+    if (n.contains('!')) return tr.invalidSnippetName;
+    if (widget.taken.contains(n)) return tr.duplicateSnippet;
+    if (_content.text.trim().isEmpty) return tr.contentRequired;
     return null;
   }
 
@@ -562,7 +564,9 @@ class _ChunkEditorState extends State<_ChunkEditor> {
     final problem = _problem;
     final available = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
     final compact = available < 330;
-    final title = widget.isCategory ? (_existing ? '编辑分类' : '新建分类') : (_existing ? '编辑片段' : '新建片段');
+    final title = widget.isCategory
+        ? (_existing ? context.l10n.editCategory : context.l10n.newCategory)
+        : (_existing ? context.l10n.editSnippet : context.l10n.newSnippet);
     Widget label(String text) => Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 4),
       child: Text(text, style: const TextStyle(fontSize: 13, color: Palette.muted)),
@@ -579,32 +583,37 @@ class _ChunkEditorState extends State<_ChunkEditor> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!compact) label('名字') else const SizedBox(height: 10),
+            if (!compact) label(context.l10n.name) else const SizedBox(height: 10),
             TextField(
               controller: _name,
               autofocus: !_existing,
-              decoration: InputDecoration(hintText: widget.isCategory ? '分类名…' : '例如：我的画风标签'),
+              decoration: InputDecoration(
+                hintText: widget.isCategory
+                    ? context.l10n.categoryName
+                    : context.l10n.snippetNameExample,
+              ),
               onChanged: (_) => setState(() {}),
             ),
             if (!widget.isCategory) ...[
-              label('内容'),
+              label(context.l10n.content),
               TextField(
                 controller: _content,
                 minLines: 3,
                 maxLines: 8,
-                decoration: const InputDecoration(hintText: '这个片段要展开成的标签或内容…'),
+                decoration: InputDecoration(hintText: context.l10n.snippetContent),
                 onChanged: (_) => setState(() {}),
               ),
-              label('分类'),
+              label(context.l10n.category),
               NaiDropdown<String?>(
                 value: _categoryId,
                 items: [null, for (final c in widget.categories) c.id],
-                itemLabel: (id) =>
-                    id == null ? '未分类' : widget.categories.firstWhere((c) => c.id == id).label,
+                itemLabel: (id) => id == null
+                    ? context.l10n.uncategorized
+                    : widget.categories.firstWhere((c) => c.id == id).label,
                 onSelected: (id) => setState(() => _categoryId = id),
               ),
             ],
-            label('颜色'),
+            label(context.l10n.color),
             Wrap(
               spacing: 6,
               runSpacing: 6,
@@ -660,16 +669,16 @@ class _ChunkEditorState extends State<_ChunkEditor> {
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Palette.warning),
             onPressed: () => Navigator.of(context).pop<_ChunkEdit>(_Delete()),
-            child: const Text('删除'),
+            child: Text(context.l10n.delete),
           ),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(context.l10n.cancel)),
         FilledButton(
           onPressed: problem != null
               ? null
               : () => Navigator.of(context).pop<_ChunkEdit>(
                   _Save(_name.text.trim(), _content.text.trim(), _color, _categoryId),
                 ),
-          child: Text(problem ?? '保存'),
+          child: Text(problem ?? context.l10n.save),
         ),
       ],
     );

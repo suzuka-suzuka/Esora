@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show getCrc32;
 
+import '../l10n/language.dart';
+
 const _pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// 读出 PNG 里的文字块（tEXt / iTXt）。不是 PNG 或读不懂时返回空表。
@@ -75,7 +77,7 @@ Map<String, String> readPngText(Uint8List bytes) {
 
 /// 往 PNG 里写文字块（tEXt）：同名的旧块先去掉，新块放在 IEND 前。不是 PNG 时抛 [FormatException]。
 Uint8List writePngText(Uint8List png, Map<String, String> entries) {
-  if (png.length < 8 || !_isPng(png)) throw const FormatException('不是 PNG 图片');
+  if (png.length < 8 || !_isPng(png)) throw FormatException(tr.invalidPng);
   final view = ByteData.sublistView(png);
   final out = BytesBuilder(copy: false)..add(png.sublist(0, 8));
   var pos = 8;
@@ -100,7 +102,7 @@ Uint8List writePngText(Uint8List png, Map<String, String> entries) {
     if (keep) out.add(png.sublist(pos, end));
     pos = end;
   }
-  throw const FormatException('PNG 文件不完整');
+  throw FormatException(tr.incompletePng);
 }
 
 bool _isPng(Uint8List bytes) {

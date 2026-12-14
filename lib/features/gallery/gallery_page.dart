@@ -12,6 +12,7 @@ import '../../app/phone_layout.dart';
 import '../../core/touch.dart';
 import '../../core/image_store.dart';
 import '../../core/save_location.dart';
+import '../../l10n/language.dart';
 import '../generate/generate_controller.dart';
 import '../generate/import_flow.dart' show showMessage;
 import '../generate/widgets.dart';
@@ -104,18 +105,30 @@ class _GalleryPageState extends State<GalleryPage> {
       color: Palette.panel,
       child: Row(
         children: [
-          IconButton(tooltip: '取消选择', icon: const Icon(Icons.close), onPressed: _g.clearSelection),
-          Expanded(
-            child: Text('已选 ${items.length} 张', maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          IconButton(tooltip: '全选', icon: const Icon(Icons.select_all), onPressed: _g.selectAll),
           IconButton(
-            tooltip: favorite ? '取消收藏' : '收藏',
+            tooltip: tr.deselect,
+            icon: const Icon(Icons.close),
+            onPressed: _g.clearSelection,
+          ),
+          Expanded(
+            child: Text(
+              tr.selectedImages(items.length),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          IconButton(
+            tooltip: tr.selectAll,
+            icon: const Icon(Icons.select_all),
+            onPressed: _g.selectAll,
+          ),
+          IconButton(
+            tooltip: favorite ? tr.unfavorite : tr.favorite,
             icon: Icon(favorite ? Icons.star : Icons.star_outline),
             onPressed: () => toggleFavoriteIn(context, _g, items),
           ),
           IconButton(
-            tooltip: '移到回收站',
+            tooltip: tr.moveToTrash,
             icon: const Icon(Icons.delete_outline),
             onPressed: () => deleteFromGallery(context, _g, widget.controller, items),
           ),
@@ -332,10 +345,10 @@ class _GalleryPageState extends State<GalleryPage> {
             children: [
               const Icon(Icons.photo_library_outlined, size: 40, color: Palette.raised),
               const SizedBox(height: 12),
-              const Text('还没有图', style: TextStyle(color: Palette.muted)),
+              Text(tr.emptyGallery, style: TextStyle(color: Palette.muted)),
               const SizedBox(height: 4),
               if (touchOnly)
-                const HintText('生成的图片会自动出现在这里', color: Palette.faint)
+                HintText(tr.emptyGalleryHint, color: Palette.faint)
               else
                 HintText(_g.imageStore.root.path, color: Palette.faint),
             ],
@@ -345,8 +358,8 @@ class _GalleryPageState extends State<GalleryPage> {
     }
     final days = _g.days;
     if (days.isEmpty) {
-      return const Center(
-        child: Text('没有符合的图', style: TextStyle(color: Palette.muted)),
+      return Center(
+        child: Text(tr.noMatches, style: TextStyle(color: Palette.muted)),
       );
     }
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -396,10 +409,10 @@ String _dayTitle(DateTime day, DateTime now) {
   final today = DateTime(now.year, now.month, now.day);
   final diff = today.difference(day).inDays;
   final date = day.year == now.year
-      ? '${day.month} 月 ${day.day} 日'
-      : '${day.year} 年 ${day.month} 月 ${day.day} 日';
-  if (diff == 0) return '今天 · $date';
-  if (diff == 1) return '昨天 · $date';
+      ? tr.monthDay(day.month, day.day)
+      : tr.yearMonthDay(day.year, day.month, day.day);
+  if (diff == 0) return tr.todayDate(date);
+  if (diff == 1) return tr.yesterdayDate(date);
   return date;
 }
 
@@ -538,7 +551,7 @@ class _DayTitle extends StatelessWidget {
           children: [
             Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(width: 10),
-            HintText('$count 张', color: Palette.faint),
+            HintText(context.l10n.imageCount(count), color: Palette.faint),
           ],
         ),
       ),
@@ -731,8 +744,11 @@ class _Toolbar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: Row(
                   children: [
-                    const Expanded(
-                      child: Text('筛选图库', style: TextStyle(fontWeight: FontWeight.w600)),
+                    Expanded(
+                      child: Text(
+                        context.l10n.filterGallery,
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
                     ),
                     TextButton(
                       onPressed: () {
@@ -742,10 +758,10 @@ class _Toolbar extends StatelessWidget {
                         search.clear();
                         g.query = '';
                       },
-                      child: const Text('重置'),
+                      child: Text(context.l10n.reset),
                     ),
                     IconButton(
-                      tooltip: '关闭筛选',
+                      tooltip: context.l10n.closeFilters,
                       icon: const Icon(Icons.close),
                       onPressed: () => Navigator.pop(context),
                     ),
@@ -763,7 +779,7 @@ class _Toolbar extends StatelessWidget {
                         const SizedBox(width: 10),
                         const Icon(Icons.photo_size_select_large, size: 18),
                         const SizedBox(width: 8),
-                        const Text('缩略图大小'),
+                        Text(context.l10n.thumbnailSize),
                         Expanded(child: _sizeSlider()),
                       ],
                     ),
@@ -777,7 +793,7 @@ class _Toolbar extends StatelessWidget {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: () => Navigator.pop(context),
-                    child: Text('查看 ${g.visible.length} 张图片'),
+                    child: Text(context.l10n.showImages(g.visible.length)),
                   ),
                 ),
               ),
@@ -792,14 +808,14 @@ class _Toolbar extends StatelessWidget {
     NaiDropdown<ImageModel?>(
       value: gallery.model,
       items: [null, ...gallery.models],
-      itemLabel: (m) => m?.label ?? '全部模型',
+      itemLabel: (m) => m?.label ?? tr.allModels,
       height: height,
       onSelected: (m) => gallery.model = m,
     ),
     NaiDropdown<GalleryKind?>(
       value: gallery.kind,
       items: const [null, ...GalleryKind.values],
-      itemLabel: (k) => k?.label ?? '全部方式',
+      itemLabel: (k) => k?.label ?? tr.allMethods,
       height: height,
       onSelected: (k) => gallery.kind = k,
     ),
@@ -832,16 +848,16 @@ class _Toolbar extends StatelessWidget {
               onChanged: (v) => g.query = v,
               decoration: InputDecoration(
                 hintText: onCancelPick != null
-                    ? '选择参考图'
+                    ? context.l10n.selectReference
                     : compact
-                    ? '搜索图库'
-                    : '搜提示词、种子、文件名',
+                    ? context.l10n.searchGallery
+                    : context.l10n.gallerySearchHint,
                 prefixIcon: const Icon(Icons.search, size: 18),
                 prefixIconConstraints: const BoxConstraints(minWidth: 34),
                 suffixIcon: g.query.isEmpty
                     ? null
                     : IconButton(
-                        tooltip: '清空',
+                        tooltip: context.l10n.clear,
                         icon: const Icon(Icons.close, size: 16),
                         onPressed: () {
                           search.clear();
@@ -863,7 +879,7 @@ class _Toolbar extends StatelessWidget {
             FlatIconButton(
               icon: g.newestFirst ? Icons.arrow_downward : Icons.arrow_upward,
               size: compact ? 44 : 32,
-              tooltip: g.newestFirst ? '最新在前' : '最早在前',
+              tooltip: g.newestFirst ? context.l10n.newestFirst : context.l10n.oldestFirst,
               onPressed: () => g.newestFirst = !g.newestFirst,
             ),
             if (g.loading)
@@ -879,14 +895,14 @@ class _Toolbar extends StatelessWidget {
               FlatIconButton(
                 icon: Icons.refresh,
                 size: compact ? 44 : 32,
-                tooltip: '重新读文件夹',
+                tooltip: context.l10n.refreshFolders,
                 onPressed: g.refresh,
               ),
           ];
           final menu = onCancelPick != null
               ? FlatIconButton(
                   icon: Icons.arrow_back,
-                  tooltip: '返回参考图',
+                  tooltip: context.l10n.backToReferences,
                   size: 44,
                   iconSize: 22,
                   onPressed: onCancelPick,
@@ -900,10 +916,10 @@ class _Toolbar extends StatelessWidget {
                 Expanded(child: searchBox),
                 if (width > 460) ...[
                   const SizedBox(width: 8),
-                  HintText('${g.visible.length} 张', color: Palette.faint),
+                  HintText(context.l10n.imageCount(g.visible.length), color: Palette.faint),
                 ],
                 IconButton(
-                  tooltip: '筛选图库',
+                  tooltip: context.l10n.filterGallery,
                   onPressed: () => _showFilters(context),
                   icon: Badge(isLabelVisible: active, child: const Icon(Icons.tune, size: 20)),
                 ),
@@ -920,7 +936,7 @@ class _Toolbar extends StatelessWidget {
                 ?menu,
                 searchBox,
                 ...filters,
-                HintText('${g.visible.length} 张', color: Palette.faint),
+                HintText(context.l10n.imageCount(g.visible.length), color: Palette.faint),
                 sizeSlider,
                 ...actions,
               ],
@@ -935,7 +951,7 @@ class _Toolbar extends StatelessWidget {
               const SizedBox(width: 8),
               filters[1],
               const Spacer(),
-              HintText('${g.visible.length} 张', color: Palette.faint),
+              HintText(context.l10n.imageCount(g.visible.length), color: Palette.faint),
               const SizedBox(width: 8),
               sizeSlider,
               ...actions,
@@ -956,10 +972,10 @@ class _Sidebar extends StatelessWidget {
   final GalleryController gallery;
 
   Future<void> _addFolder(BuildContext context) async {
-    final path = await getDirectoryPath(confirmButtonText: '加到图库');
+    final path = await getDirectoryPath(confirmButtonText: tr.addToGallery);
     if (path == null) return;
     if (!gallery.addFolder(path) && context.mounted) {
-      showMessage(context, '图库已经在读这个文件夹了');
+      showMessage(context, tr.folderAlreadyAdded);
     }
   }
 
@@ -984,14 +1000,14 @@ class _Sidebar extends StatelessWidget {
           ...header,
           _SideItem(
             icon: Icons.photo_library_outlined,
-            label: '全部',
+            label: context.l10n.all,
             count: g.total,
             selected: scope.kind == ScopeKind.all,
             onTap: () => g.scope = const GalleryScope.all(),
           ),
           _SideItem(
             icon: Icons.star_outline,
-            label: '收藏',
+            label: context.l10n.favorites,
             count: g.favoriteCount,
             tooltip: g.favoritesPath,
             selected: scope.kind == ScopeKind.favorites,
@@ -999,17 +1015,17 @@ class _Sidebar extends StatelessWidget {
             trailing: canOpenFolders
                 ? FlatIconButton(
                     icon: Icons.folder_open_outlined,
-                    tooltip: '打开收藏文件夹',
+                    tooltip: context.l10n.openFavoritesFolder,
                     size: 24,
                     iconSize: 14,
                     onPressed: () => openFolder(Directory(g.favoritesPath)),
                   )
                 : null,
           ),
-          const _SideLabel('日期'),
+          _SideLabel(context.l10n.date),
           for (final m in g.months) ...[
             _SideItem(
-              label: '${m.month.year} 年 ${m.month.month} 月',
+              label: context.l10n.yearMonth(m.month.year, m.month.month),
               count: m.count,
               selected: scope.kind == ScopeKind.month && scope.date == m.month,
               onTap: () => g.scope = GalleryScope.month(m.month),
@@ -1017,17 +1033,17 @@ class _Sidebar extends StatelessWidget {
             if (openMonth == m.month)
               for (final d in g.daysOf(m.month))
                 _SideItem(
-                  label: '${d.day.month} 月 ${d.day.day} 日',
+                  label: context.l10n.monthDay(d.day.month, d.day.day),
                   count: d.count,
                   indent: true,
                   selected: scope.kind == ScopeKind.day && scope.date == d.day,
                   onTap: () => g.scope = GalleryScope.day(d.day),
                 ),
           ],
-          const _SideLabel('文件夹'),
+          _SideLabel(context.l10n.folder),
           _SideItem(
             icon: Icons.folder_outlined,
-            label: '存图文件夹',
+            label: context.l10n.saveFolder,
             tooltip: g.imageStore.root.path,
             selected: scope == GalleryScope.folder(g.imageStore.root.path),
             onTap: () => g.scope = GalleryScope.folder(g.imageStore.root.path),
@@ -1041,7 +1057,7 @@ class _Sidebar extends StatelessWidget {
               onTap: () => g.scope = GalleryScope.folder(f),
               trailing: FlatIconButton(
                 icon: Icons.close,
-                tooltip: '不再读这个文件夹（图片不会删）',
+                tooltip: context.l10n.removeFolderHint,
                 size: 24,
                 iconSize: 14,
                 onPressed: () => g.removeFolder(f),
@@ -1053,7 +1069,7 @@ class _Sidebar extends StatelessWidget {
               child: TextButton.icon(
                 onPressed: () => _addFolder(context),
                 icon: const Icon(Icons.add, size: 18, color: Palette.muted),
-                label: const Text('添加文件夹', style: TextStyle(color: Palette.muted)),
+                label: Text(context.l10n.addFolder, style: TextStyle(color: Palette.muted)),
               ),
             ),
         ],

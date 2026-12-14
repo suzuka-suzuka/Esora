@@ -6,9 +6,10 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
 
+import '../l10n/language.dart';
 import 'msgpack.dart';
 
-/// 给用户看的错误，消息已是中文。
+/// 直接显示给用户的错误消息。
 class NaiException implements Exception {
   NaiException(this.message, {this.statusCode});
 
@@ -40,13 +41,13 @@ class AccountInfo {
 
   /// 订阅等级的名字，和官网一样：Paper / Tablet / Scroll / Opus；订阅过期或没订阅时是「未订阅」。
   String get tierName => !active
-      ? '未订阅'
+      ? tr.noSubscription
       : switch (tier) {
           0 => 'Paper',
           1 => 'Tablet',
           2 => 'Scroll',
           3 => 'Opus',
-          _ => '等级 $tier',
+          _ => tr.tierNumber(tier),
         };
 
   /// V5 免费额度没用成负数（官网只看 `usage.isNegative`）。用成负数时 Opus 生成 V5 第一张也收点数。
@@ -100,11 +101,11 @@ class NaiClient {
   /// 把用户填的地址整理成根地址；格式不对时抛 [NaiException]。
   static Uri parseBaseUrl(String text) {
     var value = text.trim();
-    if (value.isEmpty) throw NaiException('还没填服务地址');
+    if (value.isEmpty) throw NaiException(tr.missingServer);
     if (!value.contains('://')) value = 'https://$value';
     final uri = Uri.tryParse(value);
     if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https')) || uri.host.isEmpty) {
-      throw NaiException('服务地址格式不对：$text');
+      throw NaiException(tr.invalidServer(text));
     }
     return Uri(
       scheme: uri.scheme,
@@ -124,7 +125,7 @@ class NaiClient {
 
   /// 文生图，返回服务器给的原始图片字节（通常是 PNG）。
   Future<List<Uint8List>> generateImage(Map<String, Object?> body) async {
-    if (apiKey.trim().isEmpty) throw NaiException('还没填密钥');
+    if (apiKey.trim().isEmpty) throw NaiException(tr.missingKey);
     final response = await _send(
       () => _http.post(
         _resolve(baseUri, '/ai/generate-image'),
@@ -176,7 +177,7 @@ class NaiClient {
 
     final chunks = response.stream.timeout(
       const Duration(minutes: 2),
-      onTimeout: (sink) => sink.addError(NaiException('生成卡住了，两分钟没有新数据')),
+      onTimeout: (sink) => sink.addError(NaiException(tr.streamStalled)),
     );
     try {
       if (sse) {
@@ -207,23 +208,25 @@ class NaiClient {
             if (event != null) yield event;
           }
         }
-        if (splitter.hasRemainder) throw NaiException('生成数据没传完就断了，请重试');
+        if (splitter.hasRemainder) throw NaiException(tr.streamInterrupted);
       }
     } on FormatException catch (e) {
-      throw NaiException('看不懂服务器的流式数据：${e.message}');
+      throw NaiException(tr.invalidStream(e.message));
     } on SocketException catch (e) {
-      throw NaiException('连接断了：${e.message}');
+      throw NaiException(tr.connectionLost(e.message));
     } on http.ClientException catch (e) {
-      throw NaiException('连接断了：${e.message}');
+      throw NaiException(tr.connectionLost(e.message));
     }
-    if (finals.length < count) throw NaiException('生成数据没传完就断了，请重试');
+    if (finals.length < count) throw NaiException(tr.streamInterrupted);
   }
 
   static StreamEvent? _streamEvent(Object? value) {
     if (value is! Map) return null;
     final type = value['event_type'];
     if (type == 'error' || value['error'] != null) {
-      throw NaiException('生成失败：${value['message'] ?? value['error'] ?? '服务器报错'}');
+      throw NaiException(
+        tr.generationFailed(value['message'] ?? value['error'] ?? tr.serverReportedError),
+      );
     }
     if (type != 'final' && type != 'intermediate') return null;
     final data = value['image'];
@@ -265,7 +268,7 @@ class NaiClient {
       } on FormatException {
         // 纯文本错误。
       }
-      throw NaiException('生成失败：${detail.isEmpty ? '服务器报错' : detail}');
+      throw NaiException(tr.generationFailed(detail.isEmpty ? tr.serverReportedError : detail));
     }
     if (text.isEmpty || text == '[DONE]') return null;
     final parsed = jsonDecode(text);
@@ -296,7 +299,7 @@ class NaiClient {
       ),
       generateTimeout,
     );
-    if (response.bodyBytes.isEmpty) throw NaiException('服务器返回了空的 Vibe 编码');
+    if (response.bodyBytes.isEmpty) throw NaiException(tr.emptyVibeEncoding);
     return response.bodyBytes;
   }
 
@@ -387,12 +390,12 @@ class NaiClient {
   }
 
   void _requireKey() {
-    if (apiKey.trim().isEmpty) throw NaiException('还没填密钥');
+    if (apiKey.trim().isEmpty) throw NaiException(tr.missingKey);
   }
 
   /// 查余额，顺便验证地址和密钥。
   Future<AccountInfo> account() async {
-    if (apiKey.trim().isEmpty) throw NaiException('还没填密钥');
+    if (apiKey.trim().isEmpty) throw NaiException(tr.missingKey);
     final response = await _send(
       () => _http.get(
         _resolve(_accountBase(), '/user/subscription'),
@@ -421,7 +424,7 @@ class NaiClient {
         usagePercent: usage['percent'] is num ? (usage['percent'] as num).toDouble() : null,
       );
     } on Object {
-      throw NaiException('服务器返回的账户信息看不懂，确认地址填的是 NovelAI 官方或第三方服务的根地址');
+      throw NaiException(tr.invalidAccountResponse);
     }
   }
 
@@ -432,13 +435,13 @@ class NaiClient {
     try {
       response = await request().timeout(timeout);
     } on TimeoutException {
-      throw NaiException('等了 ${timeout.inSeconds} 秒还没有响应，请稍后再试');
+      throw NaiException(tr.responseTimeout(timeout.inSeconds));
     } on SocketException catch (e) {
-      throw NaiException('连不上服务器：${e.message}');
+      throw NaiException(tr.serverUnreachable(e.message));
     } on http.ClientException catch (e) {
-      throw NaiException('连不上服务器：${e.message}');
+      throw NaiException(tr.serverUnreachable(e.message));
     } on HandshakeException {
-      throw NaiException('和服务器的安全连接失败（HTTPS 证书有问题？）');
+      throw NaiException(tr.httpsFailed);
     }
     if (response.statusCode >= 200 && response.statusCode < 300) return response;
     throw NaiException(_describeError(response), statusCode: response.statusCode);
@@ -461,15 +464,15 @@ class NaiClient {
     final key = apiKey.trim();
     if (key.isNotEmpty) detail = detail.replaceAll(key, '***');
     final summary = switch (code) {
-      400 => '参数有误',
-      401 || 403 => '密钥无效或已过期',
-      402 => '点数不足',
-      404 => '地址不对，找不到这个接口',
-      429 => '请求太频繁或并发已满，稍后再试',
-      >= 500 => '服务器出错',
-      _ => '请求失败',
+      400 => tr.invalidParameters,
+      401 || 403 => tr.invalidKey,
+      402 => tr.insufficientAnlas,
+      404 => tr.endpointNotFound,
+      429 => tr.tooManyRequests,
+      >= 500 => tr.serverError,
+      _ => tr.requestFailed,
     };
-    return detail.isEmpty ? '$summary（HTTP $code）' : '$summary（HTTP $code）：$detail';
+    return detail.isEmpty ? tr.httpError(summary, code) : tr.httpErrorDetail(summary, code, detail);
   }
 
   static String _errorDetail(http.Response response) {
@@ -496,20 +499,20 @@ List<Uint8List> decodeImages(http.Response response) {
   if (type.contains('application/json')) {
     final data = jsonDecode(utf8.decode(bytes));
     final images = data is Map ? data['images'] : null;
-    if (images is! List || images.isEmpty) throw NaiException('服务器没有返回图片');
+    if (images is! List || images.isEmpty) throw NaiException(tr.noImageReturned);
     final sorted = [...images.whereType<Map>()]
       ..sort((a, b) => ((a['index'] as num?) ?? 0).compareTo((b['index'] as num?) ?? 0));
     return [for (final item in sorted) base64Decode(item['image'] as String)];
   }
   if (type.startsWith('image/')) {
-    if (bytes.isEmpty) throw NaiException('服务器返回了空图片');
+    if (bytes.isEmpty) throw NaiException(tr.emptyImageReturned);
     return [bytes];
   }
   final Archive archive;
   try {
     archive = ZipDecoder().decodeBytes(bytes);
   } on Object {
-    throw NaiException('服务器返回的不是图片（$type）');
+    throw NaiException(tr.unexpectedImageType(type));
   }
   final files =
       archive.files
@@ -519,7 +522,7 @@ List<Uint8List> decodeImages(http.Response response) {
           )
           .toList()
         ..sort((a, b) => a.name.compareTo(b.name));
-  if (files.isEmpty) throw NaiException('服务器返回的压缩包里没有图片');
+  if (files.isEmpty) throw NaiException(tr.archiveWithoutImages);
   return [for (final f in files) f.content];
 }
 

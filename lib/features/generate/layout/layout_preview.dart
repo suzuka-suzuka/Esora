@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/esora_logo.dart';
 import '../../../app/palette.dart';
 import '../../../core/settings.dart';
+import '../../../l10n/language.dart';
 import '../widgets.dart';
 import 'layout_view.dart';
 import 'page_layout.dart';
@@ -31,13 +32,13 @@ class _LayoutPreviewState extends State<LayoutPreview> {
   static bool _visible(String id) => id != 'legacy-notice' && id != 'dev-tools';
 
   static SummaryItem? _summary(String id) => switch (id) {
-    'steps' => const SummaryItem('步数', '23'),
-    'guidance' => const SummaryItem('引导', '7.0'),
-    'seed' => const SummaryItem('种子', '随机'),
-    'sampler' => const SummaryItem('采样器', 'Euler Ancestral'),
-    'cfg-rescale' => const SummaryItem('重缩放', '0.00'),
-    'noise-schedule' => const SummaryItem('噪声调度', 'Karras'),
-    'legacy-uc' => const SummaryItem('旧版', '关'),
+    'steps' => SummaryItem(tr.steps, '23'),
+    'guidance' => SummaryItem(tr.guidance, '7.0'),
+    'seed' => SummaryItem(tr.seed, tr.random),
+    'sampler' => SummaryItem(tr.sampler, 'Euler Ancestral'),
+    'cfg-rescale' => SummaryItem(tr.rescale, '0.00'),
+    'noise-schedule' => SummaryItem(tr.noiseSchedule, 'Karras'),
+    'legacy-uc' => SummaryItem(tr.legacy, tr.off),
     _ => null,
   };
 
@@ -119,53 +120,53 @@ class _LayoutPreviewState extends State<LayoutPreview> {
         if (collapse == null) return null;
         return SquareButton(
           icon: Icons.keyboard_double_arrow_left,
-          tooltip: '收起面板',
+          tooltip: tr.collapsePanel,
           onPressed: collapse,
         );
       case 'model':
-        return _pillRow('模型', 'V5 Curated ⌄');
+        return _pillRow(tr.model, 'V5 Curated ⌄');
       case 'model-mode-row':
         return Wrap(
           spacing: 8,
           runSpacing: 6,
-          children: [_pillRow('模型', 'V5 Curated ⌄'), _pillRow('模式', '动漫')],
+          children: [_pillRow(tr.model, 'V5 Curated ⌄'), _pillRow(tr.mode, tr.anime)],
         );
       case 'prompt':
         return _promptSample(e, slot);
       case 'import-image':
-        return _cardSample(Icons.file_upload_outlined, '导入图片', '导入一张图，或者用它的参数');
+        return _cardSample(Icons.file_upload_outlined, tr.importImage, tr.importImageHint);
       case 'input-image':
-        return _cardSample(Icons.image_outlined, '图生图', '上传图片或从零开始画');
+        return _cardSample(Icons.image_outlined, tr.imageToImage, tr.uploadOrDraw);
       case 'characters':
-        return _cardSample(Icons.person_outline, '角色提示词', '单独设置每个角色的提示词和位置');
+        return _cardSample(Icons.person_outline, tr.characterPrompts, tr.setCharacterPosition);
       case 'vibe-transfer':
-        return _cardSample(Icons.auto_awesome_outlined, 'Vibe 迁移', '参考图片画风和氛围');
+        return _cardSample(Icons.auto_awesome_outlined, tr.vibeTransfer, tr.vibePreviewHint);
       case 'character-references':
-        return _cardSample(Icons.portrait_outlined, '精准参考', '保持角色或画风一致');
+        return _cardSample(Icons.portrait_outlined, tr.preciseReference, tr.precisePreviewHint);
       case 'resolution':
         return _resolutionSample();
       case 'image-count':
-        return _segmentedSample('生成张数', const ['1', '2', '3', '4']);
+        return _segmentedSample(tr.imagesToGenerate, const ['1', '2', '3', '4']);
       case 'steps':
-        return _sliderSample('步数', '23', 0.46);
+        return _sliderSample(tr.steps, '23', 0.46);
       case 'guidance':
-        return _sliderSample('提示词引导', '7.0', 0.67);
+        return _sliderSample(tr.promptGuidance, '7.0', 0.67);
       case 'seed':
-        return _fieldSample('种子', '随机', compact: slot.inRow);
+        return _fieldSample(tr.seed, tr.random, compact: slot.inRow);
       case 'sampler':
-        return _fieldSample('采样器', 'Euler Ancestral ⌄', compact: slot.inRow);
+        return _fieldSample(tr.sampler, 'Euler Ancestral ⌄', compact: slot.inRow);
       case 'cfg-rescale':
-        return _sliderSample('引导重缩放', '0.00', 0.0);
+        return _sliderSample(tr.guidanceRescale, '0.00', 0.0);
       case 'noise-schedule':
-        return _fieldSample('噪声调度', 'Karras ⌄');
+        return _fieldSample(tr.noiseSchedule, 'Karras ⌄');
       case 'legacy-uc':
-        return const Row(
+        return Row(
           children: [
             Icon(Icons.check_box_outline_blank, size: 16, color: Palette.muted),
             SizedBox(width: 6),
             Expanded(
               child: Text(
-                '旧版提示词调节模式',
+                tr.legacyPrompt,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13),
               ),
@@ -178,8 +179,8 @@ class _LayoutPreviewState extends State<LayoutPreview> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Opus 免费生成剩余 73%',
+            Text(
+              tr.opusRemaining(73),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Palette.muted),
             ),
@@ -200,8 +201,8 @@ class _LayoutPreviewState extends State<LayoutPreview> {
           height: 40,
           decoration: BoxDecoration(color: Palette.accent, borderRadius: BorderRadius.circular(4)),
           alignment: Alignment.center,
-          child: const Text(
-            '生成 1 张图',
+          child: Text(
+            tr.generateImages(1),
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Palette.background),
           ),
         );
@@ -273,13 +274,15 @@ class _LayoutPreviewState extends State<LayoutPreview> {
     if (fill) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [box(disableDetach ? '提示词 | 负面提示词' : '提示词', '输入标签或描述…', expand: true)],
+        children: [
+          box(disableDetach ? tr.promptTabs : tr.prompt, tr.promptPlaceholder, expand: true),
+        ],
       );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        box(disableDetach ? '提示词 | 负面提示词' : '提示词', '1girl, blue sky, masterpiece…'),
+        box(disableDetach ? tr.promptTabs : tr.prompt, '1girl, blue sky, masterpiece…'),
         if (!disableDetach) ...[
           const SizedBox(height: 8),
           Container(
@@ -290,10 +293,13 @@ class _LayoutPreviewState extends State<LayoutPreview> {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: Palette.border, width: 0.8),
             ),
-            child: const Column(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('负面提示词', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(
+                  tr.negativePrompt,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
                 SizedBox(height: 4),
                 Text('lowres, bad anatomy…', style: TextStyle(fontSize: 12, color: Palette.faint)),
               ],
@@ -333,7 +339,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
     children: [
       Row(
         children: [
-          const Text('分辨率', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          Text(tr.resolution, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           const Spacer(),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -357,7 +363,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
               color: Palette.raised,
               borderRadius: BorderRadius.circular(6),
             ),
-            child: const Text('常规 ⌄', style: TextStyle(fontSize: 12)),
+            child: Text('${tr.normalSize} ⌄', style: TextStyle(fontSize: 12)),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -546,12 +552,15 @@ class _LayoutPreviewState extends State<LayoutPreview> {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: Palette.border),
                       ),
-                      child: const Column(
+                      child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(Icons.image_outlined, size: 36, color: Palette.faint),
                           SizedBox(height: 8),
-                          Text('图片区预览', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                          Text(
+                            tr.viewerPreview,
+                            style: TextStyle(fontSize: 13, color: Palette.muted),
+                          ),
                         ],
                       ),
                     ),
@@ -597,14 +606,22 @@ class _LayoutPreviewState extends State<LayoutPreview> {
         children: [
           Row(
             children: [
-              const Text('历史', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              const Spacer(),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    tr.history,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
               if (onCollapse != null)
                 FlatIconButton(
                   icon: Icons.chevron_right,
                   iconSize: 18,
                   size: 26,
-                  tooltip: '收起',
+                  tooltip: tr.collapse,
                   onPressed: onCollapse,
                 ),
             ],

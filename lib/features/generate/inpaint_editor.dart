@@ -9,6 +9,7 @@ import '../../app/palette.dart';
 import '../../core/mask_grid.dart';
 import '../../core/settings.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 import 'canvas_editor.dart';
 import 'generate_controller.dart';
 import 'widgets.dart';
@@ -338,7 +339,7 @@ class MaskDisplayButton extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('蒙版颜色', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                Text(context.l10n.maskColor, style: TextStyle(fontSize: 13, color: Palette.muted)),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
@@ -364,7 +365,7 @@ class MaskDisplayButton extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 NumberSlider(
-                  label: '蒙版不透明度（%）',
+                  label: context.l10n.maskOpacity,
                   value: prefs.opacity.toDouble(),
                   min: 10,
                   max: 100,
@@ -373,12 +374,15 @@ class MaskDisplayButton extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 CheckRow(
-                  label: '描边',
+                  label: context.l10n.outline,
                   value: prefs.border,
                   onChanged: (v) => change((p) => p.border = v),
                 ),
                 const SizedBox(height: 8),
-                const Text('蒙版花纹', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                Text(
+                  context.l10n.maskPattern,
+                  style: TextStyle(fontSize: 13, color: Palette.muted),
+                ),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 4,
@@ -401,7 +405,7 @@ class MaskDisplayButton extends StatelessWidget {
     if (touchOnly) {
       return FlatIconButton(
         icon: Icons.palette_outlined,
-        tooltip: '蒙版显示设置',
+        tooltip: context.l10n.maskDisplaySettings,
         size: 44,
         onPressed: () => showModalBottomSheet<void>(
           context: context,
@@ -423,7 +427,7 @@ class MaskDisplayButton extends StatelessWidget {
       menuChildren: [options],
       builder: (context, menu, _) => FlatIconButton(
         icon: Icons.palette_outlined,
-        tooltip: '蒙版显示设置',
+        tooltip: context.l10n.maskDisplaySettings,
         size: 36,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),

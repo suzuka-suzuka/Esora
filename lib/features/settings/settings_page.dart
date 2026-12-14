@@ -11,6 +11,7 @@ import '../../core/error_log.dart';
 import '../../core/filename_template.dart';
 import '../../core/image_store.dart';
 import '../../core/settings.dart';
+import '../../l10n/language.dart';
 import '../generate/generate_controller.dart' show ClientFactory, defaultClientFactory;
 import '../generate/layout/layout_editor.dart';
 import '../generate/layout/page_layout.dart';
@@ -18,16 +19,23 @@ import '../generate/widgets.dart';
 
 /// 设置页的分类。
 enum SettingsSection {
-  connection('连接', Icons.link),
-  generate('生成', Icons.auto_awesome_outlined),
-  prompt('提示词', Icons.edit_note),
-  ui('界面', Icons.dashboard_outlined),
-  files('图片和文件', Icons.folder_outlined),
-  about('关于', Icons.info_outline);
+  connection(Icons.link),
+  generate(Icons.auto_awesome_outlined),
+  prompt(Icons.edit_note),
+  ui(Icons.dashboard_outlined),
+  files(Icons.folder_outlined),
+  about(Icons.info_outline);
 
-  const SettingsSection(this.label, this.icon);
+  const SettingsSection(this.icon);
 
-  final String label;
+  String get label => switch (this) {
+    SettingsSection.connection => tr.connection,
+    SettingsSection.generate => tr.generate,
+    SettingsSection.prompt => tr.prompt,
+    SettingsSection.ui => tr.interface,
+    SettingsSection.files => tr.imagesFiles,
+    SettingsSection.about => tr.about,
+  };
   final IconData icon;
 }
 
@@ -49,12 +57,14 @@ class SettingsPage extends StatefulWidget {
     this.clientFactory = defaultClientFactory,
     this.back,
     this.onCheckUpdates,
+    this.onLanguageChanged,
   });
 
   final AppSettings settings;
   final ImageStore imageStore;
   final VoidCallback onChanged;
   final VoidCallback? onCheckUpdates;
+  final VoidCallback? onLanguageChanged;
 
   /// 外壳把返回键先交给这一页（手机上从某一类回到分类列表）。
   final SettingsBack? back;
@@ -78,6 +88,16 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _testOk = false;
 
   AppSettings get _s => widget.settings;
+
+  void _changeLanguage(AppLanguage value) {
+    if (_s.language == value) return;
+    _set(() {
+      _s.language = value;
+      _testMessage = null;
+      _connectionRevision++;
+    });
+    widget.onLanguageChanged?.call();
+  }
 
   @override
   void initState() {
@@ -140,8 +160,8 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       client = widget.clientFactory(_s);
       final info = await client.account();
-      final tier = info.active ? '订阅等级 ${info.tierName}' : info.tierName;
-      message = '连接成功，$tier，剩余点数 ${info.anlas}';
+      final tier = info.active ? tr.subscriptionTier(info.tierName) : info.tierName;
+      message = tr.connected(tier, info.anlas);
       ok = true;
     } on NaiException catch (e) {
       message = e.message;
@@ -214,7 +234,7 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               _PhoneHeader(
                 leading: IconButton(
-                  tooltip: '返回',
+                  tooltip: tr.back,
                   icon: const Icon(Icons.arrow_back, size: 22),
                   onPressed: _onBack,
                 ),
@@ -226,7 +246,7 @@ class _SettingsPageState extends State<SettingsPage> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _PhoneHeader(leading: AppMenuButton.maybe(context, size: 44), title: '应用设置'),
+              _PhoneHeader(leading: AppMenuButton.maybe(context, size: 44), title: tr.appSettings),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.symmetric(vertical: 8),
@@ -252,8 +272,8 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsSection.connection =>
       _s.isConnectionSet
           ? (Uri.tryParse(_s.baseUrl.trim())?.host ?? _s.baseUrl.trim())
-          : '还没填服务地址和密钥',
-    SettingsSection.about => '版本 $appVersion',
+          : tr.notConfigured,
+    SettingsSection.about => tr.version(appVersion),
     _ => null,
   };
 
@@ -261,77 +281,89 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsSection.connection => _connection(),
     SettingsSection.generate => [
       _SwitchRow(
-        title: '生成时实时预览',
-        subtitle: '服务器不支持时自动改回普通生成',
+        title: tr.streamPreview,
+        subtitle: tr.streamFallback,
         value: _s.streamPreview,
         onChanged: (v) => _set(() => _s.streamPreview = v),
       ),
       _SwitchRow(
-        title: '预览不做处理',
-        subtitle: _s.streamUnprocessed ? '每一步都原样显示' : '预览模糊处理，头几步不显示',
+        title: tr.unprocessedPreview,
+        subtitle: _s.streamUnprocessed ? tr.previewEveryStep : tr.previewBlurred,
         value: _s.streamUnprocessed,
         onChanged: _s.streamPreview ? (v) => _set(() => _s.streamUnprocessed = v) : null,
       ),
     ],
     SettingsSection.prompt => [
       _SwitchRow(
-        title: '标签补全',
-        subtitle: '输入时联网查标签，Tab 或回车选中',
+        title: tr.tagSuggestions,
+        subtitle: tr.suggestionsHint,
         value: _s.tagSuggestions,
         onChanged: (v) => _set(() => _s.tagSuggestions = v),
       ),
       _SwitchRow(
-        title: '权重高亮',
-        subtitle: '{} [] 和 1.5:: 这样的权重用颜色标出来',
+        title: tr.weightHighlighting,
+        subtitle: tr.weightsHint,
         value: _s.highlightEmphasis,
         onChanged: (v) => _set(() => _s.highlightEmphasis = v),
       ),
     ],
     SettingsSection.ui => [
+      _SettingRow(
+        title: context.l10n.appLanguage,
+        trailing: NaiDropdown<AppLanguage>(
+          key: const ValueKey('app-language'),
+          value: _s.language,
+          items: AppLanguage.values,
+          itemLabel: (value) => value.nativeName ?? context.l10n.systemLanguage,
+          icon: Icons.language,
+          height: 36,
+          onSelected: _changeLanguage,
+        ),
+      ),
       _LayoutSetting(settings: _s, onChanged: () => _set(() {})),
       _SwitchRow(
-        title: '简洁输出视图',
-        subtitle: _s.simpleOutputViewer ? '只显示当前这张图' : '左边钉图板，右边最近几批图（窗口宽 1200 以上时）',
+        title: tr.simpleOutput,
+        subtitle: _s.simpleOutputViewer ? tr.currentImageOnly : tr.wideOutput,
         value: _s.simpleOutputViewer,
         onChanged: (v) => _set(() => _s.simpleOutputViewer = v),
       ),
       _SwitchRow(
-        title: '锁定输出区镜头',
-        subtitle: _s.lockViewerCamera ? '输出区不能拖动和缩放' : '输出区可以拖动和缩放',
+        title: tr.lockCamera,
+        subtitle: _s.lockViewerCamera ? tr.cameraLocked : tr.cameraUnlocked,
         value: _s.lockViewerCamera,
         onChanged: (v) => _set(() => _s.lockViewerCamera = v),
       ),
       _SwitchRow(
-        title: '减少动画',
-        subtitle: _s.reducedMotion ? '输出区直接跳到选中的图' : '输出区移动时有动画',
+        title: tr.reducedMotion,
+        subtitle: _s.reducedMotion ? tr.jumpToSelected : tr.animateViewer,
         value: _s.reducedMotion,
         onChanged: (v) => _set(() => _s.reducedMotion = v),
       ),
       _SwitchRow(
-        title: '显示 Opus 免费生成剩余',
-        subtitle: '生成按钮上面那条额度，只有 Opus 订阅有效时才会出现',
+        title: tr.showOpus,
+        subtitle: tr.showOpusHint,
         value: _s.showFreeUsage,
         onChanged: (v) => _set(() => _s.showFreeUsage = v),
       ),
     ],
     SettingsSection.files => [
       _SettingRow(
-        title: '存图文件夹',
+        title: tr.saveFolder,
         subtitle: widget.imageStore.root.path,
         trailing: canOpenFolders
             ? OutlinedButton(
                 onPressed: () => openFolder(widget.imageStore.root),
-                child: const Text('打开'),
+                child: Text(tr.open),
               )
             : const SizedBox.shrink(),
       ),
       _FilenameTemplateSetting(settings: _s, onChanged: () => _set(() {})),
       _SettingRow(
-        title: '透明图片的 Alpha 模式（V5）',
+        title: tr.alphaMode,
         trailing: NaiDropdown<bool>(
           value: _s.straightAlpha,
           items: const [true, false],
-          itemLabel: (v) => v ? '直通（Straight）' : '预乘（Premultiplied）',
+          itemLabel: (v) => v ? tr.straight : tr.premultiplied,
           height: 32,
           onSelected: (v) => _set(() => _s.straightAlpha = v),
         ),
@@ -371,8 +403,8 @@ class _SettingsPageState extends State<SettingsPage> {
       final manual = mode == ProxyMode.manual;
       return [
         _SwitchRow(
-          title: '手动设置代理',
-          subtitle: manual ? '填写 HTTP 代理地址和端口，也可以用混合端口' : '使用手机当前网络，不会自动读取 Wi-Fi 代理',
+          title: tr.useManualProxy,
+          subtitle: manual ? tr.mobileProxyHint : tr.mobileDirect,
           value: manual,
           onChanged: (v) => _applyConnection(v ? ProxyMode.manual : ProxyMode.none),
         ),
@@ -380,12 +412,12 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 10),
           _proxyAddressField(),
           const SizedBox(height: 4),
-          const HintText('需要认证时，填写 http://用户名:密码@主机:端口', color: Palette.faint),
+          HintText(tr.proxyAuthHint, color: Palette.faint),
         ],
       ];
     }
     return [
-      const _FieldTitle('代理'),
+      _FieldTitle(tr.proxy),
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -410,9 +442,9 @@ class _SettingsPageState extends State<SettingsPage> {
   String _proxyHint() {
     switch (_s.proxyMode) {
       case ProxyMode.none:
-        return '所有请求直接连接，不走代理';
+        return tr.directConnection;
       case ProxyMode.manual:
-        return '填代理软件的 HTTP 端口或混合端口（不支持 SOCKS）；要密码时写 http://用户名:密码@主机:端口';
+        return tr.desktopProxyHint;
       case ProxyMode.system:
         Uri target;
         try {
@@ -420,15 +452,15 @@ class _SettingsPageState extends State<SettingsPage> {
         } on NaiException {
           target = Uri.parse('https://image.novelai.net');
         }
-        if (isLoopbackHost(target.host)) return '服务地址是本机，直接连接';
+        if (isLoopbackHost(target.host)) return tr.localDirect;
         final system = SystemProxy.read();
         final server = proxyFor(target, ProxyMode.system, '', system: () => system);
-        if (server != null) return '连 ${target.host} 时走系统代理 ${server.label}';
-        if (!system.isEmpty) return '系统代理设了不代理 ${target.host}，直接连接';
+        if (server != null) return tr.systemProxyFor(target.host, server.label);
+        if (!system.isEmpty) return tr.proxyBypass(target.host);
         if (system.autoConfig) {
-          return '系统用的是自动配置脚本（PAC），Esora 读不了，现在直接连接；要走代理请改成手动设置';
+          return tr.pacUnsupported;
         }
-        return '系统没开代理，直接连接（Clash、v2rayN 等打开「系统代理」后这里会跟着走）';
+        return tr.noSystemProxy;
     }
   }
 
@@ -436,22 +468,22 @@ class _SettingsPageState extends State<SettingsPage> {
     InputDecoration field({String? hint, Widget? suffix}) =>
         InputDecoration(hintText: hint, suffixIcon: suffix);
     return [
-      const _FieldTitle('服务地址'),
+      _FieldTitle(tr.serverUrl),
       TextField(
         controller: _baseUrl,
         decoration: field(hint: 'https://image.novelai.net'),
         onChanged: (_) => _applyConnection(),
       ),
       const SizedBox(height: 4),
-      const HintText('官方填 https://image.novelai.net；用第三方服务就填它给的根地址', color: Palette.faint),
+      HintText(tr.serverUrlHint, color: Palette.faint),
       const SizedBox(height: 18),
-      const _FieldTitle('密钥'),
+      _FieldTitle(tr.apiKey),
       TextField(
         controller: _apiKey,
         obscureText: !_showKey,
         decoration: field(
           suffix: IconButton(
-            tooltip: _showKey ? '隐藏' : '显示',
+            tooltip: _showKey ? tr.hide : tr.show,
             icon: Icon(
               _showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined,
               size: 18,
@@ -463,9 +495,9 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       const SizedBox(height: 4),
       if (_s.apiKeyUnreadable)
-        const HintText('保存的密钥是在别的电脑或 Windows 账户上加密的，这里解不开，请重新填写', color: Palette.danger)
+        HintText(tr.keyUnreadable, color: Palette.danger)
       else
-        const HintText('官方的持久令牌（pst- 开头），或第三方服务给的密钥', color: Palette.faint),
+        HintText(tr.apiKeyHint, color: Palette.faint),
       const SizedBox(height: 18),
       ..._proxySetting(),
       const SizedBox(height: 20),
@@ -473,7 +505,7 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           OutlinedButton(
             onPressed: _testing ? null : _test,
-            child: Text(_testing ? '测试中…' : '测试连接'),
+            child: Text(_testing ? tr.testingConnection : tr.testConnection),
           ),
           const SizedBox(width: 14),
           if (_testMessage != null)
@@ -527,11 +559,13 @@ class _SectionList extends StatelessWidget {
                           color: s == selected ? Palette.accent : Palette.muted,
                         ),
                         const SizedBox(width: 10),
-                        Text(
-                          s.label,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: s == selected ? Palette.text : Palette.muted,
+                        Expanded(
+                          child: Text(
+                            s.label,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: s == selected ? Palette.text : Palette.muted,
+                            ),
                           ),
                         ),
                       ],
@@ -734,14 +768,14 @@ class _LayoutSetting extends StatelessWidget {
   Widget build(BuildContext context) {
     final options = <String, String>{
       for (final l in builtInLayouts) l.id: layoutName(l),
-      if (settings.imageCustomLayout != null) 'custom': '自定义',
+      if (settings.imageCustomLayout != null) 'custom': context.l10n.custom,
     };
     final value = options.containsKey(settings.imageLayoutPresetId)
         ? settings.imageLayoutPresetId
         : defaultLayoutId;
     return _SettingRow(
-      title: '页面布局',
-      subtitle: '调整宽屏生成页的面板排列。手机窄屏使用固定布局',
+      title: context.l10n.pageLayout,
+      subtitle: context.l10n.pageLayoutHint,
       trailing: Wrap(
         spacing: 8,
         runSpacing: 6,
@@ -757,7 +791,7 @@ class _LayoutSetting extends StatelessWidget {
               onChanged();
             },
           ),
-          OutlinedButton(onPressed: () => _edit(context), child: const Text('编辑布局')),
+          OutlinedButton(onPressed: () => _edit(context), child: Text(context.l10n.editLayout)),
         ],
       ),
     );
@@ -817,10 +851,10 @@ class _FilenameTemplateSettingState extends State<_FilenameTemplateSetting> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SwitchRow(
-          title: '自定义文件名模板',
+          title: context.l10n.filenameTemplate,
           subtitle: s.filenameTemplateEnabled
-              ? '存图、另存为、打包下载都按模板起名'
-              : '自动存的图按「时分秒_种子」起名，另存为默认是「提示词 s-种子」',
+              ? context.l10n.templateEnabledHint
+              : context.l10n.templateDisabledHint,
           value: s.filenameTemplateEnabled,
           onChanged: (v) {
             s.filenameTemplateEnabled = v;
@@ -833,9 +867,9 @@ class _FilenameTemplateSettingState extends State<_FilenameTemplateSetting> {
             controller: _text,
             decoration: InputDecoration(
               hintText: defaultFilenameTemplate,
-              errorText: problem == null ? null : '模板无效：$problem',
+              errorText: problem == null ? null : context.l10n.templateError(problem),
               suffixIcon: IconButton(
-                tooltip: '写法说明',
+                tooltip: context.l10n.syntaxHelp,
                 icon: const Icon(Icons.help_outline, size: 18),
                 onPressed: () => _showHelp(context),
               ),
@@ -847,7 +881,7 @@ class _FilenameTemplateSettingState extends State<_FilenameTemplateSetting> {
           ),
           if (preview != null) ...[
             const SizedBox(height: 6),
-            HintText('预览：$preview.png', color: Palette.faint),
+            HintText(context.l10n.filenamePreview(preview), color: Palette.faint),
           ],
           const SizedBox(height: 8),
         ],
@@ -858,44 +892,14 @@ class _FilenameTemplateSettingState extends State<_FilenameTemplateSetting> {
   void _showHelp(BuildContext context) => showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('文件名模板的写法'),
-      content: const SizedBox(
+      title: Text(context.l10n.templateHelpTitle),
+      content: SizedBox(
         width: 520,
-        child: SingleChildScrollView(
-          child: SelectableText(
-            '标记写成 {标记}，可以用 | 接过滤器，例如 {prompt|first:40|pre:-}。'
-            '没有值的标记什么都不输出，它的 pre / suf 也跳过。过滤器从左到右依次生效，'
-            '所以 {prompt|tags:4|tags:-2} 是跳过前两个标签、取接下来两个\n\n'
-            '标记\n'
-            '{prompt} 提示词（没用截取类过滤器时最多 80 个字）\n'
-            '{seed} 种子\n'
-            '{date} 日期，例如 2026-08-21\n'
-            '{time} 时间，例如 09-30-05\n'
-            '{model} 模型名，例如 nai-diffusion-5-full\n'
-            '{modelname} 模型简称，例如 V5 Full\n'
-            '{resolution} 尺寸，例如 832x1216\n'
-            '{width} {height} 宽、高\n'
-            '{index} 一批里的第几张，从 1 开始\n'
-            '{id} 图片编号\n'
-            '{type} 生成方式（inpaint、upscale 等），普通生成为空\n'
-            '{characters} 角色：取每个角色提示词的第一个标签（开头是 girl / boy 时取第二个）\n\n'
-            '过滤器\n'
-            'first:N、last:N 取前 / 后 N 个字\n'
-            'words:N 取前 N 个词，负数取后 N 个\n'
-            'tags:N 取前 N 个逗号分隔的标签，负数取后 N 个\n'
-            'pre:X、suf:X 前面 / 后面加 X，值为空时不加\n'
-            'pad:N 数字前面补 0 到 N 位\n'
-            'lower、upper 转小写 / 大写\n\n'
-            '角色过滤器（要写在文字过滤器前面）\n'
-            'max:N 最多 N 个角色（默认 3）\n'
-            'at:N 只取第 N 个角色\n'
-            'each:N 每个角色最多 N 个字\n'
-            'join:X 角色之间的分隔（默认 +）\n'
-            'full 用完整的角色提示词',
-          ),
-        ),
+        child: SingleChildScrollView(child: SelectableText(context.l10n.templateHelp)),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('知道了'))],
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.gotIt)),
+      ],
     ),
   );
 }
@@ -915,12 +919,12 @@ class _About extends StatelessWidget {
       children: [
         _SettingRow(
           title: '絵空 Esora $appVersion',
-          subtitle: 'NovelAI 第三方绘图客户端',
-          trailing: OutlinedButton(onPressed: onCheck, child: const Text('检查更新')),
+          subtitle: context.l10n.clientDescription,
+          trailing: OutlinedButton(onPressed: onCheck, child: Text(context.l10n.checkUpdates)),
         ),
         _SwitchRow(
-          title: '启动时自动检查更新',
-          subtitle: '从 GitHub 检查正式版，有新版本时提醒，确认后才下载',
+          title: context.l10n.checkOnLaunch,
+          subtitle: context.l10n.checkOnLaunchHint,
           value: autoCheck,
           onChanged: onAutoCheck,
         ),
@@ -934,26 +938,26 @@ class _About extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _SettingRow(
-                  title: '设置和数据文件夹',
+                  title: context.l10n.dataFolder,
                   subtitle: dir?.path ?? '',
                   trailing: canOpenFolders
                       ? OutlinedButton(
                           onPressed: dir == null ? null : () => openFolder(dir),
-                          child: const Text('打开'),
+                          child: Text(context.l10n.open),
                         )
                       : const SizedBox.shrink(),
                 ),
                 _SettingRow(
-                  title: '错误日志',
-                  subtitle: hasLog ? '反馈问题时可以附上这个文件' : '还没有记录过错误',
+                  title: context.l10n.errorLog,
+                  subtitle: hasLog ? context.l10n.attachLog : context.l10n.noErrors,
                   trailing: canShareFiles
                       ? OutlinedButton(
                           onPressed: hasLog ? () => shareFile(log.path) : null,
-                          child: const Text('分享'),
+                          child: Text(context.l10n.share),
                         )
                       : OutlinedButton(
                           onPressed: hasLog ? () => revealInExplorer(log.path) : null,
-                          child: const Text('在文件夹中显示'),
+                          child: Text(context.l10n.revealInFolder),
                         ),
                 ),
               ],

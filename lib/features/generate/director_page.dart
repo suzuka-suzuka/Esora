@@ -12,6 +12,7 @@ import '../../app/phone_layout.dart';
 import '../../core/pixel_snap.dart';
 import '../../core/token_counter.dart';
 import '../../core/touch.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'generate_page.dart' show AnlasPill;
 import 'history_panel.dart';
@@ -126,7 +127,7 @@ class _DirectorPageState extends State<DirectorPage> {
     final image = await Pasteboard.image;
     if (!mounted) return;
     if (image == null || image.isEmpty) {
-      showMessage(context, '剪贴板里没有图片');
+      showMessage(context, tr.noClipboardImage);
       return;
     }
     await _c.addDirectorInput(image, name: 'pasted.png');
@@ -143,7 +144,7 @@ class _DirectorPageState extends State<DirectorPage> {
     if (!_isCurrent) return;
     final images = details.files.where((f) => isImageFile(f.name)).toList();
     if (images.isEmpty) {
-      if (details.files.isNotEmpty && mounted) showMessage(context, '只能放图片');
+      if (details.files.isNotEmpty && mounted) showMessage(context, tr.imagesOnly);
       return;
     }
     for (final f in images.reversed) {
@@ -371,7 +372,7 @@ class _DirectorPageState extends State<DirectorPage> {
                             children: [
                               const SizedBox(width: 14),
                               Text(
-                                '${c.directorTool.label}设置',
+                                tr.toolSettings(c.directorTool.label),
                                 style: const TextStyle(fontWeight: FontWeight.w600),
                               ),
                               const Spacer(),
@@ -423,7 +424,7 @@ class _DirectorPageState extends State<DirectorPage> {
                         child: Segmented<bool>(
                           values: const [false, true],
                           selected: showResult,
-                          label: (r) => r ? '结果' : '原图',
+                          label: (r) => r ? tr.result : tr.sourceImage,
                           height: 44,
                           onChanged: (r) => setState(() => _showResult = r),
                         ),
@@ -500,9 +501,9 @@ class _DirectorPageState extends State<DirectorPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Tooltip(
-                    message: '去掉画面里的杂乱细节，数字越大越干净',
-                    child: Text('去杂', style: title),
+                  Tooltip(
+                    message: tr.defryHint,
+                    child: Text(tr.defry, style: title),
                   ),
                   const SizedBox(height: 10),
                   Segmented<int>(
@@ -523,7 +524,7 @@ class _DirectorPageState extends State<DirectorPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('提示词（可选）', style: title),
+                  Text(tr.optionalPrompt, style: title),
                   const SizedBox(height: 10),
                   _promptBox(_colorize, (v) => p.colorizePrompt = v),
                 ],
@@ -535,10 +536,7 @@ class _DirectorPageState extends State<DirectorPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '只适用于动漫风格。原图最好是平静的表情',
-              style: TextStyle(fontSize: 13, color: Palette.muted),
-            ),
+            Text(tr.emotionSourceHint, style: TextStyle(fontSize: 13, color: Palette.muted)),
             const SizedBox(height: 10),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -546,12 +544,12 @@ class _DirectorPageState extends State<DirectorPage> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('表情', style: title),
+                    Text(tr.emotion, style: title),
                     const SizedBox(height: 10),
                     NaiDropdown<Emotion>(
                       value: p.emotion,
                       items: Emotion.values,
-                      itemLabel: (x) => '${x.label}（${x.name}）',
+                      itemLabel: (x) => tr.withShortcut(x.label, x.name),
                       height: 40,
                       onSelected: (x) {
                         p.emotion = x;
@@ -565,7 +563,7 @@ class _DirectorPageState extends State<DirectorPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('提示词（可选）', style: title),
+                      Text(tr.optionalPrompt, style: title),
                       const SizedBox(height: 10),
                       _promptBox(_emotion, (v) => p.emotionPrompt = v),
                     ],
@@ -580,7 +578,7 @@ class _DirectorPageState extends State<DirectorPage> {
                       Text.rich(
                         TextSpan(
                           children: [
-                            const TextSpan(text: '表情强度  ', style: title),
+                            TextSpan(text: tr.emotionStrength, style: title),
                             TextSpan(
                               text: emotionStrengths[p.emotionDefry],
                               style: const TextStyle(fontSize: 14, color: Palette.muted),
@@ -618,15 +616,15 @@ class _DirectorPageState extends State<DirectorPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('减色', style: title),
+                  Text(tr.reduceColors, style: title),
                   const SizedBox(height: 10),
                   Segmented<PixelSnapPalette>(
                     values: PixelSnapPalette.values,
                     selected: p.palette,
                     label: (v) => switch (v) {
-                      PixelSnapPalette.off => '关',
-                      PixelSnapPalette.auto => '自动',
-                      PixelSnapPalette.custom => '自定义',
+                      PixelSnapPalette.off => tr.off,
+                      PixelSnapPalette.auto => tr.automatic,
+                      PixelSnapPalette.custom => tr.custom,
                     },
                     height: 36,
                     onChanged: (v) {
@@ -643,7 +641,7 @@ class _DirectorPageState extends State<DirectorPage> {
                 child: Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: NumberSlider(
-                    label: '颜色数',
+                    label: tr.colorCount,
                     value: p.colors.toDouble(),
                     min: 16,
                     max: 256,
@@ -656,20 +654,20 @@ class _DirectorPageState extends State<DirectorPage> {
                 ),
               ),
             _ToggleBlock(
-              label: '避免过度细化',
+              label: tr.avoidRefinement,
               on: p.avoidOverRefining,
-              onText: '一直用检测到的像素大小',
-              offText: '更细的像素大小更贴合时会改用它',
+              onText: tr.keepPixelSize,
+              offText: tr.refinePixelSize,
               onChanged: (v) {
                 p.avoidOverRefining = v;
                 c.directorParamsChanged();
               },
             ),
             _ToggleBlock(
-              label: '放大',
+              label: tr.upscale,
               on: p.upscale,
-              onText: '结果放大回接近原图的大小',
-              offText: '结果保持对齐后的像素大小',
+              onText: tr.upscaleResult,
+              offText: tr.keepResultSize,
               onChanged: (v) {
                 p.upscale = v;
                 c.directorParamsChanged();
@@ -692,7 +690,7 @@ class _DirectorPageState extends State<DirectorPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('去杂', style: title),
+            Text(tr.defry, style: title),
             const SizedBox(height: 8),
             Segmented<int>(
               values: const [0, 1, 2, 3, 4, 5],
@@ -705,7 +703,7 @@ class _DirectorPageState extends State<DirectorPage> {
               },
             ),
             gap(),
-            Text('提示词（可选）', style: title),
+            Text(tr.optionalPrompt, style: title),
             const SizedBox(height: 8),
             _promptBox(_colorize, (v) => p.colorizePrompt = v),
           ],
@@ -714,20 +712,17 @@ class _DirectorPageState extends State<DirectorPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              '只适用于动漫风格。原图最好是平静的表情',
-              style: TextStyle(fontSize: 13, color: Palette.muted),
-            ),
+            Text(tr.emotionSourceHint, style: TextStyle(fontSize: 13, color: Palette.muted)),
             gap(),
             Row(
               children: [
-                Text('表情', style: title),
+                Text(tr.emotion, style: title),
                 const SizedBox(width: 12),
                 Expanded(
                   child: NaiDropdown<Emotion>(
                     value: p.emotion,
                     items: Emotion.values,
-                    itemLabel: (x) => '${x.label}（${x.name}）',
+                    itemLabel: (x) => tr.withShortcut(x.label, x.name),
                     height: 38,
                     onSelected: (x) {
                       p.emotion = x;
@@ -738,14 +733,14 @@ class _DirectorPageState extends State<DirectorPage> {
               ],
             ),
             gap(),
-            Text('提示词（可选）', style: title),
+            Text(tr.optionalPrompt, style: title),
             const SizedBox(height: 8),
             _promptBox(_emotion, (v) => p.emotionPrompt = v),
             gap(),
             Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: '表情强度  ', style: title),
+                  TextSpan(text: tr.emotionStrength, style: title),
                   TextSpan(
                     text: emotionStrengths[p.emotionDefry],
                     style: const TextStyle(fontSize: 14, color: Palette.muted),
@@ -815,7 +810,7 @@ class _Header extends StatelessWidget {
         child: Row(
           children: [
             Tooltip(
-              message: '回到生成图片',
+              message: context.l10n.backToGeneration,
               child: Material(
                 color: Palette.raised,
                 borderRadius: BorderRadius.circular(4),
@@ -839,9 +834,20 @@ class _Header extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 14),
-            const Text('导演工具', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            Expanded(
+              flex: 5,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  context.l10n.directorTools,
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
             const SizedBox(width: 10),
             Expanded(
+              flex: 4,
               child: Align(
                 alignment: Alignment.centerRight,
                 child: AnlasPill(controller: controller, onOpenSettings: onOpenSettings),
@@ -868,7 +874,7 @@ class _InputList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Tooltip(
-          message: touchOnly ? '上传图片' : '上传图片（也可以拖进来或 Ctrl+V 粘贴）',
+          message: touchOnly ? context.l10n.uploadImage : context.l10n.uploadImageHint,
           child: Material(
             color: Palette.raised,
             borderRadius: BorderRadius.circular(4),
@@ -952,8 +958,8 @@ class _InputThumbState extends State<_InputThumb> {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(3),
                       onTap: widget.onDelete,
-                      child: const Tooltip(
-                        message: '移除',
+                      child: Tooltip(
+                        message: context.l10n.remove,
                         child: Padding(
                           padding: EdgeInsets.all(5),
                           child: Icon(Icons.close, size: 14),
@@ -1090,15 +1096,15 @@ class _InputPanel extends StatelessWidget {
         if (input != null) ...[
           _PanelButton(
             icon: Icons.copy_outlined,
-            tooltip: '复制到剪贴板',
+            tooltip: context.l10n.copyToClipboard,
             onPressed: () async {
               await Pasteboard.writeImage(input.bytes);
-              if (context.mounted) showMessage(context, '已复制图片');
+              if (context.mounted) showMessage(context, context.l10n.imageCopied);
             },
           ),
           _PanelButton(
             icon: Icons.zoom_out_map,
-            tooltip: upscale == null ? '图片太大，这里只能放大 1MP 以内的图' : '放大 4 倍',
+            tooltip: upscale == null ? context.l10n.upscaleLimit : context.l10n.upscaleFour,
             cost: upscale,
             onPressed: upscale == null || c.directorRunning ? null : c.upscaleDirectorInput,
           ),
@@ -1125,7 +1131,7 @@ class _OutputPanel extends StatelessWidget {
       image: e?.image,
       width: e?.width ?? 1,
       height: e?.height ?? 1,
-      pixelated: e?.tool == DirectorTool.pixelSnap.label,
+      pixelated: e?.toolId == DirectorTool.pixelSnap.id,
       variants: e == null || e.variants.length <= 1
           ? null
           : SizedBox(
@@ -1142,17 +1148,17 @@ class _OutputPanel extends StatelessWidget {
         if (e != null) ...[
           _PanelButton(
             icon: Icons.arrow_back,
-            tooltip: '当成输入图',
+            tooltip: context.l10n.useAsInput,
             onPressed: () => c.useResultAsInput(e),
           ),
           _PanelButton(
             icon: Icons.copy_outlined,
-            tooltip: '复制到剪贴板',
+            tooltip: context.l10n.copyToClipboard,
             onPressed: () => copyImage(context, e),
           ),
           _PanelButton(
             icon: Icons.download_outlined,
-            tooltip: '另存为',
+            tooltip: context.l10n.saveAs,
             onPressed: () => saveEntryAs(context, e, c),
           ),
         ],
@@ -1173,7 +1179,9 @@ class _OutputPanel extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      c.pixelSnapping ? '像素修整中…' : '${c.busyLabel ?? '处理中'}…',
+                      c.pixelSnapping
+                          ? context.l10n.snappingPixels
+                          : '${c.busyLabel ?? context.l10n.processingNow}…',
                       style: const TextStyle(color: Palette.muted),
                     ),
                   ],
@@ -1203,7 +1211,7 @@ class _OutputPanel extends StatelessWidget {
                     Flexible(child: SelectableText(error, style: const TextStyle(fontSize: 14))),
                     FlatIconButton(
                       icon: Icons.close,
-                      tooltip: '关闭',
+                      tooltip: context.l10n.close,
                       iconSize: 16,
                       onPressed: c.clearError,
                     ),
@@ -1427,12 +1435,12 @@ class _TransformButton extends StatelessWidget {
               padding: const EdgeInsets.only(left: 14, right: 8),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        '转换',
+                        context.l10n.convert,
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -1476,7 +1484,7 @@ class _UploadTarget extends StatelessWidget {
       child: InkWell(
         onTap: onUpload,
         borderRadius: BorderRadius.circular(8),
-        child: const Center(
+        child: Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Column(
@@ -1484,7 +1492,7 @@ class _UploadTarget extends StatelessWidget {
               children: [
                 Icon(Icons.add_photo_alternate_outlined, color: Palette.muted, size: 36),
                 SizedBox(height: 8),
-                Text('上传图片', style: TextStyle(color: Palette.muted)),
+                Text(context.l10n.uploadImage, style: TextStyle(color: Palette.muted)),
               ],
             ),
           ),
@@ -1513,7 +1521,7 @@ class _InputStrip extends StatelessWidget {
       itemBuilder: (context, i) {
         if (i == 0) {
           return Tooltip(
-            message: '上传图片',
+            message: context.l10n.uploadImage,
             child: Material(
               color: Palette.raised,
               borderRadius: BorderRadius.circular(4),
@@ -1561,8 +1569,8 @@ class _InputStrip extends StatelessWidget {
                       child: InkWell(
                         borderRadius: BorderRadius.circular(3),
                         onTap: () => controller.removeDirectorInput(index),
-                        child: const Tooltip(
-                          message: '移除',
+                        child: Tooltip(
+                          message: context.l10n.remove,
                           child: Padding(
                             padding: EdgeInsets.all(7),
                             child: Icon(Icons.close, size: 14),
@@ -1623,7 +1631,7 @@ class _PhoneToolBar extends StatelessWidget {
           const SizedBox(width: 8),
           SquareButton(
             icon: Icons.history,
-            tooltip: '历史',
+            tooltip: context.l10n.history,
             selected: historyOpen,
             width: 44,
             height: 44,
@@ -1651,8 +1659,8 @@ class _DropHint extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: Palette.accent, width: 1.5),
             ),
-            child: const Text(
-              '松开加成输入图',
+            child: Text(
+              context.l10n.dropAsInput,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
           ),

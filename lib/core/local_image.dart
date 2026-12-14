@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:image/image.dart' as img;
 
+import '../l10n/language.dart';
+
 /// Windows 上 Impeller 可能成功返回一张全零的图。缩略图在后台用 CPU
 /// 解码和缩放，历史里的原图也在后台解码，保持原尺寸。
 class LocalImageProvider extends ImageProvider<LocalImageProvider> {
@@ -65,6 +67,7 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
     }
     try {
       final pixels = await Isolate.run(_decodePixels);
+      if (pixels == null) throw FormatException(tr.imageUnreadable);
       return await pixels.toImage();
     } finally {
       if (_waiting.isEmpty) {
@@ -75,10 +78,10 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
     }
   }
 
-  _DecodedPixels _decodePixels() {
+  _DecodedPixels? _decodePixels() {
     final data = bytes ?? File(path!).readAsBytesSync();
     final decoded = img.decodeImage(data, frame: 0);
-    if (decoded == null) throw const FormatException('读不了图片');
+    if (decoded == null) return null;
     var source = decoded;
     if ((source.exif.imageIfd.orientation ?? 1) != 1) source = img.bakeOrientation(source);
     if (source.hasPalette || source.format != img.Format.uint8 || source.numChannels < 3) {

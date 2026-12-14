@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:vector_math/vector_math.dart';
 
+import '../../../l10n/language.dart';
+
 /// 模型文件的种类。
 enum Model3DFormat {
   /// VRM（骨骼按人形骨骼名，卡通着色）。0.x 读的时候先改写成 1.0。
@@ -242,17 +244,20 @@ Model3DFormat? model3DFormatOf(String fileName) {
   };
 }
 
-/// 骨骼显示的名字：VRM 人形骨骼换成中文，其他（「序号:名字」）取名字。
+/// 骨骼显示的名字：VRM 人形骨骼按界面语言显示，其他（「序号:名字」）取名字。
 String boneLabel(String key) {
   final i = key.indexOf(':');
-  if (i >= 0) return key.substring(i + 1);
+  if (i >= 0) {
+    final name = key.substring(i + 1);
+    return name.isEmpty ? tr.jointNumber(key.substring(0, i)) : name;
+  }
   final fixed = _humanBoneLabels[key];
   if (fixed != null) return fixed;
-  for (final (prefix, side) in const [('left', '左'), ('right', '右')]) {
+  for (final (prefix, side) in [('left', tr.left), ('right', tr.right)]) {
     if (!key.startsWith(prefix)) continue;
     final rest = key.substring(prefix.length);
     final part = _sidedBoneLabels[rest];
-    if (part != null) return '$side$part';
+    if (part != null) return tr.sidedBone(side, part);
     for (final f in _fingerLabels.entries) {
       if (!rest.startsWith(f.key)) continue;
       // 从指根往外数第几节：拇指是 掌骨/近节/远节，其他是 近节/中节/远节。
@@ -260,33 +265,39 @@ String boneLabel(String key) {
           ? const ['Metacarpal', 'Proximal', 'Distal']
           : const ['Proximal', 'Intermediate', 'Distal'];
       final n = joints.indexOf(rest.substring(f.key.length));
-      if (n >= 0) return '$side${f.value}${n + 1}';
+      if (n >= 0) return tr.sidedFinger(side, f.value, n + 1);
     }
   }
   return key;
 }
 
-const _humanBoneLabels = {
-  'hips': '臀部',
-  'spine': '脊柱',
-  'chest': '胸',
-  'upperChest': '上胸',
-  'neck': '脖子',
-  'head': '头',
-  'jaw': '下巴',
+Map<String, String> get _humanBoneLabels => {
+  'hips': tr.hips,
+  'spine': tr.spine,
+  'chest': tr.chest,
+  'upperChest': tr.upperChest,
+  'neck': tr.neck,
+  'head': tr.head,
+  'jaw': tr.jaw,
 };
-const _sidedBoneLabels = {
-  'Eye': '眼',
-  'Shoulder': '肩',
-  'UpperArm': '上臂',
-  'LowerArm': '前臂',
-  'Hand': '手',
-  'UpperLeg': '大腿',
-  'LowerLeg': '小腿',
-  'Foot': '脚',
-  'Toes': '脚趾',
+Map<String, String> get _sidedBoneLabels => {
+  'Eye': tr.eye,
+  'Shoulder': tr.shoulder,
+  'UpperArm': tr.upperArm,
+  'LowerArm': tr.lowerArm,
+  'Hand': tr.hand,
+  'UpperLeg': tr.upperLeg,
+  'LowerLeg': tr.lowerLeg,
+  'Foot': tr.foot,
+  'Toes': tr.toes,
 };
-const _fingerLabels = {'Thumb': '拇指', 'Index': '食指', 'Middle': '中指', 'Ring': '无名指', 'Little': '小指'};
+Map<String, String> get _fingerLabels => {
+  'Thumb': tr.thumb,
+  'Index': tr.indexFinger,
+  'Middle': tr.middleFinger,
+  'Ring': tr.ringFinger,
+  'Little': tr.littleFinger,
+};
 
 /// 去掉扩展名的文件名。
 String model3DName(String fileName) {

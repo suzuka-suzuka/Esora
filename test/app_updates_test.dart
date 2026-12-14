@@ -9,7 +9,9 @@ import 'package:esora/app/shell.dart';
 import 'package:esora/core/app_updater.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
+import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
+import 'package:esora/l10n/language.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -115,6 +117,25 @@ void main() {
       _release(targets: [UpdateTarget.arm]),
     ]) {
       expect(() => parse(bad), throwsA(isA<UpdateException>()));
+    }
+  });
+
+  test('更新提示跟随当前界面语言，兼容单一语言的旧发布说明', () {
+    addTearDown(() => setAppLocale(const Locale('zh')));
+    final release = _release()
+      ..['body'] =
+          '## 本次更新\r\n- 简体\r\n## 更新內容\n- 繁體\n'
+          "## What's New\n- **English**\n## 変更点\n- 日本語\n## 文件校验\n- SHA256";
+    final update = AppUpdate.parse(release, UpdateTarget.windows, current: '0.2.0')!;
+    for (final (language, text) in [
+      (AppLanguage.simplified, '简体'),
+      (AppLanguage.traditional, '繁體'),
+      (AppLanguage.english, 'English'),
+      (AppLanguage.japanese, '日本語'),
+    ]) {
+      setAppLocale(language.locale!);
+      expect(update.notes, '• $text');
+      expect(_update().notes, '• 自动更新');
     }
   });
 
@@ -275,11 +296,11 @@ void main() {
     final controller = t
         .widget<GeneratePage>(find.byType(GeneratePage, skipOffstage: false))
         .controller!;
-    controller.busy = true;
+    controller.task = GenerationTask.generate;
     await tap(t, '安装并重启');
     expect(find.textContaining('还有生成任务'), findsOneWidget);
     expect(u.installs, 0);
-    controller.busy = false;
+    controller.task = null;
     u.changed = true;
     await tap(t, '安装并重启');
     expect(find.textContaining('请重新下载'), findsOneWidget);

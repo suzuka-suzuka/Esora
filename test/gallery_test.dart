@@ -397,11 +397,15 @@ void main() {
   });
 
   group('界面', () {
-    Future<void> settle(WidgetTester tester) async {
-      for (var i = 0; i < 10; i++) {
+    Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
+      // 文件读写走真实时钟。指定条件时等到界面更新，慢磁盘上最多轮询约 3 秒。
+      final attempts = until == null ? 10 : 100;
+      for (var i = 0; i < attempts; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump();
+        if (until != null && until()) return;
       }
+      if (until != null) fail('等待图库操作完成超时');
     }
 
     /// 拆掉界面、等保存的计时器和写文件都走完。
@@ -598,7 +602,7 @@ void main() {
           ),
         ),
       );
-      await settle(tester);
+      await settle(tester, until: () => g.loaded);
       expect(find.text('2 张'), findsOneWidget);
 
       await tester.tap(find.byKey(ValueKey(files[0].path)));
@@ -607,13 +611,13 @@ void main() {
       expect(find.text('a.png'), findsOneWidget);
 
       await tester.tap(find.byTooltip('收藏'));
-      await settle(tester);
+      await settle(tester, until: () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
       final copy = File('$root$_sep收藏${_sep}a.png');
       expect(copy.existsSync(), true);
       expect(find.byTooltip('取消收藏'), findsOneWidget);
 
       await tester.tap(find.text('用作基础图'));
-      await settle(tester);
+      await settle(tester, until: () => opened == 1);
       expect(c.baseImage, isNotNull);
       expect(opened, 1);
 
@@ -621,7 +625,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('移到回收站？'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, '移到回收站'));
-      await settle(tester);
+      await settle(tester, until: () => g.total == 1);
       expect(files[0].existsSync(), false);
       expect(g.total, 1);
       expect(copy.existsSync(), false);
@@ -777,14 +781,14 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.byTooltip('收藏'));
-      await settle(tester);
+      await settle(tester, until: () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
       final copy = File('$root$_sep收藏${_sep}a.png');
       expect(copy.existsSync(), true);
       expect(g.loaded, true);
       expect(find.byTooltip('取消收藏'), findsOneWidget);
 
       await tester.tap(find.byTooltip('取消收藏'));
-      await settle(tester);
+      await settle(tester, until: () => find.byTooltip('收藏').evaluate().isNotEmpty);
       expect(copy.existsSync(), false);
       expect(find.byTooltip('收藏'), findsOneWidget);
 

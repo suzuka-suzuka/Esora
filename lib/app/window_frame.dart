@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/language.dart';
 import 'palette.dart';
 
 /// 与 Windows 原生窗口（`windows/runner/flutter_window.cpp`）通信的通道名。
@@ -196,19 +197,19 @@ class _WindowTitleBar extends StatelessWidget {
             ),
             _CaptionButton(
               kind: _CaptionKind.minimize,
-              label: '最小化',
+              label: context.l10n.minimize,
               focused: focused,
               onPressed: onMinimize,
             ),
             _CaptionButton(
               kind: maximized ? _CaptionKind.restore : _CaptionKind.maximize,
-              label: maximized ? '向下还原' : '最大化',
+              label: maximized ? context.l10n.restoreWindow : context.l10n.maximize,
               focused: focused,
               onPressed: onToggleMaximize,
             ),
             _CaptionButton(
               kind: _CaptionKind.close,
-              label: '关闭',
+              label: context.l10n.close,
               focused: focused,
               isClose: true,
               onPressed: onClose,
@@ -297,11 +298,7 @@ class _CaptionButtonState extends State<_CaptionButton> {
             alignment: Alignment.center,
             child: CustomPaint(
               size: const Size(10, 10),
-              painter: _CaptionIconPainter(
-                kind: widget.kind,
-                color: fg,
-                fillColor: bg,
-              ),
+              painter: _CaptionIconPainter(kind: widget.kind, color: fg, fillColor: bg),
             ),
           ),
         ),
@@ -311,11 +308,7 @@ class _CaptionButtonState extends State<_CaptionButton> {
 }
 
 class _CaptionIconPainter extends CustomPainter {
-  const _CaptionIconPainter({
-    required this.kind,
-    required this.color,
-    required this.fillColor,
-  });
+  const _CaptionIconPainter({required this.kind, required this.color, required this.fillColor});
 
   final _CaptionKind kind;
   final Color color;
@@ -334,16 +327,10 @@ class _CaptionIconPainter extends CustomPainter {
         final y = (size.height / 2).floorToDouble() + 0.5;
         canvas.drawLine(Offset(0, y), Offset(size.width, y), stroke);
       case _CaptionKind.maximize:
-        canvas.drawRect(
-          Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1),
-          stroke,
-        );
+        canvas.drawRect(Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1), stroke);
       case _CaptionKind.restore:
         // 后面的小方框（向右上偏移 2px）
-        canvas.drawRect(
-          Rect.fromLTWH(2.5, 0.5, size.width - 3, size.height - 3),
-          stroke,
-        );
+        canvas.drawRect(Rect.fromLTWH(2.5, 0.5, size.width - 3, size.height - 3), stroke);
         // 前面的小方框：先填底色遮住后方重叠线条，再描边
         final front = Rect.fromLTWH(0.5, 2.5, size.width - 3, size.height - 3);
         canvas.drawRect(front, Paint()..color = fillColor);
@@ -355,19 +342,13 @@ class _CaptionIconPainter extends CustomPainter {
           Offset(size.width - 0.5, size.height - 0.5),
           stroke,
         );
-        canvas.drawLine(
-          Offset(size.width - 0.5, 0.5),
-          Offset(0.5, size.height - 0.5),
-          stroke,
-        );
+        canvas.drawLine(Offset(size.width - 0.5, 0.5), Offset(0.5, size.height - 0.5), stroke);
     }
   }
 
   @override
   bool shouldRepaint(_CaptionIconPainter oldDelegate) =>
-      oldDelegate.kind != kind ||
-      oldDelegate.color != color ||
-      oldDelegate.fillColor != fillColor;
+      oldDelegate.kind != kind || oldDelegate.color != color || oldDelegate.fillColor != fillColor;
 }
 
 /// 标题栏左上角的小徽标：呼应 `assets/icon/esora_icon.svg` 的弯月与星芒。
@@ -409,10 +390,8 @@ class _EsoraIconPainter extends CustomPainter {
     final gold = focused ? Palette.accent : Palette.faint;
 
     // 弯月（用两个错开的圆做差集）
-    final outer = Path()
-      ..addOval(Rect.fromCircle(center: const Offset(8.6, 9.4), radius: 5.0));
-    final inner = Path()
-      ..addOval(Rect.fromCircle(center: const Offset(10.6, 7.6), radius: 4.3));
+    final outer = Path()..addOval(Rect.fromCircle(center: const Offset(8.6, 9.4), radius: 5.0));
+    final inner = Path()..addOval(Rect.fromCircle(center: const Offset(10.6, 7.6), radius: 4.3));
     final crescent = Path.combine(PathOperation.difference, outer, inner);
     canvas.drawPath(crescent, Paint()..color = gold);
 
@@ -438,6 +417,5 @@ class _EsoraIconPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_EsoraIconPainter oldDelegate) =>
-      oldDelegate.focused != focused;
+  bool shouldRepaint(_EsoraIconPainter oldDelegate) => oldDelegate.focused != focused;
 }

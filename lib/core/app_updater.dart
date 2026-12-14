@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/app_updates.dart';
 import '../api/proxy.dart';
 import '../app/window_frame.dart';
+import '../l10n/language.dart';
 import 'android_bridge.dart';
 import 'settings.dart';
 
@@ -30,7 +31,7 @@ class AppUpdater {
     _active = client;
     try {
       final result = await run(client);
-      if (_active != client) throw const UpdateException('已取消');
+      if (_active != client) throw UpdateException(tr.canceled);
       return result;
     } finally {
       if (_active == client) cancel();
@@ -69,7 +70,7 @@ class AppUpdater {
     if (Platform.isWindows) {
       await Process.start('explorer.exe', [url], mode: ProcessStartMode.detached);
     } else if (!await AndroidBridge.openReleases(url)) {
-      throw const UpdateException('无法打开浏览器');
+      throw UpdateException(tr.cannotOpenBrowser);
     }
   }
 
@@ -84,22 +85,29 @@ class AppUpdater {
         case 'opened':
           return;
         case 'permission':
-          throw const UpdateException('请允许 Esora 安装应用，返回后再点「安装更新」');
+          throw UpdateException(tr.allowInstall);
         case 'invalid':
-          throw const UpdateException('安装包的应用、签名或构建号不匹配，无法覆盖安装');
+          throw UpdateException(tr.packageMismatch);
         default:
-          throw const UpdateException('无法打开系统安装器，请从发布页手动安装');
+          throw UpdateException(tr.cannotStartInstaller);
       }
     }
     if (!Platform.isWindows || !kReleaseMode) {
-      throw const UpdateException('仅支持在 Windows 正式版中覆盖安装');
+      throw UpdateException(tr.windowsReleaseOnly);
     }
     final dir = File(Platform.resolvedExecutable).parent;
+    final installerLanguage = switch (tr.localeName) {
+      'zh' => 'zhCN',
+      'zh_Hant' => 'zhTW',
+      'ja' => 'ja',
+      _ => 'en',
+    };
     // 用当前副本所在的目录。安装器会保留免安装模式，成功后再拉起新版。
     await Process.start(
       file.path,
       [
         '/SP-',
+        '/LANG=$installerLanguage',
         '/SILENT',
         '/NORESTART',
         '/NOCLOSEAPPLICATIONS',

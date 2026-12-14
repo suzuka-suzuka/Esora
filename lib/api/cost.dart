@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../l10n/language.dart';
 import 'generation.dart';
 import 'nai_client.dart';
 
@@ -24,7 +25,7 @@ class CostEstimate {
 const maxAnlasPerImage = 140;
 
 /// 超过上限时官网生成按钮上的字（These settings would take too long to generate.）。
-const tooLongMessage = '这些设置生成时间太长';
+String get tooLongMessage => tr.generationTooLong;
 
 /// 订阅有效的 Opus（官网是等级 ≥ 3）。
 bool _opus(AccountInfo account) => account.active && account.tier >= 3;

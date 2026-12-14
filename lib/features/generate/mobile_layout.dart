@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_menu.dart';
 import '../../app/palette.dart';
+import '../../l10n/language.dart';
 import 'ai_settings.dart';
 import 'base_image_section.dart';
 import 'canvas_editor.dart';
@@ -229,7 +230,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
         TextButton.icon(
           onPressed: c.busy ? null : () => ImportImageCard.pick(context, c, onBaseReady: _showBase),
           icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-          label: Text(Platform.isAndroid ? '手机相册' : '导入图片'),
+          label: Text(Platform.isAndroid ? tr.phonePhotos : tr.importImage),
         ),
         TextButton.icon(
           onPressed: c.busy
@@ -238,7 +239,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
                   if (await editInCanvas(context, c)) _showBase();
                 },
           icon: const Icon(Icons.brush_outlined, size: 18),
-          label: const Text('新建画布'),
+          label: Text(tr.newCanvas),
         ),
         if (gallery != null)
           TextButton.icon(
@@ -250,7 +251,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
                     }
                   }),
             icon: const Icon(Icons.photo_library_outlined, size: 18),
-            label: Text(Platform.isAndroid ? '应用图库' : '从图库选择'),
+            label: Text(Platform.isAndroid ? tr.appGallery : tr.fromGallery),
           ),
       ],
     );
@@ -278,12 +279,12 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
             children: [
               TextButton.icon(
                 icon: const Icon(Icons.photo_outlined, size: 18),
-                label: const Text('基础图设置'),
+                label: Text(tr.baseSettings),
                 onPressed: () => _openSheet(1),
               ),
               TextButton.icon(
                 icon: const Icon(Icons.brush_outlined, size: 18),
-                label: Text(base.hasMask ? '编辑蒙版' : '局部重绘'),
+                label: Text(base.hasMask ? tr.editMask : tr.inpaint),
                 onPressed: c.busy ? null : () => openInpaintEditor(context, c),
               ),
             ],
@@ -304,19 +305,19 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
               OutlinedButton.icon(
                 onPressed: widget.onOpenSettings,
                 icon: const Icon(Icons.link, size: 18),
-                label: const Text('连接绘图服务'),
+                label: Text(tr.connectService),
               )
             else if (c.history.isNotEmpty)
               OutlinedButton.icon(
                 onPressed: () => c.select(c.history.first),
                 icon: const Icon(Icons.history, size: 18),
-                label: const Text('查看最近生成'),
+                label: Text(tr.recentImages),
               )
             else
               OutlinedButton.icon(
                 onPressed: _openSheet,
                 icon: const Icon(Icons.edit_note, size: 20),
-                label: const Text('输入提示词'),
+                label: Text(tr.enterPrompt),
               ),
             const SizedBox(height: 8),
             _imageActions(),
@@ -331,14 +332,14 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('重置输入？'),
+        title: Text(tr.resetInputsTitle),
         scrollable: true,
-        content: const Text('将清空提示词、角色、基础图及蒙版、Vibe 和精准参考。生成参数、历史和图库中的图片会保留'),
+        content: Text(tr.resetInputsWarning),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr.cancel)),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('重置', style: TextStyle(color: Palette.danger)),
+            child: Text(tr.reset, style: TextStyle(color: Palette.danger)),
           ),
         ],
       ),
@@ -364,7 +365,11 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
           c.selectDirectorInput(index);
         } else if (entry != null) {
           if (!await c.sendToDirector(entry)) return;
-        } else if (!await c.addDirectorInput(base!.bytes, name: '基础图.png', source: base.source)) {
+        } else if (!await c.addDirectorInput(
+          base!.bytes,
+          name: tr.baseFilename,
+          source: base.source,
+        )) {
           return;
         }
       }
@@ -396,7 +401,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
           children: [
             FlatIconButton(
               icon: Icons.restart_alt,
-              tooltip: '重置输入',
+              tooltip: tr.resetInputs,
               size: 44,
               iconSize: 22,
               onPressed: _confirmReset,
@@ -404,7 +409,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
             const SizedBox(width: 2),
             FlatIconButton(
               icon: Icons.auto_fix_high,
-              tooltip: '导演工具',
+              tooltip: tr.directorTools,
               size: 44,
               iconSize: 21,
               onPressed: _openDirector,
@@ -447,7 +452,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
               children: [
                 Expanded(
                   child: Text(
-                    prompt.isEmpty ? '点击输入提示词…' : prompt,
+                    prompt.isEmpty ? tr.tapToPrompt : prompt,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -545,13 +550,13 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
               child: Row(
                 children: [
                   const SizedBox(width: 40),
-                  tabButton(0, '提示词'),
-                  tabButton(1, '参考图'),
-                  tabButton(2, '片段'),
+                  tabButton(0, tr.prompt),
+                  tabButton(1, tr.references),
+                  tabButton(2, tr.snippets),
                   FlatIconButton(
                     size: 40,
                     icon: Icons.keyboard_arrow_down,
-                    tooltip: '收起面板',
+                    tooltip: tr.collapsePanel,
                     onPressed: _closeSheet,
                   ),
                 ],
@@ -627,13 +632,16 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
             ),
             child: Row(
               children: [
-                const Expanded(
-                  child: Text('生成参数', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                Expanded(
+                  child: Text(
+                    tr.generationParameters,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 AiSettingsResetButton(controller: c),
                 FlatIconButton(
                   icon: Icons.close,
-                  tooltip: '关闭生成参数',
+                  tooltip: tr.closeParameters,
                   size: 44,
                   onPressed: _closePopup,
                 ),
@@ -646,10 +654,10 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
               children: [
                 ModelModeRow(controller: c),
                 const SizedBox(height: 16),
-                const SectionLabel('图片设置'),
+                SectionLabel(tr.imageSettings),
                 ImageSettingsSection(controller: c),
                 const SizedBox(height: 16),
-                const SectionLabel('AI 设置'),
+                SectionLabel(tr.aiSettings),
                 StepsSetting(controller: c),
                 const SizedBox(height: 14),
                 GuidanceSetting(controller: c),
@@ -677,9 +685,11 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Row(
                       children: [
-                        const Text(
-                          '高级设置',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        Flexible(
+                          child: Text(
+                            tr.advancedSettings,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                          ),
                         ),
                         const SizedBox(width: 4),
                         Icon(
@@ -724,7 +734,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
         children: [
           _BottomNavButton(
             icon: Icons.tune,
-            label: '参数',
+            label: tr.parameters,
             active: _overlay == _MobileOverlay.settings,
             onTap: () => _toggleOverlay(_MobileOverlay.settings),
           ),
@@ -735,7 +745,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
           const SizedBox(width: 6),
           _BottomNavButton(
             icon: Icons.history,
-            label: '历史',
+            label: tr.history,
             badge: c.history.isNotEmpty ? c.history.length : null,
             active: _overlay == _MobileOverlay.history,
             onTap: () => _toggleOverlay(_MobileOverlay.history),
@@ -782,12 +792,15 @@ class _BottomNavButton extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(icon, size: 19, color: color),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        color: color,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                          color: color,
+                        ),
                       ),
                     ),
                   ],

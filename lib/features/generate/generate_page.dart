@@ -19,6 +19,7 @@ import '../../core/vibe_store.dart';
 
 import 'package:file_selector/file_selector.dart';
 
+import '../../l10n/language.dart';
 import '../settings/settings_page.dart';
 import 'ai_settings.dart';
 import 'base_image_section.dart';
@@ -158,7 +159,7 @@ class _GeneratePageState extends State<GeneratePage> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('设置')),
+          appBar: AppBar(title: Text(tr.settings)),
           body: SettingsPage(
             settings: widget.settings,
             imageStore: widget.imageStore,
@@ -175,7 +176,7 @@ class _GeneratePageState extends State<GeneratePage> {
   Future<void> _generate() async {
     if (_controller.busy) return;
     if (!widget.settings.isConnectionSet) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('先填好服务地址和密钥')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr.enterConnection)));
       await _openSettings();
       return;
     }
@@ -235,7 +236,7 @@ class _GeneratePageState extends State<GeneratePage> {
         return Align(
           alignment: Alignment.centerLeft,
           child: LabeledBox(
-            label: '模型',
+            label: context.l10n.model,
             child: ModelPicker(value: p.model, onSelected: c.switchModel),
           ),
         );
@@ -246,7 +247,7 @@ class _GeneratePageState extends State<GeneratePage> {
         if (collapse == null) return null;
         return SquareButton(
           icon: Icons.keyboard_double_arrow_left,
-          tooltip: '收起面板',
+          tooltip: context.l10n.collapsePanel,
           onPressed: collapse,
         );
       case 'prompt':
@@ -375,7 +376,7 @@ class NavBackButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: '取消选中图片',
+      message: context.l10n.deselectImage,
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: controller.deselect,
@@ -396,7 +397,7 @@ class ResetInputsButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return SquareButton(
       icon: Icons.delete_sweep_outlined,
-      tooltip: '重置：清空提示词、角色、基础图、Vibe 和精准参考',
+      tooltip: context.l10n.resetInputsHint,
       onPressed: () => resetInputs(context, controller),
     );
   }
@@ -410,10 +411,10 @@ void resetInputs(BuildContext context, GenerateController c) {
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: const Text('已清空提示词、角色、基础图、Vibe 和精准参考'),
+        content: Text(context.l10n.inputsCleared),
         duration: const Duration(seconds: 5),
         persist: false,
-        action: SnackBarAction(label: '撤销', onPressed: () => c.restoreInputs(cleared)),
+        action: SnackBarAction(label: context.l10n.undo, onPressed: () => c.restoreInputs(cleared)),
       ),
     );
 }
@@ -433,13 +434,13 @@ class NavToolButtons extends StatelessWidget {
       children: [
         SquareButton(
           icon: Icons.auto_fix_high,
-          tooltip: '导演工具',
+          tooltip: context.l10n.directorTools,
           onPressed: () => openDirectorPage(context, controller, onOpenSettings: onOpenSettings),
         ),
         const SizedBox(width: 6),
         SquareButton(
           icon: Icons.crop_free,
-          tooltip: '提示词片段',
+          tooltip: context.l10n.promptChunks,
           onPressed: () => showPromptChunksDialog(context, controller),
         ),
       ],
@@ -461,8 +462,8 @@ class AnlasPill extends StatelessWidget {
 
     final Widget amount;
     if (!connected) {
-      amount = const Text(
-        '未连接',
+      amount = Text(
+        context.l10n.disconnected,
         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.muted),
       );
     } else if (account == null) {
@@ -516,13 +517,13 @@ class ModelModeRow extends StatelessWidget {
       runSpacing: 8,
       children: [
         LabeledBox(
-          label: '模型',
+          label: context.l10n.model,
           child: ModelPicker(value: p.model, onSelected: controller.switchModel),
         ),
         // V3 没有模式：Anime 和 Furry 是两个模型。
         if (p.model.hasModeToggle)
           LabeledBox(
-            label: '模式',
+            label: context.l10n.mode,
             child: _ModeButton(
               mode: p.mode,
               onPressed: () => controller.update(
@@ -533,10 +534,10 @@ class ModelModeRow extends StatelessWidget {
         if (p.model.hasEffort)
           Tooltip(
             message: p.highEffortOnly
-                ? '精准参考只能用「标准」档。删掉精准参考图才能用「节省」档'
-                : '「节省」档花的点数更少，Opus 免费额度也能多生成几张，但有些设置不能用',
+                ? context.l10n.preciseBlocksEconomy
+                : context.l10n.economyHint,
             child: LabeledBox(
-              label: '档位',
+              label: context.l10n.effort,
               child: MiniSegmented<Effort>(
                 values: const [Effort.medium, Effort.high],
                 selected: p.isMedium ? Effort.medium : Effort.high,
@@ -562,7 +563,7 @@ class _ModeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final other = mode == PromptMode.anime ? PromptMode.furry : PromptMode.anime;
     return Tooltip(
-      message: '现在是${mode.label}模式，点击换成${other.label}',
+      message: context.l10n.switchMode(mode.label, other.label),
       child: Material(
         color: Palette.raised,
         borderRadius: BorderRadius.circular(4),
@@ -634,9 +635,9 @@ class ModelPicker extends StatelessWidget {
         side: const BorderSide(color: Color(0x993B406D)),
       ),
       itemBuilder: (_) => [
-        const _MenuGroup('新'),
+        _MenuGroup(context.l10n.newBadge),
         for (final m in models.where((m) => m.isV5)) item(m),
-        const _MenuGroup('旧版'),
+        _MenuGroup(context.l10n.legacy),
         for (final m in models.where((m) => !m.isV5)) item(m),
       ],
       child: Container(
@@ -697,7 +698,7 @@ class StaminaBar extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Opus 免费生成剩余 ${value.round()}%',
+          context.l10n.opusRemaining(value.round()),
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 13, color: Palette.muted),
         ),
@@ -738,17 +739,19 @@ class GenerateButton extends StatelessWidget {
       final n = c.batchTotal;
       final left = c.cooldownLeft;
       label = c.batchStopping
-          ? '这批完成后停止…'
+          ? context.l10n.stopAfterBatch
           : left != null
-          ? '冷却 $left 秒 · 下一批 ${i + 1}/$n'
-          : '${c.busyLabel ?? '生成中'}… 第 $i/$n 批';
+          ? context.l10n.cooldownStatus(left, i + 1, n)
+          : context.l10n.batchProgress(c.busyLabel ?? context.l10n.generating, i, n);
     } else if (busy) {
-      label = '${c.busyLabel ?? '生成中'}…';
+      label = '${c.busyLabel ?? context.l10n.generating}…';
     } else if (tooLong) {
       label = tooLongMessage;
     } else {
       final n = c.params.nSamples;
-      label = batches > 1 ? '生成 $n 张 × $batches 批' : '生成 $n 张图';
+      label = batches > 1
+          ? context.l10n.generateBatches(n, batches)
+          : context.l10n.generateImages(n);
     }
     final VoidCallback? onTap = running
         ? (c.batchStopping ? null : c.stopBatches)
@@ -773,7 +776,7 @@ class GenerateButton extends StatelessWidget {
     );
 
     return Tooltip(
-      message: running ? '停止后面的批次' : (touchOnly ? '' : 'Ctrl+Enter'),
+      message: running ? context.l10n.stopBatches : (touchOnly ? '' : 'Ctrl+Enter'),
       child: Opacity(
         opacity: onTap == null ? 0.6 : 1,
         child: Material(
@@ -806,15 +809,18 @@ class GenerateButton extends StatelessWidget {
                   children: [
                     if (running && !c.batchStopping)
                       chip(
-                        const Row(
+                        Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(Icons.stop_rounded, size: 14, color: Palette.text),
                             SizedBox(width: 2),
-                            Text('停止', style: TextStyle(fontSize: 12, color: Palette.text)),
+                            Text(
+                              context.l10n.stop,
+                              style: TextStyle(fontSize: 12, color: Palette.text),
+                            ),
                           ],
                         ),
-                        '停止后面的批次（这批照常做完）',
+                        context.l10n.stopBatchesHint,
                       ),
                     if (!busy && !running && !tooLong && cost != null)
                       chip(
@@ -830,10 +836,10 @@ class GenerateButton extends StatelessWidget {
                           ],
                         ),
                         batches > 1
-                            ? '每批预计消耗点数，共 $batches 批'
+                            ? context.l10n.batchEstimate(batches)
                             : cost.usesStamina
-                            ? '第一张用 V5 体力抵扣'
-                            : '预计消耗点数',
+                            ? context.l10n.firstUsesStamina
+                            : context.l10n.estimatedAnlas,
                       ),
                   ],
                 ),
@@ -863,12 +869,15 @@ class _DropHint extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: Palette.accent, width: 1.5),
             ),
-            child: const Column(
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(Icons.file_download_outlined, size: 36, color: Palette.accent),
                 SizedBox(height: 10),
-                Text('松开导入', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                Text(
+                  context.l10n.dropToImport,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
               ],
             ),
           ),
@@ -896,7 +905,7 @@ class ImportImageCard extends StatelessWidget {
     try {
       bytes = await file.readAsBytes();
     } on FileSystemException catch (e) {
-      if (context.mounted) showMessage(context, '无法读取图片：${e.message}');
+      if (context.mounted) showMessage(context, tr.cannotLoadImage(e.message));
       return;
     }
     if (!context.mounted) return;
@@ -916,19 +925,25 @@ class ImportImageCard extends StatelessWidget {
         children: [
           const Icon(Icons.file_upload_outlined, size: 20),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('导入图片', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(
+                  context.l10n.importImage,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
                 SizedBox(height: 2),
-                Text('导入一张图，或者用它的参数', style: TextStyle(fontSize: 13, color: Palette.muted)),
+                Text(
+                  context.l10n.importImageHint,
+                  style: TextStyle(fontSize: 13, color: Palette.muted),
+                ),
               ],
             ),
           ),
           SquareButton(
             icon: Icons.add,
-            tooltip: '选择图片',
+            tooltip: context.l10n.chooseImage,
             onPressed: () => pick(context, controller),
           ),
         ],

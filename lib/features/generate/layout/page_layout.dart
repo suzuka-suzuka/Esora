@@ -3,6 +3,8 @@
 // 只是顶栏多了我们的重置按钮，重新排过（官网的标志我们放白色的程序图标）。
 import 'dart:convert';
 
+import '../../../l10n/language.dart';
+
 /// 布局里的一个节点。
 sealed class LayoutNode {
   Map<String, Object?> toJson();
@@ -326,7 +328,7 @@ class PageLayout {
 
   factory PageLayout.fromJson(Map<String, Object?> m) => PageLayout(
     id: _str(m['id']) ?? 'custom',
-    name: _str(m['name']) ?? '自定义',
+    name: _str(m['name']) ?? tr.custom,
     builtIn: _bool(m['builtIn']),
     columns: [
       if (m['columns'] is List)
@@ -381,16 +383,21 @@ class PageLayout {
 // ------------------------------------------------------------ 元素目录
 
 enum ElementCategory {
-  navigation('导航'),
-  prompt('提示词'),
-  inputs('参考图'),
-  settings('设置'),
-  output('输出'),
-  layout('布局');
+  navigation,
+  prompt,
+  inputs,
+  settings,
+  output,
+  layout;
 
-  const ElementCategory(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    ElementCategory.navigation => tr.navigation,
+    ElementCategory.prompt => tr.prompt,
+    ElementCategory.inputs => tr.references,
+    ElementCategory.settings => tr.settings,
+    ElementCategory.output => tr.output,
+    ElementCategory.layout => tr.layout,
+  };
 }
 
 /// 官网元素目录里的一项（名字和说明照官网译）。
@@ -441,152 +448,175 @@ class ElementOption {
   final String defaultValue;
 }
 
-const layoutElements = <ElementInfo>[
-  ElementInfo(
-    'nav-back',
-    '返回按钮',
-    '程序图标，点了取消选中当前的图',
-    ElementCategory.navigation,
-    contentSized: true,
-    headerCapable: true,
-  ),
-  ElementInfo(
-    'reset-inputs',
-    '重置按钮',
-    '一键清空正面和负面提示词、角色提示词、基础图、Vibe 和精准参考，清完能撤销',
-    ElementCategory.navigation,
-    contentSized: true,
-    headerCapable: true,
-  ),
-  ElementInfo(
-    'anlas-balance',
-    '点数',
-    '显示订阅等级和剩余的点数',
-    ElementCategory.navigation,
-    contentSized: true,
-  ),
-  ElementInfo(
-    'nav-menu',
-    '工具按钮',
-    '导演工具和提示词片段的入口',
-    ElementCategory.navigation,
-    contentSized: true,
-    required: true,
-    headerCapable: true,
-    options: [
-      ElementOption('direction', '打开方向', {'auto': '自动', 'down': '向下', 'up': '向上'}, 'auto'),
-      ElementOption('anchor', '菜单宽度', {'auto': '自动', 'panel': '和面板一样宽', 'button': '浮动卡片'}, 'auto'),
-    ],
-  ),
-  ElementInfo(
-    'model',
-    '模型',
-    '单独的模型选择。大多数布局用的是「模型和模式」',
-    ElementCategory.settings,
-    hiddenInPalette: true,
-  ),
-  ElementInfo('model-mode-row', '模型和模式', '选模型，有模式的模型还能选模式', ElementCategory.settings),
-  ElementInfo(
-    'divider',
-    '分隔线',
-    '各部分之间的一条细线。在行里是竖线',
-    ElementCategory.layout,
-    singleton: false,
-    contentSized: true,
-  ),
-  ElementInfo(
-    'spacer',
-    '留白',
-    '会撑开的空白，把两边的东西推开',
-    ElementCategory.layout,
-    singleton: false,
-    contentSized: true,
-  ),
-  ElementInfo(
-    'panel-collapse',
-    '收起面板按钮',
-    '收起它所在的面板。只在可折叠的面板里有用，会代替面板自己的收起按钮',
-    ElementCategory.navigation,
-    singleton: false,
-    contentSized: true,
-    headerCapable: true,
-    placement: 'collapsiblePanel',
-  ),
-  ElementInfo('legacy-notice', '旧提示词提醒', '只在用了旧的提示词设置时显示的提醒', ElementCategory.prompt),
-  ElementInfo(
-    'dev-tools',
-    '开发者工具',
-    '开发者用的控件，正式版里什么也不显示',
-    ElementCategory.settings,
-    hiddenInPalette: true,
-  ),
-  ElementInfo('prompt', '提示词', '提示词和负面提示词', ElementCategory.prompt, required: true),
-  ElementInfo('import-image', '导入图片', '导入一张图或它的参数的卡片', ElementCategory.inputs),
-  ElementInfo('input-image', '基础图', '图生图和局部重绘用的基础图', ElementCategory.inputs),
-  ElementInfo('characters', '角色提示词', '每个角色单独的提示词（支持的模型才有）', ElementCategory.prompt),
-  ElementInfo('vibe-transfer', 'Vibe 参考', 'Vibe 参考图', ElementCategory.inputs),
-  ElementInfo('character-references', '精准参考', '精准参考图', ElementCategory.inputs),
-  ElementInfo('resolution', '分辨率', '图片尺寸和比例', ElementCategory.settings),
-  ElementInfo('image-count', '生成张数', '每次生成几张', ElementCategory.settings),
-  ElementInfo('steps', '步数', '采样步数', ElementCategory.settings),
-  ElementInfo('guidance', '提示词引导', '提示词引导的滑块', ElementCategory.settings),
-  ElementInfo('seed', '种子', '生成用的种子', ElementCategory.settings),
-  ElementInfo('sampler', '采样器', '采样方法', ElementCategory.settings),
-  ElementInfo('cfg-rescale', '引导重缩放', '提示词引导重缩放（支持的模型才有）', ElementCategory.settings),
-  ElementInfo('noise-schedule', '噪声调度', '噪声调度（支持的模型才有）', ElementCategory.settings),
-  ElementInfo('legacy-uc', '旧版负面提示词', '旧版负面提示词开关（支持的模型才有）', ElementCategory.settings),
-  ElementInfo(
-    'ai-settings-reset',
-    'AI 设置恢复默认',
-    '把 AI 设置恢复成默认值。一般放在分组的标题栏里',
-    ElementCategory.settings,
-    contentSized: true,
-    headerCapable: true,
-  ),
-  ElementInfo('banner-stack', '提示条', '试用额度、Opus 免费额度条这类提示', ElementCategory.output),
-  ElementInfo('generate', '生成按钮', '生成按钮', ElementCategory.output, required: true),
-  ElementInfo(
-    'results-viewer',
-    '图片区',
-    '生成的图和画布。必须直接放在舞台里',
-    ElementCategory.output,
-    required: true,
-    placement: 'stageTop',
-  ),
-  ElementInfo(
-    'history',
-    '历史',
-    '生成历史。占满所在列或滚动分组剩下的高度，或者固定高度。在行里变成横条',
-    ElementCategory.output,
-    options: [
-      ElementOption('orientation', '方向', {
-        'auto': '自动',
-        'vertical': '竖向',
-        'horizontal': '横向',
-      }, 'auto'),
-    ],
-  ),
-];
+final _layoutElements = <String, List<ElementInfo>>{};
+List<ElementInfo> get layoutElements => _layoutElements.putIfAbsent(
+  tr.localeName,
+  () => <ElementInfo>[
+    ElementInfo(
+      'nav-back',
+      tr.backButton,
+      tr.backButtonHint,
+      ElementCategory.navigation,
+      contentSized: true,
+      headerCapable: true,
+    ),
+    ElementInfo(
+      'reset-inputs',
+      tr.resetButton,
+      tr.resetButtonHint,
+      ElementCategory.navigation,
+      contentSized: true,
+      headerCapable: true,
+    ),
+    ElementInfo(
+      'anlas-balance',
+      tr.anlas,
+      tr.accountHint,
+      ElementCategory.navigation,
+      contentSized: true,
+    ),
+    ElementInfo(
+      'nav-menu',
+      tr.toolsButton,
+      tr.toolsButtonHint,
+      ElementCategory.navigation,
+      contentSized: true,
+      required: true,
+      headerCapable: true,
+      options: [
+        ElementOption('direction', tr.openDirection, {
+          'auto': tr.automatic,
+          'down': tr.down,
+          'up': tr.up,
+        }, 'auto'),
+        ElementOption('anchor', tr.menuWidth, {
+          'auto': tr.automatic,
+          'panel': tr.matchPanel,
+          'button': tr.floatingCard,
+        }, 'auto'),
+      ],
+    ),
+    ElementInfo(
+      'model',
+      tr.model,
+      tr.modelOnlyHint,
+      ElementCategory.settings,
+      hiddenInPalette: true,
+    ),
+    ElementInfo('model-mode-row', tr.modelAndMode, tr.modelAndModeHint, ElementCategory.settings),
+    ElementInfo(
+      'divider',
+      tr.divider,
+      tr.dividerHint,
+      ElementCategory.layout,
+      singleton: false,
+      contentSized: true,
+    ),
+    ElementInfo(
+      'spacer',
+      tr.spacer,
+      tr.spacerHint,
+      ElementCategory.layout,
+      singleton: false,
+      contentSized: true,
+    ),
+    ElementInfo(
+      'panel-collapse',
+      tr.collapseButton,
+      tr.collapseButtonHint,
+      ElementCategory.navigation,
+      singleton: false,
+      contentSized: true,
+      headerCapable: true,
+      placement: 'collapsiblePanel',
+    ),
+    ElementInfo('legacy-notice', tr.legacyPromptAlert, tr.legacyPromptHint, ElementCategory.prompt),
+    ElementInfo(
+      'dev-tools',
+      tr.developerTools,
+      tr.developerToolsHint,
+      ElementCategory.settings,
+      hiddenInPalette: true,
+    ),
+    ElementInfo('prompt', tr.prompt, tr.bothPrompts, ElementCategory.prompt, required: true),
+    ElementInfo('import-image', tr.importImage, tr.importCardHint, ElementCategory.inputs),
+    ElementInfo('input-image', tr.baseImage, tr.baseImageHint, ElementCategory.inputs),
+    ElementInfo('characters', tr.characterPrompts, tr.perCharacterHint, ElementCategory.prompt),
+    ElementInfo('vibe-transfer', tr.vibeReferences, tr.vibeReferenceImages, ElementCategory.inputs),
+    ElementInfo(
+      'character-references',
+      tr.preciseReference,
+      tr.preciseImages,
+      ElementCategory.inputs,
+    ),
+    ElementInfo('resolution', tr.resolution, tr.dimensionsHint, ElementCategory.settings),
+    ElementInfo('image-count', tr.imagesToGenerate, tr.samplesHint, ElementCategory.settings),
+    ElementInfo('steps', tr.steps, tr.stepsHint, ElementCategory.settings),
+    ElementInfo('guidance', tr.promptGuidance, tr.guidanceHint, ElementCategory.settings),
+    ElementInfo('seed', tr.seed, tr.seedHintLayout, ElementCategory.settings),
+    ElementInfo('sampler', tr.sampler, tr.samplerHint, ElementCategory.settings),
+    ElementInfo('cfg-rescale', tr.guidanceRescale, tr.rescaleHint, ElementCategory.settings),
+    ElementInfo('noise-schedule', tr.noiseSchedule, tr.noiseScheduleHint, ElementCategory.settings),
+    ElementInfo('legacy-uc', tr.legacyNegative, tr.legacyNegativeHint, ElementCategory.settings),
+    ElementInfo(
+      'ai-settings-reset',
+      tr.resetAi,
+      tr.resetAiHint,
+      ElementCategory.settings,
+      contentSized: true,
+      headerCapable: true,
+    ),
+    ElementInfo('banner-stack', tr.banners, tr.bannersHint, ElementCategory.output),
+    ElementInfo(
+      'generate',
+      tr.generateButton,
+      tr.generateButton,
+      ElementCategory.output,
+      required: true,
+    ),
+    ElementInfo(
+      'results-viewer',
+      tr.imageViewer,
+      tr.viewerHint,
+      ElementCategory.output,
+      required: true,
+      placement: 'stageTop',
+    ),
+    ElementInfo(
+      'history',
+      tr.history,
+      tr.historyHint,
+      ElementCategory.output,
+      options: [
+        ElementOption('orientation', tr.orientation, {
+          'auto': tr.automatic,
+          'vertical': tr.vertical,
+          'horizontal': tr.horizontal,
+        }, 'auto'),
+      ],
+    ),
+  ],
+);
 
 ElementInfo? elementInfo(String id) => layoutElements.where((e) => e.id == id).firstOrNull;
 
-/// 官网内置布局里的文字是翻译键或英文，这里换成中文。用户自己写的原样显示。
+/// 官网内置布局里的文字是翻译键或英文，这里按应用语言显示。用户自己写的原样显示。
 String layoutText(String? text) => switch (text) {
   null => '',
-  'image.settings' => '设置',
-  'image.history' => '历史',
-  'image.imageInputs' => '参考图',
-  'image.imageSettings' => '图片设置',
-  'image.aiSettings' => 'AI 设置',
-  'image.advancedSettings' => '高级设置',
-  'Nav + Settings' => '导航和设置',
-  'History + Inputs' => '历史和参考图',
-  'Prompt' => '提示词',
-  'Image' => '图片',
-  'Characters' => '角色',
+  'image.settings' => tr.settings,
+  'image.history' => tr.history,
+  'image.imageInputs' => tr.references,
+  'image.imageSettings' => tr.imageSettings,
+  'image.aiSettings' => tr.aiSettings,
+  'image.advancedSettings' => tr.advancedSettings,
+  'Nav + Settings' => tr.navigationSettings,
+  'History + Inputs' => tr.historyInputs,
+  'Prompt' => tr.prompt,
+  'Image' => tr.image,
+  'Characters' => tr.character,
   'Vibes' => 'Vibe',
-  'References' => '精准参考',
-  'Settings' => '设置',
+  'References' => tr.preciseReference,
+  'Settings' => tr.settings,
   _ => text,
 };
 
@@ -600,23 +630,23 @@ class LayoutProblem {
   final String? element;
 
   String get message {
-    final name = element == null ? '' : '「${elementInfo(element!)?.name ?? element}」';
+    final name = element == null ? '' : tr.quotedName(elementInfo(element!)?.name ?? element!);
     return switch (code) {
-      'stage-placement' => '$name必须直接放在舞台里',
-      'collapsible-panel' => '$name只能放在可折叠的面板里。先在面板设置里打开「可折叠」',
-      'row-elements-only' => '行里只能放元素，不能放容器',
-      'collapsible-needs-title' => '可折叠的分组要有标题',
-      'scroll-top-level' => '滚动分组只能直接放在一列里',
-      'titled-depth' => '带标题的分组最多套一层',
-      'tabs-nested' => '标签页里不能再放标签页',
-      'tabs-in-titled' => '带标题的分组里不能放标签页',
-      'tabs-empty' => '标签页至少要有一页',
-      'no-stage' => '布局至少要有一个舞台',
-      'viewer-outside-stage' => '图片区必须留在舞台里',
-      'required-missing' => '$name是必需的，必须留在布局里',
-      'required-locked' => '必需的元素不能拿掉',
-      'group-in-group' => '分组里不能再放分组',
-      _ => '不能放在那里',
+      'stage-placement' => tr.stagePlacement(name),
+      'collapsible-panel' => tr.collapsiblePlacement(name),
+      'row-elements-only' => tr.rowOnlyElements,
+      'collapsible-needs-title' => tr.collapsibleNeedsTitle,
+      'scroll-top-level' => tr.scrollTopLevel,
+      'titled-depth' => tr.titledDepth,
+      'tabs-nested' => tr.tabsNested,
+      'tabs-in-titled' => tr.tabsInTitled,
+      'tabs-empty' => tr.tabsEmpty,
+      'no-stage' => tr.noStage,
+      'viewer-outside-stage' => tr.viewerOutsideStage,
+      'required-missing' => tr.requiredMissing(name),
+      'required-locked' => tr.requiredLocked,
+      'group-in-group' => tr.nestedGroup,
+      _ => tr.invalidPlacement,
     };
   }
 }
@@ -739,23 +769,33 @@ class ViewerWidgetInfo {
   final int? hideBelow;
 }
 
-const viewerWidgets = <ViewerWidgetInfo>[
-  ViewerWidgetInfo('divider', '分隔线', '一条分隔线，可以放好几个', 'layout', needsImage: false),
-  ViewerWidgetInfo('actions.enhance', '增强', '增强选中的图', 'actions'),
-  ViewerWidgetInfo('actions.variations', '变体', '生成选中的图的变体', 'actions'),
-  ViewerWidgetInfo('actions.upscale', '放大', '放大选中的图', 'actions'),
-  ViewerWidgetInfo('actions.set-init', '用作基础图', '把选中的图用作图生图的基础图', 'actions'),
-  ViewerWidgetInfo('actions.edit', '编辑图片', '在画布里编辑选中的图', 'actions'),
-  ViewerWidgetInfo('actions.inpaint', '局部重绘', '打开选中的图做局部重绘', 'actions'),
-  ViewerWidgetInfo('actions.send-to-tools', '导演工具', '在导演工具里打开选中的图', 'actions'),
-  ViewerWidgetInfo('display.resolution', '尺寸', '显示当前这张图的尺寸', 'display', hideBelow: 500),
-  ViewerWidgetInfo('display.settings', '显示设置', '小图放大显示、透明背景这些显示选项', 'display'),
-  ViewerWidgetInfo('display.old-compare', '看旧图', '在处理后的图和原图之间切换。只在处理过的图上显示', 'display'),
-  ViewerWidgetInfo('save.pin', '钉图', '把选中的图钉到钉图板上；旁边是「对比」，和钉的图分两格看', 'save'),
-  ViewerWidgetInfo('save.copy', '复制图片', '把选中的图复制到剪贴板', 'save'),
-  ViewerWidgetInfo('save.download', '另存为', '另存选中的图；旁边是「在文件夹中显示」和「收藏」', 'save'),
-  ViewerWidgetInfo('save.seed', '复用种子', '显示种子，点一下填进种子框', 'save', hideBelow: 700),
-];
+final _viewerWidgets = <String, List<ViewerWidgetInfo>>{};
+List<ViewerWidgetInfo> get viewerWidgets => _viewerWidgets.putIfAbsent(
+  tr.localeName,
+  () => <ViewerWidgetInfo>[
+    ViewerWidgetInfo('divider', tr.divider, tr.toolbarDividerHint, 'layout', needsImage: false),
+    ViewerWidgetInfo('actions.enhance', tr.enhance, tr.enhanceSelected, 'actions'),
+    ViewerWidgetInfo('actions.variations', tr.variations, tr.varySelected, 'actions'),
+    ViewerWidgetInfo('actions.upscale', tr.upscale, tr.upscaleSelected, 'actions'),
+    ViewerWidgetInfo('actions.set-init', tr.useAsBase, tr.baseSelected, 'actions'),
+    ViewerWidgetInfo('actions.edit', tr.editImage, tr.editSelected, 'actions'),
+    ViewerWidgetInfo('actions.inpaint', tr.inpaint, tr.inpaintSelected, 'actions'),
+    ViewerWidgetInfo('actions.send-to-tools', tr.directorTools, tr.directorSelected, 'actions'),
+    ViewerWidgetInfo(
+      'display.resolution',
+      tr.dimensions,
+      tr.showDimensions,
+      'display',
+      hideBelow: 500,
+    ),
+    ViewerWidgetInfo('display.settings', tr.displaySettings, tr.displayOptionsHint, 'display'),
+    ViewerWidgetInfo('display.old-compare', tr.showOriginal, tr.showOriginalHint, 'display'),
+    ViewerWidgetInfo('save.pin', tr.pin, tr.pinSelectedHint, 'save'),
+    ViewerWidgetInfo('save.copy', tr.copyImage, tr.copySelected, 'save'),
+    ViewerWidgetInfo('save.download', tr.saveAs, tr.saveSelectedHint, 'save'),
+    ViewerWidgetInfo('save.seed', tr.reuseSeed, tr.reuseSeedHint, 'save', hideBelow: 700),
+  ],
+);
 
 ViewerWidgetInfo? viewerWidgetInfo(String id) => viewerWidgets.where((w) => w.id == id).firstOrNull;
 
@@ -892,11 +932,11 @@ PageLayout builtInLayout(String id) =>
 
 /// 布局名：官网叫 Layout A–E。
 String layoutName(PageLayout l) => switch (l.id) {
-  'layout-a' => '布局 A',
-  'layout-b' => '布局 B',
-  'layout-c' => '布局 C',
-  'layout-d' => '布局 D',
-  'layout-e' => '布局 E',
+  'layout-a' => tr.layoutA,
+  'layout-b' => tr.layoutB,
+  'layout-c' => tr.layoutC,
+  'layout-d' => tr.layoutD,
+  'layout-e' => tr.layoutE,
   _ => l.name,
 };
 

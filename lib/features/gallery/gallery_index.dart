@@ -7,18 +7,23 @@ import 'package:path_provider/path_provider.dart';
 import '../../api/metadata_import.dart' show sourceModelOf;
 import '../../api/models.dart';
 import '../../core/png_metadata.dart';
+import '../../l10n/language.dart';
 
 /// 图是怎么来的（图库里按这个筛）。
 enum GalleryKind {
-  generate('文生图'),
-  img2img('图生图'),
-  inpaint('局部重绘'),
-  director('导演工具'),
-  none('没有参数');
+  generate,
+  img2img,
+  inpaint,
+  director,
+  none;
 
-  const GalleryKind(this.label);
-
-  final String label;
+  String get label => switch (this) {
+    GalleryKind.generate => tr.textToImage,
+    GalleryKind.img2img => tr.imageToImage,
+    GalleryKind.inpaint => tr.inpaint,
+    GalleryKind.director => tr.directorTools,
+    GalleryKind.none => tr.noParameters,
+  };
 }
 
 /// 图库里的一张图：文件信息加上从 PNG 里读出来的生成参数。
@@ -60,7 +65,7 @@ class GalleryItem {
   /// 采样器的显示名。
   final String? sampler;
 
-  /// 导演工具的结果：工具名。
+  /// 导演工具的结果只存工具 ID，后台扫描不依赖界面语言。
   final String? tool;
 
   DateTime get time => DateTime.fromMillisecondsSinceEpoch(modified);
@@ -73,7 +78,7 @@ class GalleryItem {
   double get aspect => width > 0 && height > 0 ? width / height : 1;
 
   /// 「方式」那一栏和缩略图角上的标记：导演工具写工具名。
-  String get kindLabel => tool ?? kind.label;
+  String get kindLabel => imageToolLabel(tool) ?? kind.label;
 
   late final String searchText = [
     prompt,
@@ -146,7 +151,7 @@ class GalleryItem {
       steps: n('steps'),
       scale: json['scale'] is num ? (json['scale'] as num).toDouble() : null,
       sampler: json['sampler'] is String ? json['sampler'] as String : null,
-      tool: json['tool'] is String ? json['tool'] as String : null,
+      tool: json['tool'] is String ? imageToolId(json['tool'] as String) : null,
     );
   }
 }
@@ -200,9 +205,6 @@ GalleryItem readGalleryItem(String path, FileStat stat) {
           'NativeInfillingRequest' => GalleryKind.inpaint,
           _ => GalleryKind.generate,
         };
-  final tool = reqType == null
-      ? null
-      : DirectorTool.values.where((t) => t.id == reqType).firstOrNull?.label ?? reqType;
   final positive = caption('v4_prompt');
   final characters = [
     if (positive?['char_captions'] case final List list)
@@ -233,7 +235,7 @@ GalleryItem readGalleryItem(String path, FileStat stat) {
     sampler: get<String>('sampler') == null
         ? null
         : Sampler.byId(get<String>('sampler'))?.label ?? get<String>('sampler'),
-    tool: tool,
+    tool: reqType,
   );
 }
 

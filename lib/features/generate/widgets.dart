@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
+import '../../l10n/language.dart';
 import 'token_usage.dart';
 
 /// 官网左栏里的卡片：深色底、细边框、8 像素圆角。
@@ -290,12 +291,14 @@ class SmallChip extends StatelessWidget {
                 Icon(leading, size: 12, color: active ? Palette.accent : Palette.muted),
                 const SizedBox(width: 5),
               ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: active ? Palette.accent : Palette.muted,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: active ? Palette.accent : Palette.muted,
+                  ),
                 ),
               ),
               if (trailing != null) ...[
@@ -358,7 +361,7 @@ class ChipDropdown<T> extends StatelessWidget {
         ],
         child: IgnorePointer(
           child: SmallChip(
-            label: '$label：${itemLabel(value)}',
+            label: context.l10n.labelValue(label, itemLabel(value)),
             trailing: Icons.keyboard_arrow_down,
           ),
         ),
@@ -580,10 +583,13 @@ class NumberSlider extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 4,
           children: [
             Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            const Spacer(),
             ?trailing,
           ],
         ),
@@ -632,7 +638,7 @@ class TokenMeterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = meter;
-    final about = m.estimated ? '约 ' : '';
+    final about = m.estimated ? context.l10n.approximately : '';
     return Row(
       children: [
         for (final (i, count) in m.counts.indexed) ...[
@@ -640,8 +646,8 @@ class TokenMeterBar extends StatelessWidget {
           Expanded(
             child: Tooltip(
               message: m.linked
-                  ? '这段提示词用了 $about$count 个词元，所有提示词一共用了 $about${m.total} 个，上限 ${m.limit} 个'
-                  : '用了 $about$count / ${m.limit} 个词元',
+                  ? context.l10n.promptTokenTotal(about, count, about, m.total, m.limit)
+                  : context.l10n.tokensUsed(about, count, m.limit),
               child: _TokenBarLine(own: count, others: m.others, limit: m.limit),
             ),
           ),
@@ -696,8 +702,8 @@ class TabToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      runSpacing: 4,
       children: [
         for (final (i, label) in labels.indexed)
           Material(
@@ -945,12 +951,14 @@ class CheckRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: onChanged == null ? Palette.faint : Palette.text,
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: onChanged == null ? Palette.faint : Palette.text,
+                ),
               ),
             ),
           ],
@@ -1056,7 +1064,7 @@ class _UpwardMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  String? get barrierLabel => '关闭菜单';
+  String? get barrierLabel => tr.closeMenu;
 
   @override
   Duration get transitionDuration => const Duration(milliseconds: 180);

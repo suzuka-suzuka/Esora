@@ -325,7 +325,7 @@ extension PinActions on GenerateController {
       return;
     }
     if (board.pins.length >= pinBoardLimit) {
-      _fail('这块钉图板已经钉满 $pinBoardLimit 张了。先拿掉一张，或者新建一块板');
+      _fail(tr.pinLimit(pinBoardLimit));
       return;
     }
     final height = max(
@@ -419,7 +419,7 @@ extension PinActions on GenerateController {
 
   /// 新建一块板（官网叫「板 N」）并切过去。
   void addBoard() {
-    final board = PinBoard(_newId(), '钉图板 ${pinBoards.length + 1}');
+    final board = PinBoard(_newId(), tr.boardNumber(pinBoards.length + 1));
     pinBoards.add(board);
     activeBoardId = board.id;
     _boardsChanged();

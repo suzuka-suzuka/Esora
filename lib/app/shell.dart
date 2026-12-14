@@ -17,6 +17,7 @@ import '../features/generate/generate_controller.dart';
 import '../features/generate/generate_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/update_dialog.dart';
+import '../l10n/language.dart';
 import 'app_menu.dart';
 import 'palette.dart';
 import 'phone_layout.dart';
@@ -40,6 +41,7 @@ class AppShell extends StatefulWidget {
     this.historyStore,
     this.galleryStore,
     this.updater,
+    this.onLanguageChanged,
   });
 
   final AppSettings settings;
@@ -51,6 +53,7 @@ class AppShell extends StatefulWidget {
   final HistoryStore? historyStore;
   final GalleryStore? galleryStore;
   final AppUpdater? updater;
+  final VoidCallback? onLanguageChanged;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -120,10 +123,10 @@ class _AppShellState extends State<AppShell> {
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Esora ${update.tag} 可用'),
+        content: Text(tr.updateAvailable(update.tag)),
         duration: const Duration(seconds: 12),
         persist: false,
-        action: SnackBarAction(label: '查看更新', onPressed: () => _showUpdate(update)),
+        action: SnackBarAction(label: tr.viewUpdate, onPressed: () => _showUpdate(update)),
       ),
     );
   }
@@ -142,7 +145,7 @@ class _AppShellState extends State<AppShell> {
         },
         beforeInstall: () async {
           if (_controller.busy || _controller.runningBatches) {
-            throw const UpdateException('还有生成任务，请等任务结束后再安装');
+            throw UpdateException(tr.waitForGeneration);
           }
           await _controller.flush();
           await widget.settingsStore.save(widget.settings);
@@ -237,6 +240,7 @@ class _AppShellState extends State<AppShell> {
         clientFactory: widget.clientFactory,
         back: _settingsBack,
         onCheckUpdates: _showUpdate,
+        onLanguageChanged: widget.onLanguageChanged,
       ),
     };
     return Offstage(
@@ -255,9 +259,9 @@ class _AppShellState extends State<AppShell> {
         (icon: icon, label: label, selected: p == _page, onTap: () => _go(p));
     final menu = AppDrawer(
       items: [
-        item(AppPage.generate, Icons.auto_awesome_outlined, '生成'),
-        item(AppPage.gallery, Icons.photo_library_outlined, '图库'),
-        item(AppPage.settings, Icons.settings_outlined, '应用设置'),
+        item(AppPage.generate, Icons.auto_awesome_outlined, context.l10n.generate),
+        item(AppPage.gallery, Icons.photo_library_outlined, context.l10n.gallery),
+        item(AppPage.settings, Icons.settings_outlined, context.l10n.appSettings),
       ],
     );
     final pages = Stack(
@@ -369,11 +373,11 @@ class NavRail extends StatelessWidget {
       color: Palette.inset,
       child: Column(
         children: [
-          item(AppPage.generate, Icons.auto_awesome_outlined, '生成'),
+          item(AppPage.generate, Icons.auto_awesome_outlined, context.l10n.generate),
           const SizedBox(height: 4),
-          item(AppPage.gallery, Icons.photo_library_outlined, '图库'),
+          item(AppPage.gallery, Icons.photo_library_outlined, context.l10n.gallery),
           const Spacer(),
-          item(AppPage.settings, Icons.settings_outlined, '设置'),
+          item(AppPage.settings, Icons.settings_outlined, context.l10n.settings),
         ],
       ),
     );
@@ -419,7 +423,16 @@ class _RailItem extends StatelessWidget {
                 if (!compact) ...[
                   const SizedBox(height: 3),
                   ExcludeSemantics(
-                    child: Text(label, style: TextStyle(fontSize: 11, color: color, height: 1.2)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          style: TextStyle(fontSize: 11, color: color, height: 1.2),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ],

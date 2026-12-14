@@ -11,14 +11,16 @@ import '../../app/palette.dart';
 import '../../core/android_bridge.dart';
 import '../../core/image_store.dart';
 import '../../core/save_location.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'widgets.dart';
 
 const imageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
 const vibeExtensions = ['naiv4vibe', 'naiv4vibebundle'];
 
-const imageGroup = XTypeGroup(label: '图片', extensions: imageExtensions);
-const vibeGroup = XTypeGroup(label: 'Vibe 文件', extensions: ['naiv4vibe', 'naiv4vibeBundle']);
+XTypeGroup get imageGroup => XTypeGroup(label: tr.image, extensions: imageExtensions);
+XTypeGroup get vibeGroup =>
+    XTypeGroup(label: tr.vibeFile, extensions: ['naiv4vibe', 'naiv4vibeBundle']);
 
 String _extension(String name) {
   final dot = name.lastIndexOf('.');
@@ -47,15 +49,23 @@ Future<T?> _fromAlbum<T>(
       use: (paths) => use([for (final path in paths) XFile(path)]),
     );
   } on PlatformException catch (e) {
-    if (context.mounted) showMessage(context, e.message ?? '无法打开相册');
+    if (context.mounted) {
+      final text = context.l10n;
+      showMessage(context, switch (e.code) {
+        'busy' => text.photosBusy,
+        'unavailable' => text.photosUnavailable,
+        'photo_read' => text.photosReadError,
+        _ => e.message ?? text.cannotOpenPhotos,
+      });
+    }
   } on FileSystemException {
-    if (context.mounted) showMessage(context, '无法读取相册中的图片，请检查可用空间');
+    if (context.mounted) showMessage(context, tr.cannotReadPhotos);
   }
   return null;
 }
 
 Future<XFile?> pickImage(BuildContext context) {
-  if (!Platform.isAndroid) return openFile(acceptedTypeGroups: const [imageGroup]);
+  if (!Platform.isAndroid) return openFile(acceptedTypeGroups: [imageGroup]);
   return _fromAlbum<XFile>(
     context,
     multiple: false,
@@ -94,16 +104,16 @@ Future<void> importFilesAsVibes(
       list.addAll(vibes);
       model = vibes.last.sourceModel ?? c.params.model.id;
     } on FormatException catch (e) {
-      if (context.mounted) showMessage(context, 'Vibe 导入失败：${f.name}：${e.message}');
+      if (context.mounted) showMessage(context, tr.vibeImportFailed(f.name, e.message));
       return;
     } on Exception catch (e) {
-      if (context.mounted) showMessage(context, 'Vibe 导入失败：${f.name} 读不出来：$e');
+      if (context.mounted) showMessage(context, tr.vibeReadFailed(f.name, e));
       return;
     }
   }
   if (list.isEmpty) return;
   c.addVibes(list, model: model);
-  if (context.mounted) showMessage(context, '导入了 ${list.length} 张 Vibe');
+  if (context.mounted) showMessage(context, tr.vibesImported(list.length));
 }
 
 /// Vibe 的「添加」：可以选图片，也可以选官网导出的 Vibe 文件，一次多个。
@@ -119,9 +129,9 @@ Future<void> pickVibes(BuildContext context, GenerateController c, {bool fromFil
     return;
   }
   final files = await openFiles(
-    acceptedTypeGroups: const [
+    acceptedTypeGroups: [
       XTypeGroup(
-        label: '图片或 Vibe 文件',
+        label: tr.imageOrVibe,
         extensions: [...imageExtensions, 'naiv4vibe', 'naiv4vibeBundle'],
       ),
     ],
@@ -147,8 +157,8 @@ Future<void> pickPrecise(
     return;
   }
   final files = await openFiles(
-    acceptedTypeGroups: const [
-      XTypeGroup(label: '图片或参考图包', extensions: [...imageExtensions, 'zip']),
+    acceptedTypeGroups: [
+      XTypeGroup(label: tr.imageOrArchive, extensions: [...imageExtensions, 'zip']),
     ],
   );
   if (context.mounted) await _importPrecise(context, c, files);
@@ -178,7 +188,7 @@ Future<void> handleDroppedFiles(
       if (isImageFile(f.name) || isVibeFile(f.name) || isZipFile(f.name)) f,
   ];
   if (usable.isEmpty) {
-    showMessage(context, '只能拖入图片、Vibe 文件或精准参考的 zip');
+    showMessage(context, tr.dropSupportedFiles);
     return;
   }
   if (usable.length == 1) {
@@ -227,7 +237,7 @@ Future<void> pasteFromClipboard(BuildContext context, GenerateController c) asyn
   final image = await Pasteboard.image;
   if (!context.mounted) return;
   if (image == null || image.isEmpty) {
-    showMessage(context, '剪贴板里没有图片');
+    showMessage(context, tr.noClipboardImage);
     return;
   }
   await showImageImportDialog(context, c, image, filename: 'pasted.png');
@@ -242,16 +252,16 @@ Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateContr
   final path = await chooseSaveLocation(
     suggestedName: name,
     acceptedTypeGroups: [
-      XTypeGroup(label: '图片', extensions: [ext]),
+      XTypeGroup(label: tr.image, extensions: [ext]),
     ],
   );
   if (path == null) return;
   try {
     await File(path).writeAsBytes(bytes, flush: true);
     await savedFile(path);
-    if (context.mounted) showMessage(context, '已保存：$path');
+    if (context.mounted) showMessage(context, tr.savedFile(path));
   } on FileSystemException catch (e) {
-    if (context.mounted) showMessage(context, '保存失败：${e.message}');
+    if (context.mounted) showMessage(context, tr.saveFailed(e.message));
   }
 }
 
@@ -259,9 +269,9 @@ Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateContr
 Future<void> copyImage(BuildContext context, HistoryEntry entry) async {
   try {
     await Pasteboard.writeImage(await entry.readBytes());
-    if (context.mounted) showMessage(context, '已复制图片');
+    if (context.mounted) showMessage(context, tr.imageCopied);
   } on Exception catch (e) {
-    if (context.mounted) showMessage(context, '复制失败：$e');
+    if (context.mounted) showMessage(context, tr.copyFailed(e));
   }
 }
 
@@ -282,19 +292,21 @@ class _UseDialog extends StatelessWidget {
     );
     return AlertDialog(
       scrollable: true,
-      title: Text('这 $count 张图要怎么用？'),
+      title: Text(context.l10n.useImages(count)),
       contentPadding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
       content: SizedBox(
         width: 360,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            option(_Use.vibe, Icons.blur_on, 'Vibe 迁移'),
-            option(_Use.precise, Icons.person_search_outlined, '精准参考'),
+            option(_Use.vibe, Icons.blur_on, context.l10n.vibeTransfer),
+            option(_Use.precise, Icons.person_search_outlined, context.l10n.preciseReference),
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消'))],
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(context.l10n.cancel)),
+      ],
     );
   }
 }
@@ -388,7 +400,7 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
     Widget tip(Widget child, String message) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        child,
+        Flexible(child: child),
         const SizedBox(width: 4),
         Tooltip(
           message: message,
@@ -409,13 +421,17 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      '这张图要怎么用？',
+                      context.l10n.useImage,
                       style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
                     ),
                   ),
-                  FlatIconButton(icon: Icons.close, tooltip: '关闭', onPressed: () => _close()),
+                  FlatIconButton(
+                    icon: Icons.close,
+                    tooltip: context.l10n.close,
+                    onPressed: () => _close(),
+                  ),
                 ],
               ),
               Container(
@@ -436,35 +452,39 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                 spacing: 10,
                 runSpacing: 8,
                 children: [
-                  button(Icons.photo_outlined, '图生图', () async {
+                  button(Icons.photo_outlined, context.l10n.imageToImage, () async {
                     final onReady = widget.onBaseReady;
                     final saved = await c.setBaseImage(widget.image);
                     if (saved) onReady?.call();
                     return saved;
                   }),
-                  button(Icons.blur_on, 'Vibe 迁移', () => c.addVibeImage(widget.image)),
+                  button(
+                    Icons.blur_on,
+                    context.l10n.vibeTransfer,
+                    () => c.addVibeImage(widget.image),
+                  ),
                   button(
                     Icons.person_search_outlined,
-                    '精准参考',
+                    context.l10n.preciseReference,
                     () => c.addPreciseImage(widget.image, filename: widget.filename),
                   ),
                 ],
               ),
               if (data != null) ...[
                 const SizedBox(height: 20),
-                const Text(
-                  '这张图带着生成参数！',
+                Text(
+                  context.l10n.hasGenerationData,
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
-                const Text(
-                  '要不要改成导入参数？',
+                Text(
+                  context.l10n.importInstead,
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
                 if (data.notReproducible != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      '这张图用了${data.notReproducible}，单靠参数复现不出来',
+                      context.l10n.cannotReproduce(data.notReproducible!),
                       style: const TextStyle(fontSize: 13, color: Palette.warning),
                     ),
                   ),
@@ -480,22 +500,22 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          check('提示词', _o.prompt, (v) => _o.prompt = v),
-                          check('负面提示词', _o.uc, (v) => _o.uc = v),
-                          check('角色', _o.characters, (v) => _o.characters = v),
+                          check(context.l10n.prompt, _o.prompt, (v) => _o.prompt = v),
+                          check(context.l10n.negativePrompt, _o.uc, (v) => _o.uc = v),
+                          check(context.l10n.character, _o.characters, (v) => _o.characters = v),
                           indented(
                             check(
-                              '追加',
+                              context.l10n.append,
                               _o.appendCharacters,
                               (v) => _o.appendCharacters = v,
                               enabled: _o.characters,
                             ),
                           ),
                           if (data.vibes.isNotEmpty) ...[
-                            check('Vibe 迁移', _o.vibes, (v) => _o.vibes = v),
+                            check(context.l10n.vibeTransfer, _o.vibes, (v) => _o.vibes = v),
                             indented(
                               check(
-                                '追加',
+                                context.l10n.append,
                                 _o.appendVibes,
                                 (v) => _o.appendVibes = v,
                                 enabled: _o.vibes,
@@ -503,39 +523,48 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                             ),
                           ],
                           if (data.deprecated)
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.only(top: 4),
                               child: Text(
-                                '这张图是已经下架的老模型画的，不能导入设置',
+                                context.l10n.retiredModel,
                                 style: TextStyle(fontSize: 13, color: Palette.warning),
                               ),
                             )
                           else ...[
-                            check('设置', _o.settings, (v) => _o.settings = v),
-                            check('种子', _o.seed, (v) => _o.seed = v),
+                            check(context.l10n.settings, _o.settings, (v) => _o.settings = v),
+                            check(context.l10n.seed, _o.seed, (v) => _o.seed = v),
                           ],
                         ],
                       ),
                     ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: compact
-                          ? CrossAxisAlignment.start
-                          : CrossAxisAlignment.center,
-                      children: [
-                        if (!compact) FilledButton(onPressed: _import, child: const Text('导入参数')),
-                        if (!compact) const SizedBox(height: 20),
-                        tip(check('清理导入', _o.clean, (v) => _o.clean = v), '去掉 [] / {}，逗号后补空格'),
-                        if (data.hasActualPrompts)
+                    group(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: compact
+                            ? CrossAxisAlignment.start
+                            : CrossAxisAlignment.center,
+                        children: [
+                          if (!compact)
+                            FilledButton(
+                              onPressed: _import,
+                              child: Text(context.l10n.importParameters),
+                            ),
+                          if (!compact) const SizedBox(height: 20),
                           tip(
-                            check('实际抽到的', _o.actual, (v) => _o.actual = v),
-                            '提示词里有随机段时，导入实际抽到的内容',
+                            check(context.l10n.cleanImport, _o.clean, (v) => _o.clean = v),
+                            context.l10n.cleanImportHint,
                           ),
-                      ],
+                          if (data.hasActualPrompts)
+                            tip(
+                              check(context.l10n.actualPrompts, _o.actual, (v) => _o.actual = v),
+                              context.l10n.actualPromptsHint,
+                            ),
+                        ],
+                      ),
                     ),
                     if (compact) ...[
                       const SizedBox(height: 12),
-                      FilledButton(onPressed: _import, child: const Text('导入参数')),
+                      FilledButton(onPressed: _import, child: Text(context.l10n.importParameters)),
                     ],
                   ],
                 ),

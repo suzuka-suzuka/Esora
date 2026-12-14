@@ -14,6 +14,7 @@ import '../../core/image_ops.dart';
 import '../../core/image_store.dart';
 import '../../core/png_metadata.dart';
 import '../../core/save_location.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'import_flow.dart';
 import 'widgets.dart';
@@ -115,7 +116,7 @@ class _EnabledSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: value ? '关掉这张（不发送）' : '打开这张',
+      message: value ? context.l10n.disableReference : context.l10n.enableReference,
       child: SizedBox(
         height: 28,
         child: FittedBox(
@@ -173,9 +174,9 @@ Future<void> _saveFile(
   try {
     await File(path).writeAsBytes(bytes, flush: true);
     await savedFile(path);
-    if (context.mounted) showMessage(context, '已保存：$path');
+    if (context.mounted) showMessage(context, tr.savedFile(path));
   } on FileSystemException catch (e) {
-    if (context.mounted) showMessage(context, '保存失败：${e.message}');
+    if (context.mounted) showMessage(context, tr.saveFailed(e.message));
   }
 }
 
@@ -190,8 +191,8 @@ class VibeCard extends StatelessWidget {
   Future<void> _exportBundle(BuildContext context) async {
     final text = await controller.exportVibeBundle();
     if (!context.mounted) return;
-    if (text == null) return showMessage(context, 'Vibe 文件导出失败');
-    await _saveFile(context, _utf8(text), '${_today()}.naiv4vibebundle', 'Vibe 合集', [
+    if (text == null) return showMessage(context, tr.vibeExportFailed);
+    await _saveFile(context, _utf8(text), '${_today()}.naiv4vibebundle', tr.vibeBundle, [
       'naiv4vibebundle',
     ]);
   }
@@ -202,7 +203,7 @@ class VibeCard extends StatelessWidget {
     if (file == null || !context.mounted) return;
     final text = await controller.exportVibeBundle();
     if (!context.mounted) return;
-    if (text == null) return showMessage(context, 'Vibe 文件导出失败');
+    if (text == null) return showMessage(context, tr.vibeExportFailed);
     try {
       var bytes = await file.readAsBytes();
       if (imageExtension(bytes) != 'png') bytes = await toPng(bytes);
@@ -210,9 +211,9 @@ class VibeCard extends StatelessWidget {
       final dot = file.name.indexOf('.');
       final stem = dot <= 0 ? _today() : file.name.substring(0, dot);
       if (!context.mounted) return;
-      await _saveFile(context, png, '$stem.naiv4vibebundle.png', 'PNG 图片', ['png']);
+      await _saveFile(context, png, '$stem.naiv4vibebundle.png', tr.pngImage, ['png']);
     } on Exception catch (e) {
-      if (context.mounted) showMessage(context, '嵌入失败：$e');
+      if (context.mounted) showMessage(context, tr.embedFailed(e));
     }
   }
 
@@ -231,8 +232,8 @@ class VibeCard extends StatelessWidget {
         children: [
           CardHeader(
             icon: Icons.blur_on,
-            title: 'Vibe 迁移',
-            subtitle: vibes.isEmpty ? '借用图片的画风和氛围' : null,
+            title: context.l10n.vibeTransfer,
+            subtitle: vibes.isEmpty ? context.l10n.vibeHint : null,
             count: vibes.isEmpty
                 ? null
                 : _Count(enabled: enabled, total: vibes.length, max: maxVibes),
@@ -243,43 +244,45 @@ class VibeCard extends StatelessWidget {
                     MenuItemButton(
                       leadingIcon: const Icon(Icons.download, size: 16),
                       onPressed: canExport ? () => _exportBundle(context) : null,
-                      child: const Text('导出合集'),
+                      child: Text(context.l10n.exportBundle),
                     ),
                     Tooltip(
-                      message: '把 Vibe 文件嵌进选中的一张图里',
+                      message: context.l10n.embedVibeHint,
                       waitDuration: Duration(milliseconds: canExport ? 0 : 500),
                       child: MenuItemButton(
                         leadingIcon: const Icon(Icons.image_outlined, size: 16),
                         onPressed: canExport ? () => _embedIntoImage(context) : null,
-                        child: const Text('嵌入图片'),
+                        child: Text(context.l10n.embedInImage),
                       ),
                     ),
                     Tooltip(
-                      message: '只导出编码，不带原图：别的模型或别的信息提取值用不了，也没法重新编码',
+                      message: context.l10n.encodingOnlyHint,
                       waitDuration: const Duration(milliseconds: 500),
                       child: CheckboxMenuButton(
                         value: c.exportVibesAsEncodings,
                         closeOnActivate: false,
                         onChanged: (v) => c.setExportVibesAsEncodings(v ?? false),
-                        child: const Text('导出为编码'),
+                        child: Text(context.l10n.encodingOnly),
                       ),
                     ),
                   ],
                   builder: (context, menu, _) => FlatIconButton(
                     icon: Icons.more_vert,
-                    tooltip: canExport ? '导出' : '所有打开的 Vibe 都编码过才能导出合集',
+                    tooltip: canExport ? context.l10n.exportFile : context.l10n.encodeBeforeExport,
                     onPressed: () => menu.isOpen ? menu.close() : menu.open(),
                   ),
                 ),
               if (Platform.isAndroid)
                 FlatIconButton(
                   icon: Icons.folder_open_outlined,
-                  tooltip: '导入 Vibe 文件或合集',
+                  tooltip: context.l10n.importVibe,
                   onPressed: c.busy ? null : () => pickVibes(context, c, fromFiles: true),
                 ),
               SquareButton(
                 icon: Icons.add,
-                tooltip: Platform.isAndroid ? '从手机相册添加图片' : '添加图片或 Vibe 文件',
+                tooltip: Platform.isAndroid
+                    ? context.l10n.addFromPhotos
+                    : context.l10n.addImageOrVibe,
                 onPressed: c.busy ? null : () => pickVibes(context, c),
               ),
             ],
@@ -292,10 +295,10 @@ class VibeCard extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Tooltip(
-                  message: '用了几张参考图时，按比例缩小各张的参考强度，免得加起来超过推荐值',
+                  message: context.l10n.normalizeHint,
                   waitDuration: const Duration(milliseconds: 500),
                   child: CheckRow(
-                    label: '标准化参考强度',
+                    label: context.l10n.normalizeStrength,
                     value: c.params.normalizeReferenceStrength,
                     onChanged: c.busy
                         ? null
@@ -308,8 +311,7 @@ class VibeCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '第 4 张以后每张 Vibe 每张图加收 2 点'
-                  '（现在共 ${max(0, enabled - 4) * 2 * c.params.nSamples} 点）',
+                  context.l10n.extraVibeCost(max(0, enabled - 4) * 2 * c.params.nSamples),
                   style: const TextStyle(fontSize: 13, color: Palette.muted),
                 ),
               ),
@@ -331,9 +333,9 @@ class _VibeTile extends StatelessWidget {
   Future<void> _export(BuildContext context) async {
     final text = await controller.exportVibe(vibe);
     if (!context.mounted) return;
-    if (text == null) return showMessage(context, 'Vibe 文件导出失败');
+    if (text == null) return showMessage(context, tr.vibeExportFailed);
     final name = vibe.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    await _saveFile(context, _utf8(text), '$name.naiv4vibe', 'Vibe 文件', ['naiv4vibe']);
+    await _saveFile(context, _utf8(text), '$name.naiv4vibe', tr.vibeFile, ['naiv4vibe']);
   }
 
   @override
@@ -373,12 +375,12 @@ class _VibeTile extends StatelessWidget {
                 FlatIconButton(
                   icon: Icons.download,
                   iconSize: 16,
-                  tooltip: '下载 Vibe 文件',
+                  tooltip: context.l10n.downloadVibe,
                   onPressed: () => _export(context),
                 )
               else if (v.image != null)
                 Tooltip(
-                  message: '现在就编码（不用等生成）',
+                  message: context.l10n.encodeNow,
                   child: OutlinedButton(
                     onPressed: encoding || busy ? null : () => c.encodeVibeNow(v),
                     style: OutlinedButton.styleFrom(
@@ -390,7 +392,7 @@ class _VibeTile extends StatelessWidget {
                             dimension: 12,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Text('2 点', style: TextStyle(fontSize: 13)),
+                        : Text(context.l10n.twoAnlas, style: TextStyle(fontSize: 13)),
                   ),
                 ),
             ],
@@ -398,7 +400,7 @@ class _VibeTile extends StatelessWidget {
             FlatIconButton(
               icon: Icons.close,
               iconSize: 14,
-              tooltip: '移除',
+              tooltip: context.l10n.remove,
               onPressed: busy ? null : () => c.removeVibe(v),
             ),
             _EnabledSwitch(
@@ -415,7 +417,7 @@ class _VibeTile extends StatelessWidget {
         const SizedBox(height: 10),
         if (v.image != null || !model.encodesVibes)
           NumberSlider(
-            label: '信息提取',
+            label: context.l10n.informationExtracted,
             value: v.informationExtracted,
             min: 0.01,
             max: 1,
@@ -430,7 +432,10 @@ class _VibeTile extends StatelessWidget {
         else
           Row(
             children: [
-              const Text('信息提取', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              Text(
+                context.l10n.informationExtracted,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
               const Spacer(),
               if (available.isEmpty)
                 const Text('—', style: TextStyle(color: Palette.muted))
@@ -451,7 +456,7 @@ class _VibeTile extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         NumberSlider(
-          label: '参考强度',
+          label: context.l10n.referenceStrength,
           value: v.strength,
           min: 0.01,
           max: 1,
@@ -465,13 +470,16 @@ class _VibeTile extends StatelessWidget {
                 },
         ),
         if (!v.worksFor(wire))
-          const _Notice('这张 Vibe 是给别的模型用的，生成时会跳过')
+          _Notice(context.l10n.vibeOtherModel)
         else if (v.image == null && !model.encodesVibes)
-          _Notice('这张只有编码，${model.label} 要用原图，生成时会跳过'),
+          _Notice(context.l10n.vibeWillSkip(model.label)),
         if (model.encodesVibes && v.image != null && !encoded)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 8),
-            child: Text('需要编码，下次生成时会花 2 点', style: TextStyle(fontSize: 13, color: Palette.muted)),
+            child: Text(
+              context.l10n.vibeWillCost,
+              style: TextStyle(fontSize: 13, color: Palette.muted),
+            ),
           ),
       ],
     );
@@ -553,38 +561,40 @@ class PreciseCard extends StatelessWidget {
         children: [
           CardHeader(
             icon: Icons.person_search_outlined,
-            title: '精准参考',
-            subtitle: refs.isEmpty ? '照着参考图画角色或画风' : null,
+            title: context.l10n.preciseReference,
+            subtitle: refs.isEmpty ? context.l10n.preciseHint : null,
             actions: [
               if (refs.isNotEmpty)
                 FlatIconButton(
                   icon: Icons.download,
-                  tooltip: '全部打包下载（zip）',
+                  tooltip: context.l10n.downloadReferenceZip,
                   onPressed: () => _saveFile(
                     context,
                     c.exportPreciseZip(),
                     'reference_images.zip',
-                    '压缩包',
+                    context.l10n.archive,
                     ['zip'],
                   ),
                 ),
               if (Platform.isAndroid)
                 FlatIconButton(
                   icon: Icons.folder_open_outlined,
-                  tooltip: '导入精准参考 ZIP 包',
+                  tooltip: context.l10n.importReferenceZip,
                   onPressed: c.busy ? null : () => pickPrecise(context, c, fromFiles: true),
                 ),
               SquareButton(
                 icon: Icons.add,
-                tooltip: Platform.isAndroid ? '从手机相册添加参考图' : '添加参考图（也可以选打包下载的 zip）',
+                tooltip: Platform.isAndroid
+                    ? context.l10n.addReferenceFromPhotos
+                    : context.l10n.addReference,
                 onPressed: c.busy ? null : () => pickPrecise(context, c),
               ),
             ],
           ),
           if (!model.isV5 && refs.any((r) => r.type == ReferenceType.costume))
-            const _Notice('这个模型不能用服装参考，会跳过'),
+            _Notice(context.l10n.clothingUnsupported),
           if (c.action == GenerateAction.infill && model.hasPreciseInInpaint && styleStrength > 0.8)
-            const _Notice('局部重绘时风格参考的强度太高，可能会变形'),
+            _Notice(context.l10n.inpaintStyleWarning),
           if (notice != null) _Notice(notice),
           for (final r in refs) _PreciseTile(key: ObjectKey(r), controller: c, reference: r),
         ],
@@ -616,7 +626,7 @@ class _PreciseTile extends StatelessWidget {
       children: [
         CardHeader(
           leading: _Thumb(r.image),
-          title: '类型',
+          title: context.l10n.type,
           actions: [
             NaiDropdown<ReferenceType>(
               value: r.type,
@@ -633,7 +643,7 @@ class _PreciseTile extends StatelessWidget {
             FlatIconButton(
               icon: Icons.close,
               iconSize: 14,
-              tooltip: '移除',
+              tooltip: context.l10n.remove,
               onPressed: busy ? null : () => c.removePrecise(r),
             ),
             _EnabledSwitch(
@@ -649,7 +659,7 @@ class _PreciseTile extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         NumberSlider(
-          label: '强度',
+          label: context.l10n.strength,
           value: r.strength,
           min: 0,
           max: maxStrength,
@@ -665,7 +675,7 @@ class _PreciseTile extends StatelessWidget {
         if (!v5) ...[
           const SizedBox(height: 12),
           NumberSlider(
-            label: '保真度',
+            label: context.l10n.fidelity,
             value: r.fidelity,
             min: 0,
             max: 1,
@@ -684,7 +694,7 @@ class _PreciseTile extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: CheckRow(
-              label: '保留原服装',
+              label: context.l10n.keepClothing,
               value: r.sameOutfit,
               onChanged: busy
                   ? null

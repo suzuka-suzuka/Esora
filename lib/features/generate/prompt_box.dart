@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/generation.dart';
 import '../../app/palette.dart';
 import '../../core/token_counter.dart';
+import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'prompt_chunks_dialog.dart';
 import 'prompt_field.dart';
@@ -73,10 +74,10 @@ class _PromptBoxState extends State<PromptBox> {
     final c = widget.controller;
     final hasNegative = !_p.isMedium;
     final detached = c.settings.negativeDetached && !widget.disableUcDetach;
-    final title = _p.characters.isEmpty ? '提示词' : '基础提示词';
+    final title = _p.characters.isEmpty ? context.l10n.prompt : context.l10n.basePrompt;
     final chunks = FlatIconButton(
       icon: Icons.crop_free,
-      tooltip: '提示词片段',
+      tooltip: context.l10n.promptChunks,
       size: 30,
       onPressed: () => showPromptChunksDialog(context, c),
     );
@@ -89,9 +90,9 @@ class _PromptBoxState extends State<PromptBox> {
         if (hasNegative) ...[
           const Divider(height: 0.8, thickness: 0.8),
           _Header(
-            title: const _Title('负面提示词'),
+            title: _Title(context.l10n.negativePrompt),
             actions: [
-              _DockIcon(tooltip: '合并负面提示词', onPressed: () => _setDetached(false)),
+              _DockIcon(tooltip: context.l10n.mergeNegative, onPressed: () => _setDetached(false)),
               const SizedBox(width: 7),
             ],
           ),
@@ -117,11 +118,14 @@ class _PromptBoxState extends State<PromptBox> {
               if (hasNegative) ...[
                 const SizedBox(width: 8),
                 _Tab(
-                  '负面提示词',
+                  context.l10n.negativePrompt,
                   selected: negativeOpen,
                   onTap: () => setState(() => _negativeTab = true),
                   trailing: negativeOpen && !widget.disableUcDetach
-                      ? _DockIcon(tooltip: '拆开负面提示词', onPressed: () => _setDetached(true))
+                      ? _DockIcon(
+                          tooltip: context.l10n.detachNegative,
+                          onPressed: () => _setDetached(true),
+                        )
                       : null,
                 ),
               ],
@@ -172,21 +176,20 @@ class _PromptBoxState extends State<PromptBox> {
       footer: [
         if (p.model.hasTransparentBackground)
           SmallChip(
-            label: '透明背景',
+            label: tr.transparentBackground,
             leading: p.transparentBackground ? Icons.check : Icons.close,
             active: p.transparentBackground,
             onTap: () => c.update((p) => p.transparentBackground = !p.transparentBackground),
           ),
-        const Spacer(),
         ChipDropdown<QualityPreset>(
-          label: '质量词',
+          label: tr.qualityTags,
           value: p.effectiveQuality,
           items: qualities,
           itemLabel: (q) => p.model.hasLightQuality
               ? q.label
               : q == QualityPreset.none
-              ? '关闭'
-              : '开启',
+              ? tr.offOption
+              : tr.enabled,
           tooltip: qualityTagsFor(p.model, p.effectiveQuality),
           onSelected: (q) => c.update((p) => p.quality = q),
         ),
@@ -212,9 +215,8 @@ class _PromptBoxState extends State<PromptBox> {
         onChanged: _onNegative,
       ),
       footer: [
-        const Spacer(),
         ChipDropdown<UcPreset>(
-          label: '负面预设',
+          label: tr.negativePreset,
           value: p.effectiveUcPreset,
           items: ucPresetsFor(p.model),
           itemLabel: (u) => u.label,
@@ -258,7 +260,12 @@ class _Body extends StatelessWidget {
         children: [
           if (fill) Expanded(child: field) else field,
           const SizedBox(height: 6),
-          Row(children: footer),
+          Wrap(
+            alignment: footer.length > 1 ? WrapAlignment.spaceBetween : WrapAlignment.end,
+            spacing: 4,
+            runSpacing: 4,
+            children: footer,
+          ),
           const SizedBox(height: 10),
           ListenableBuilder(
             listenable: Listenable.merge([text, controller.tokenTick, TokenCounter.instance]),
@@ -283,7 +290,18 @@ class _Header extends StatelessWidget {
       height: 44,
       child: Padding(
         padding: const EdgeInsets.only(left: 13, right: 6),
-        child: Row(children: [title, const Spacer(), ...actions]),
+        child: Row(
+          children: [
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: title,
+              ),
+            ),
+            ...actions,
+          ],
+        ),
       ),
     );
   }

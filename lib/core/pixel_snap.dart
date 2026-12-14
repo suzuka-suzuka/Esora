@@ -5,6 +5,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../l10n/language.dart';
+
 /// 减色方式：关、自动（按色差合并到够少为止）、指定颜色数。
 enum PixelSnapPalette { off, auto, custom }
 
@@ -47,10 +49,17 @@ class PixelSnapResult {
   final int? paletteSize;
 }
 
-class PixelSnapException implements Exception {
-  PixelSnapException(this.message);
+/// 工作 isolate 只传回失败原因，由显示错误的 isolate 选择语言。
+enum PixelSnapException implements Exception {
+  transparent,
+  tooSmall,
+  noGrid;
 
-  final String message;
+  String get message => switch (this) {
+    transparent => tr.fullyTransparent,
+    tooSmall => tr.imageTooSmall,
+    noGrid => tr.pixelGridNotFound,
+  };
 
   @override
   String toString() => message;
@@ -76,7 +85,7 @@ PixelSnapResult pixelSnap(Uint8List rgba, int width, int height, PixelSnapOption
       rgb[i * 3 + 2] = rgba[i * 4 + 2].toDouble();
     }
   }
-  if (blank) throw PixelSnapException('这张图是全透明的');
+  if (blank) throw PixelSnapException.transparent;
   if (!hasAlpha) alpha = null;
   if (w * h > pixelSnapMaxPixels) {
     final s = math.sqrt(pixelSnapMaxPixels / (w * h));
@@ -897,7 +906,7 @@ PixelSnapResult _snap(
   required double? maxDetail,
   Uint8List? alpha,
 }) {
-  if (width < 2 || height < 2) throw PixelSnapException('图片太小了');
+  if (width < 2 || height < 2) throw PixelSnapException.tooSmall;
   final colProfile = Float64List(width - 1), rowProfile = Float64List(height - 1);
   for (var y = 0; y < height; y++) {
     final base = y * width * 3;
@@ -940,7 +949,7 @@ PixelSnapResult _snap(
   final engine = _Engine(sat, w1);
   final candidates = _pitchCandidates([colProfile, rowProfile]);
   if (candidates.isEmpty) {
-    throw PixelSnapException('没找到像素网格，这张图看起来不像放大过的像素画');
+    throw PixelSnapException.noGrid;
   }
   final best = _selectPitch(engine, width, height, candidates);
   final grid = _refine(

@@ -9,11 +9,13 @@ import '../core/vibe_cache.dart';
 import '../core/vibe_store.dart';
 import '../features/gallery/gallery_index.dart';
 import '../features/generate/history_store.dart';
+import '../l10n/generated/app_localizations.dart';
+import '../l10n/language.dart';
 import 'palette.dart';
 import 'shell.dart';
 import 'window_frame.dart';
 
-class EsoraApp extends StatelessWidget {
+class EsoraApp extends StatefulWidget {
   const EsoraApp({
     super.key,
     required this.settings,
@@ -34,14 +36,55 @@ class EsoraApp extends StatelessWidget {
   final GalleryStore? galleryStore;
 
   @override
+  State<EsoraApp> createState() => _EsoraAppState();
+}
+
+class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
+  late AppLanguage _language;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _resolveLanguage();
+  }
+
+  @override
+  void didUpdateWidget(EsoraApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _resolveLanguage();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (widget.settings.language == AppLanguage.system) setState(_resolveLanguage);
+  }
+
+  void _resolveLanguage() {
+    _language = widget.settings.language.resolve(
+      WidgetsBinding.instance.platformDispatcher.locales,
+    );
+    setAppLocale(_language.locale!);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Esora',
       debugShowCheckedModeBanner: false,
-      locale: const Locale('zh', 'CN'),
-      supportedLocales: const [Locale('zh', 'CN')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: buildTheme(),
+      locale: _language.locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      theme: buildTheme(_language),
       shortcuts: appShortcuts,
       // 手机上让开状态栏、刘海和底部手势条（桌面上这些都是 0）；状态栏图标用浅色。
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -71,13 +114,14 @@ class EsoraApp extends StatelessWidget {
         ),
       ),
       home: AppShell(
-        settings: settings,
-        settingsStore: settingsStore,
-        imageStore: imageStore,
-        vibeCache: vibeCache,
-        vibeStore: vibeStore,
-        historyStore: historyStore,
-        galleryStore: galleryStore,
+        settings: widget.settings,
+        settingsStore: widget.settingsStore,
+        imageStore: widget.imageStore,
+        vibeCache: widget.vibeCache,
+        vibeStore: widget.vibeStore,
+        historyStore: widget.historyStore,
+        galleryStore: widget.galleryStore,
+        onLanguageChanged: () => setState(_resolveLanguage),
       ),
     );
   }
@@ -93,7 +137,7 @@ final appShortcuts = <ShortcutActivator, Intent>{
 };
 
 /// 深色主题，配色照官网：深蓝底、浅金色强调。
-ThemeData buildTheme() {
+ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
   final scheme =
       ColorScheme.fromSeed(
         seedColor: const Color(0xFF5B67B0),
@@ -121,13 +165,31 @@ ThemeData buildTheme() {
     borderRadius: radius4,
     borderSide: BorderSide(color: Palette.border),
   );
-  // 指定雅黑，免得中文落到日文字形上。按钮、提示框这些自带字体样式的地方也要单独给。
-  final font = Platform.isWindows ? 'Microsoft YaHei UI' : null;
+  // Windows 上为中日文选用对应的系统字体，避免同一个汉字用错字形。
+  final font = !Platform.isWindows
+      ? null
+      : switch (language) {
+          AppLanguage.traditional => 'Microsoft JhengHei UI',
+          AppLanguage.japanese => 'Yu Gothic UI',
+          AppLanguage.english => 'Segoe UI',
+          _ => 'Microsoft YaHei UI',
+        };
+  // 英文界面也会出现中日文的语言名、用户提示词和文件名。
+  final fallbacks = Platform.isWindows
+      ? const [
+          'Microsoft YaHei UI',
+          'Microsoft JhengHei UI',
+          'Yu Gothic UI',
+          'Meiryo',
+          'Segoe UI Emoji',
+        ]
+      : null;
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: Palette.background,
     canvasColor: Palette.background,
     fontFamily: font,
+    fontFamilyFallback: fallbacks,
     visualDensity: VisualDensity.compact,
     appBarTheme: const AppBarTheme(
       backgroundColor: Palette.panel,
@@ -145,16 +207,30 @@ ThemeData buildTheme() {
     popupMenuTheme: PopupMenuThemeData(
       color: Palette.raised,
       shape: const RoundedRectangleBorder(borderRadius: radius4),
-      textStyle: TextStyle(color: Palette.text, fontSize: 14, fontFamily: font),
+      textStyle: TextStyle(
+        color: Palette.text,
+        fontSize: 14,
+        fontFamily: font,
+        fontFamilyFallback: fallbacks,
+      ),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: const BoxDecoration(color: Palette.raised, borderRadius: radius4),
-      textStyle: TextStyle(color: Palette.text, fontSize: 12, fontFamily: font),
+      textStyle: TextStyle(
+        color: Palette.text,
+        fontSize: 12,
+        fontFamily: font,
+        fontFamilyFallback: fallbacks,
+      ),
       waitDuration: const Duration(milliseconds: 400),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: Palette.raised,
-      contentTextStyle: TextStyle(color: Palette.text, fontFamily: font),
+      contentTextStyle: TextStyle(
+        color: Palette.text,
+        fontFamily: font,
+        fontFamilyFallback: fallbacks,
+      ),
       behavior: SnackBarBehavior.floating,
       width: 420,
     ),
@@ -204,7 +280,11 @@ ThemeData buildTheme() {
         backgroundColor: Palette.accent,
         foregroundColor: Palette.background,
         disabledBackgroundColor: Palette.raised,
-        textStyle: TextStyle(fontWeight: FontWeight.w700, fontFamily: font),
+        textStyle: TextStyle(
+          fontWeight: FontWeight.w700,
+          fontFamily: font,
+          fontFamilyFallback: fallbacks,
+        ),
         shape: const RoundedRectangleBorder(borderRadius: radius4),
       ),
     ),

@@ -1,13 +1,15 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../l10n/language.dart';
+
 /// 最小的 MessagePack 解码，只为读 NovelAI 流式生成的事件。
 /// 支持 nil、布尔、整数、浮点、字符串、二进制、数组和字典；扩展类型跳过并返回 null。
 Object? decodeMsgpack(Uint8List bytes) {
   try {
     return _Reader(bytes).read();
   } on RangeError {
-    throw const FormatException('MessagePack 数据不完整');
+    throw FormatException(tr.incompleteMessagePack);
   }
 }
 
@@ -33,7 +35,7 @@ class _Reader {
   }
 
   Uint8List _take(int n) {
-    if (offset + n > bytes.length) throw const FormatException('MessagePack 数据不完整');
+    if (offset + n > bytes.length) throw FormatException(tr.incompleteMessagePack);
     final out = Uint8List.sublistView(bytes, offset, offset + n);
     offset += n;
     return out;
@@ -143,7 +145,7 @@ class _Reader {
       case 0xdf:
         return _map(_u32());
     }
-    throw FormatException('不认识的 MessagePack 类型 0x${b.toRadixString(16)}');
+    throw FormatException(tr.unknownMessagePackType(b.toRadixString(16)));
   }
 }
 
@@ -163,7 +165,7 @@ class FrameSplitter {
     while (data.length - offset >= 4) {
       final length = ByteData.sublistView(data, offset, offset + 4).getUint32(0);
       if (length == 0 || length > 64 * 1024 * 1024) {
-        throw const FormatException('流式数据的帧长度不对');
+        throw FormatException(tr.invalidStreamFrame);
       }
       if (data.length - offset - 4 < length) break;
       frames.add(Uint8List.fromList(Uint8List.sublistView(data, offset + 4, offset + 4 + length)));

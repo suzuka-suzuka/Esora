@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/language.dart';
+
 /// 测试里切成手机（true）或电脑（false）；null 时看真实平台。
 @visibleForTesting
 bool? debugTouchOnly;
@@ -12,4 +14,5 @@ bool? debugTouchOnly;
 bool get touchOnly => debugTouchOnly ?? (Platform.isAndroid || Platform.isIOS);
 
 /// 按钮提示带上快捷键，比如「撤销（Ctrl+Z）」；手机上只留「撤销」。
-String withShortcut(String text, String shortcut) => touchOnly ? text : '$text（$shortcut）';
+String withShortcut(String text, String shortcut) =>
+    touchOnly ? text : tr.withShortcut(text, shortcut);

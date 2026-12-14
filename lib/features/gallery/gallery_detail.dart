@@ -7,6 +7,7 @@ import '../../app/palette.dart';
 import '../../app/phone_layout.dart';
 import '../../core/image_store.dart';
 import '../../core/local_image.dart';
+import '../../l10n/language.dart';
 import '../generate/generate_controller.dart';
 import '../generate/import_flow.dart';
 import '../generate/widgets.dart';
@@ -87,7 +88,7 @@ class _ItemDetail extends StatelessWidget {
     try {
       return await File(item.path).readAsBytes();
     } on FileSystemException catch (e) {
-      if (context.mounted) showMessage(context, '读不了这张图：${e.message}');
+      if (context.mounted) showMessage(context, tr.readImageFailed(e.message));
       return null;
     }
   }
@@ -122,8 +123,8 @@ class _ItemDetail extends StatelessWidget {
     final favorite = gallery.isFavorite(item);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final settings = [
-      if (item.steps != null) '${item.steps} 步',
-      if (item.scale != null) '引导 ${_number(item.scale!)}',
+      if (item.steps case final steps?) context.l10n.stepCount(steps),
+      if (item.scale != null) context.l10n.guidanceValue(_number(item.scale!)),
       ?item.sampler,
     ].join(' · ');
     return ListView(
@@ -190,47 +191,54 @@ class _ItemDetail extends StatelessWidget {
             ),
             FlatIconButton(
               icon: favorite ? Icons.star : Icons.star_outline,
-              tooltip: favorite ? '取消收藏' : '收藏',
+              tooltip: favorite ? context.l10n.unfavorite : context.l10n.favorite,
               color: favorite ? Palette.accent : null,
               onPressed: () => toggleFavoriteIn(context, gallery, [item]),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        _Info('模型', item.model?.label ?? (item.hasParams ? '旧模型' : '—')),
-        if (item.width > 0) _Info('尺寸', '${item.width} × ${item.height}'),
+        _Info(
+          context.l10n.model,
+          item.model?.label ?? (item.hasParams ? context.l10n.legacyModel : '—'),
+        ),
+        if (item.width > 0) _Info(context.l10n.dimensions, '${item.width} × ${item.height}'),
         if (item.seed != null)
           _Info(
-            '种子',
+            context.l10n.seed,
             '${item.seed}',
             trailing: FlatIconButton(
               icon: Icons.copy,
-              tooltip: '复制种子',
+              tooltip: context.l10n.copySeed,
               size: 24,
               iconSize: 14,
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: '${item.seed}'));
-                showMessage(context, '已复制种子');
+                showMessage(context, context.l10n.seedCopied);
               },
             ),
           ),
-        if (settings.isNotEmpty) _Info('参数', settings),
-        _Info('方式', item.kindLabel),
-        _Info('时间', _time(item.time)),
-        _Info('大小', _bytes(item.size)),
-        if (item.prompt.isNotEmpty) _TextBlock('提示词', item.prompt),
-        for (final (i, c) in item.characters.indexed) _TextBlock('角色 ${i + 1}', c),
-        if (item.negative.isNotEmpty) _TextBlock('负面提示词', item.negative),
+        if (settings.isNotEmpty) _Info(context.l10n.parameters, settings),
+        _Info(context.l10n.method, item.kindLabel),
+        _Info(context.l10n.time, _time(item.time)),
+        _Info(context.l10n.fileSize, _bytes(item.size)),
+        if (item.prompt.isNotEmpty) _TextBlock(context.l10n.prompt, item.prompt),
+        for (final (i, c) in item.characters.indexed)
+          _TextBlock(context.l10n.characterNumber(i + 1), c),
+        if (item.negative.isNotEmpty) _TextBlock(context.l10n.negativePrompt, item.negative),
         const SizedBox(height: 14),
         if (item.hasParams) ...[
-          FilledButton(onPressed: () => _reuse(context), child: const Text('复用参数')),
+          FilledButton(onPressed: () => _reuse(context), child: Text(context.l10n.reuseParameters)),
           const SizedBox(height: 8),
         ],
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 6,
+          runSpacing: 6,
           children: [
-            for (final (i, (label, action)) in <(String, Future<bool> Function(Uint8List))>[
+            for (final (label, action) in <(String, Future<bool> Function(Uint8List))>[
               (
-                '用作基础图',
+                context.l10n.useAsBase,
                 (bytes) async {
                   if (!context.mounted) return false;
                   final show = _onBaseReady(context);
@@ -239,20 +247,17 @@ class _ItemDetail extends StatelessWidget {
                   return saved;
                 },
               ),
-              ('Vibe 迁移', controller.addVibeImage),
-              ('精准参考', (b) => controller.addPreciseImage(b, filename: item.name)),
-            ].indexed) ...[
-              if (i > 0) const SizedBox(width: 6),
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                  ),
-                  onPressed: () => _use(context, action),
-                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
+              (context.l10n.vibeTransfer, controller.addVibeImage),
+              (
+                context.l10n.preciseReference,
+                (b) => controller.addPreciseImage(b, filename: item.name),
               ),
-            ],
+            ])
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                onPressed: () => _use(context, action),
+                child: Text(label),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -263,19 +268,19 @@ class _ItemDetail extends StatelessWidget {
               TextButton.icon(
                 onPressed: () => shareFile(item.path),
                 icon: const Icon(Icons.share_outlined, size: 18),
-                label: const Text('分享'),
+                label: Text(context.l10n.share),
               )
             else if (canOpenFolders)
               TextButton.icon(
                 onPressed: () => revealInExplorer(item.path),
                 icon: const Icon(Icons.folder_open_outlined, size: 18),
-                label: const Text('在文件夹中显示'),
+                label: Text(context.l10n.revealInFolder),
               ),
             TextButton.icon(
               onPressed: () => deleteFromGallery(context, gallery, controller, [item]),
               style: TextButton.styleFrom(foregroundColor: Palette.danger),
               icon: const Icon(Icons.delete_outline, size: 18),
-              label: const Text('移到回收站'),
+              label: Text(context.l10n.moveToTrash),
             ),
           ],
         ),
@@ -299,26 +304,29 @@ class _MultiSelection extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       children: [
         Text(
-          '已选 ${items.length} 张',
+          context.l10n.selectedImages(items.length),
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        HintText('共 ${_bytes(items.fold(0, (a, i) => a + i.size))}', color: Palette.faint),
+        HintText(
+          context.l10n.totalSize(_bytes(items.fold(0, (a, i) => a + i.size))),
+          color: Palette.faint,
+        ),
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: () => toggleFavoriteIn(context, gallery, items),
           icon: Icon(allFavorite ? Icons.star : Icons.star_outline, size: 18),
-          label: Text(allFavorite ? '取消收藏' : '收藏'),
+          label: Text(allFavorite ? context.l10n.unfavorite : context.l10n.favorite),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () => deleteFromGallery(context, gallery, controller, items),
           style: OutlinedButton.styleFrom(foregroundColor: Palette.danger),
           icon: const Icon(Icons.delete_outline, size: 18),
-          label: const Text('移到回收站'),
+          label: Text(context.l10n.moveToTrash),
         ),
         const SizedBox(height: 8),
-        TextButton(onPressed: gallery.clearSelection, child: const Text('取消选择')),
+        TextButton(onPressed: gallery.clearSelection, child: Text(context.l10n.deselect)),
       ],
     );
   }
@@ -330,12 +338,12 @@ Future<void> toggleFavoriteIn(
   GalleryController gallery,
   List<GalleryItem> items,
 ) async {
-  final verb = items.every(gallery.isFavorite) ? '取消收藏' : '收藏';
+  final verb = items.every(gallery.isFavorite) ? tr.unfavorite : tr.favorite;
   final failed = await gallery.toggleFavorite(items);
   if (failed > 0 && context.mounted) {
     showMessage(
       context,
-      items.length == 1 ? '没能$verb，文件可能正被别的程序占用' : '有 $failed 张没能$verb，文件可能正被别的程序占用',
+      items.length == 1 ? tr.favoriteFailed(verb) : tr.favoritesFailed(failed, verb),
     );
   }
 }
@@ -352,15 +360,13 @@ Future<void> deleteFromGallery(
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('移到回收站？'),
+      title: Text(tr.trashConfirm),
       content: Text(
-        items.length == 1
-            ? '「${items.single.name}」会移到回收站，可以从回收站还原'
-            : '这 ${items.length} 张图会移到回收站，可以从回收站还原',
+        items.length == 1 ? tr.trashOne(items.single.name) : tr.trashMany(items.length),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('移到回收站')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr.cancel)),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr.moveToTrash)),
       ],
     ),
   );
@@ -373,7 +379,7 @@ Future<void> deleteFromGallery(
   ]);
   final failed = items.length - removed.length;
   if (failed > 0 && context.mounted) {
-    showMessage(context, '有 $failed 张没移走，可能正被别的程序占用');
+    showMessage(context, tr.trashFailed(failed));
   }
 }
 
@@ -390,11 +396,14 @@ class _Info extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
-          SizedBox(
-            width: 52,
+          Expanded(
             child: Text(label, style: const TextStyle(fontSize: 13, color: Palette.faint)),
           ),
-          Expanded(child: SelectableText(value, maxLines: 1, style: const TextStyle(fontSize: 13))),
+          const SizedBox(width: 6),
+          Expanded(
+            flex: 2,
+            child: SelectableText(value, maxLines: 1, style: const TextStyle(fontSize: 13)),
+          ),
           ?trailing,
         ],
       ),
@@ -422,12 +431,12 @@ class _TextBlock extends StatelessWidget {
               ),
               FlatIconButton(
                 icon: Icons.copy,
-                tooltip: '复制',
+                tooltip: context.l10n.copy,
                 size: 24,
                 iconSize: 14,
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: text));
-                  showMessage(context, '已复制$title');
+                  showMessage(context, context.l10n.copiedField(title));
                 },
               ),
             ],

@@ -1,5 +1,5 @@
 // MMD 的 PMX 模型：读文件，再转成 VRM 1.0 的 glb 交给 flutter_vrm（卡通着色、描边、透明都用它的）。
-// 纯 Dart；贴图的解码和透明度判断在 pmx_texture.dart（要用 dart:ui）。
+// 贴图的解码和透明度判断在 pmx_texture.dart（要用 dart:ui）。
 //
 // 坐标：MMD 是左手系、模型面朝 -Z、1 单位约 8 厘米；glTF 是右手系、VRM 面朝 +Z、单位米。
 // 所以 z 取反、乘 0.08，三角形顶点顺序也要倒过来。
@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:vector_math/vector_math.dart';
 
+import '../../../l10n/language.dart';
 import 'gltf_writer.dart';
 import 'model3d_state.dart' show BonePose;
 
@@ -194,14 +195,14 @@ class _Reader {
 /// 读 PMX 2.0 / 2.1。表情、显示枠只跳过；刚体只看哪些骨骼跟物理走。
 PmxModel parsePmx(Uint8List bytes) {
   if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4D || bytes[2] != 0x58) {
-    throw const FormatException('不是 PMX 文件');
+    throw FormatException(tr.notPmx);
   }
   final r = _Reader(bytes)..pos = 4;
   try {
     r.f32(); // 版本
     final n = r.u8();
     final g = [for (var i = 0; i < n; i++) r.u8()];
-    if (g.length < 8) throw const FormatException('PMX 文件头不对');
+    if (g.length < 8) throw FormatException(tr.invalidPmxHeader);
     r.utf16 = g[0] == 0;
     final addUv = g[1], vSize = g[2], tSize = g[3], mSize = g[4], bSize = g[5];
     final morphSize = g[6], rbSize = g[7];
@@ -212,7 +213,7 @@ PmxModel parsePmx(Uint8List bytes) {
     r.text();
 
     final nv = r.i32();
-    if (nv < 0 || nv > bytes.length) throw const FormatException('PMX 顶点数不对');
+    if (nv < 0 || nv > bytes.length) throw FormatException(tr.invalidPmxVertices);
     final positions = Float32List(nv * 3), normals = Float32List(nv * 3), uvs = Float32List(nv * 2);
     final joints = Int32List(nv * 4)..fillRange(0, nv * 4, -1);
     final weights = Float32List(nv * 4);
@@ -253,13 +254,13 @@ PmxModel parsePmx(Uint8List bytes) {
           weights[o + 1] = 1 - w;
           r.skip(36);
         default:
-          throw FormatException('PMX 顶点权重类型 $type 不认识');
+          throw FormatException(tr.invalidPmxWeight(type));
       }
       r.f32(); // 描边倍率
     }
 
     final ni = r.i32();
-    if (ni < 0 || ni > bytes.length) throw const FormatException('PMX 面数不对');
+    if (ni < 0 || ni > bytes.length) throw FormatException(tr.invalidPmxFaces);
     final indices = Uint32List(ni);
     for (var i = 0; i < ni; i++) {
       indices[i] = r.vertexIndex(vSize);
@@ -378,7 +379,7 @@ PmxModel parsePmx(Uint8List bytes) {
               r.index(rbSize);
               r.skip(1 + 24);
             default:
-              throw FormatException('表情类型 $type');
+              throw FormatException(tr.morphType(type));
           }
         }
       }
@@ -419,7 +420,7 @@ PmxModel parsePmx(Uint8List bytes) {
       physicsBones: physics,
     );
   } on RangeError {
-    throw const FormatException('PMX 文件不完整');
+    throw FormatException(tr.incompletePmx);
   }
 }
 
@@ -657,7 +658,7 @@ PmxConversion buildPmxGlb(PmxModel model, List<PmxTexture?> textures) {
     final used = <int>[];
     final tris = Uint32List(m.indexCount - m.indexCount % 3);
     int local(int v) {
-      if (v >= model.vertexCount) throw const FormatException('PMX 面引用了不存在的顶点');
+      if (v >= model.vertexCount) throw FormatException(tr.missingPmxVertex);
       if (remap[v] < 0) {
         remap[v] = used.length;
         used.add(v);

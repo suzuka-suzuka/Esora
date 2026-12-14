@@ -110,7 +110,7 @@ extension DirectorActions on GenerateController {
     try {
       (w, h) = await readImageSize(bytes);
     } catch (_) {
-      _tell('读不出这张图');
+      _tell(tr.cannotReadImage);
       return false;
     }
     final dot = name.lastIndexOf('.');
@@ -188,13 +188,13 @@ extension DirectorActions on GenerateController {
     if (tool == DirectorTool.pixelSnap) return _runPixelSnap(input);
     if (!_ready()) return;
     final p = directorParams;
-    await _run('${tool.label}中', (client) async {
+    await _run(GenerationTask.director, (client) async {
       final (w, h) = augmentRequestSize(input.width, input.height);
       final Uint8List png;
       try {
         png = await fitToPng(input.bytes, w, h);
       } catch (e) {
-        throw NaiException('这张图读不出来：$e');
+        throw NaiException(tr.imageLoadError(e));
       }
       final images = await client.augmentImage(
         image: png,
@@ -212,7 +212,7 @@ extension DirectorActions on GenerateController {
           _ => null,
         },
       );
-      if (images.isEmpty) throw NaiException('服务器没有返回图片');
+      if (images.isEmpty) throw NaiException(tr.noImageReturned);
       await _addDirectorResults(images, input, tool);
     });
   }
@@ -221,16 +221,16 @@ extension DirectorActions on GenerateController {
   Future<void> upscaleDirectorInput() async {
     final input = directorInput;
     if (input == null || directorRunning || !_ready()) return;
-    if (directorUpscaleCost == null) return _fail('这张图太大了，导演工具里只能放大 1MP 以内的图');
-    await _run('放大中', (client) async {
+    if (directorUpscaleCost == null) return _fail(tr.directorUpscaleLimit);
+    await _run(GenerationTask.upscale, (client) async {
       final Uint8List png;
       try {
         png = await toPng(input.bytes);
       } catch (e) {
-        throw NaiException('这张图读不出来：$e');
+        throw NaiException(tr.imageLoadError(e));
       }
       final images = await client.upscale(png);
-      if (images.isEmpty) throw NaiException('服务器没有返回图片');
+      if (images.isEmpty) throw NaiException(tr.noImageReturned);
       await _addDirectorResults(images, input, null);
     });
   }
@@ -247,9 +247,9 @@ extension DirectorActions on GenerateController {
       params: source?.params ?? params.copy(),
       seed: source?.seed ?? 0,
       action: source?.action ?? GenerateAction.generate,
-      tool: tool?.label ?? '放大',
+      tool: tool?.id ?? 'upscale',
       sizeFromImage: true,
-      variantLabels: tool?.variantLabels,
+      variantIds: tool?.variantIds,
       toolParams:
           toolParams ?? (tool == null ? null : {'tool': tool.id, ...directorParams.toJson(tool)}),
     );
@@ -277,7 +277,7 @@ extension DirectorActions on GenerateController {
     } on PixelSnapException catch (e) {
       error = e.message;
     } catch (e) {
-      error = '像素修整失败：$e';
+      error = tr.pixelSnapFailed(e);
     } finally {
       pixelSnapping = false;
       if (!_disposed) notifyListeners();
@@ -305,14 +305,14 @@ extension DirectorActions on GenerateController {
     final json = entry.toolParams;
     final tool = DirectorTool.values.where((t) => t.id == json?['tool']).firstOrNull;
     if (json == null || tool == null) {
-      _tell('这张图不是导演工具做的，没有可以复用的设置');
+      _tell(tr.noDirectorSettings);
       return false;
     }
     directorParams.apply(tool, json);
     settings.directorTool = tool.id;
     _scheduleSave();
     notifyListeners();
-    _tell('已复用这张图的「${tool.label}」设置');
+    _tell(tr.directorSettingsReused(tool.label));
     return true;
   }
 }

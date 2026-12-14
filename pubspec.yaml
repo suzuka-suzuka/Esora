@@ -1,7 +1,7 @@
 name: esora
 description: "Esora（絵空）：NovelAI 第三方绘图客户端"
 publish_to: 'none'
-version: 0.3.1+4
+version: 0.4.0+5
 
 environment:
   sdk: ^3.14.0
@@ -15,6 +15,8 @@ dependencies:
   file_selector: ^1.1.0
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   # 画布的 3D 模型图层：flutter_scene 走 Flutter GPU 渲染（windows/runner/main.cpp 里打开），
   # flutter_vrm 读 VRM 1.0（骨骼、表情、卡通着色）。
   flutter_scene: ^0.24.6
@@ -22,6 +24,7 @@ dependencies:
   http: ^1.6.0
   # 在后台用 CPU 解码、缩小缩略图，避开 Windows Impeller 解码时的纹理缩放。
   image: ^4.13.1
+  intl: ^0.20.3
   material_ui: ^1.1.0
   pasteboard: ^0.6.2
   path_provider: ^2.1.6
@@ -33,6 +36,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  generate: true
   uses-material-design: true
   assets:
     # 本地词元计数。词表来源及许可见 licenses/README.md。

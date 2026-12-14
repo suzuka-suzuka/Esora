@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../core/png_metadata.dart';
+import '../l10n/language.dart';
 import 'generation.dart';
 
 /// 一张 Vibe 参考。可以有原图（能按任意「信息提取」重新编码），
@@ -154,11 +155,11 @@ List<VibeReference> parseVibeFile(String text) {
   try {
     data = jsonDecode(text.replaceFirst('\uFEFF', ''));
   } on FormatException {
-    throw const FormatException('Vibe 文件不是有效的 JSON');
+    throw FormatException(tr.invalidVibeJson);
   }
-  if (data is! Map) throw const FormatException('不是 NovelAI 的 Vibe 文件');
+  if (data is! Map) throw FormatException(tr.invalidVibe);
   final items = data['identifier'] == 'novelai-vibe-transfer-bundle' ? data['vibes'] : [data];
-  if (items is! List || items.isEmpty) throw const FormatException('Vibe 文件里没有参考图');
+  if (items is! List || items.isEmpty) throw FormatException(tr.vibeWithoutImages);
   return [for (final item in items) _readVibe(item)];
 }
 
@@ -187,7 +188,7 @@ VibeReference _readVibe(Object? item) {
   if (item is! Map ||
       !const ['novelai-vibe-transfer', 'naiv4vibe'].contains(item['identifier']) ||
       !const ['image', 'encoding'].contains(item['type'])) {
-    throw const FormatException('不是 NovelAI 的 Vibe 文件');
+    throw FormatException(tr.invalidVibe);
   }
   final info = item['importInfo'] is Map ? item['importInfo'] as Map : const {};
   final encodings = <String, String>{};
@@ -209,7 +210,7 @@ VibeReference _readVibe(Object? item) {
   }
   final image = item['type'] == 'image' ? _imageData(item['image']) : null;
   if (encodings.isEmpty && image == null) {
-    throw const FormatException('这个 Vibe 既没有原图也没有能用的编码');
+    throw FormatException(tr.unusableVibe);
   }
   final id = item['id'];
   final created = item['createdAt'] is String

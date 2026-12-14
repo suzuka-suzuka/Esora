@@ -1,5 +1,6 @@
 // 官网用户设置里的「自定义文件名模板」：{标记|过滤器:值} 的写法，照官网前端代码移植。
 // 例如 `{prompt|first:40|pre:-}`、`{characters|max:2|join:&}`。
+import '../l10n/language.dart';
 
 const defaultFilenameTemplate = '{prompt} s-{seed}';
 
@@ -122,7 +123,7 @@ List<_Part> _parse(String template) {
         continue;
       }
       final end = template.indexOf('}', i);
-      if (end < 0) throw FilenameTemplateError('第 ${i + 1} 个字符的「{」没有配对的「}」');
+      if (end < 0) throw FilenameTemplateError(tr.unclosedToken(i + 1));
       if (text.isNotEmpty) {
         parts.add(_Text(text));
         text = '';
@@ -141,7 +142,7 @@ List<_Part> _parse(String template) {
 _Token _parseToken(String body) {
   final pieces = body.split('|');
   final name = pieces.first.trim();
-  if (!_tokens.contains(name)) throw FilenameTemplateError('不认识的标记「{$name}」');
+  if (!_tokens.contains(name)) throw FilenameTemplateError(tr.unknownToken(name));
   final isCharacters = name == 'characters';
   var textStarted = !isCharacters;
   final filters = <({String name, String? arg})>[];
@@ -151,26 +152,26 @@ _Token _parseToken(String body) {
     final arg = colon < 0 ? null : piece.substring(colon + 1);
     final textKind = _textFilters[fname];
     final charKind = _characterFilters[fname];
-    if (textKind == null && charKind == null) throw FilenameTemplateError('不认识的过滤器「$fname」');
+    if (textKind == null && charKind == null) throw FilenameTemplateError(tr.unknownFilter(fname));
     if (textKind == null) {
-      if (!isCharacters) throw FilenameTemplateError('过滤器「$fname」只能用在 {characters} 上');
+      if (!isCharacters) throw FilenameTemplateError(tr.characterFilterOnly(fname));
       if (textStarted) {
-        throw FilenameTemplateError('过滤器「$fname」要写在 first、pre 这些文字过滤器前面');
+        throw FilenameTemplateError(tr.characterFilterOrder(fname));
       }
     } else {
       textStarted = true;
     }
     switch (textKind ?? charKind!) {
       case _Arg.none:
-        if (arg != null) throw FilenameTemplateError('过滤器「$fname」不带值');
+        if (arg != null) throw FilenameTemplateError(tr.filterNoValue(fname));
       case _Arg.text:
-        if (arg == null) throw FilenameTemplateError('过滤器「$fname」要带一个值，例如「$fname:-」');
+        if (arg == null) throw FilenameTemplateError(tr.filterNeedsValue(fname, fname));
       case _Arg.positiveInt:
         final n = _int(arg);
-        if (n == null || n <= 0) throw FilenameTemplateError('过滤器「$fname」要带一个正数');
+        if (n == null || n <= 0) throw FilenameTemplateError(tr.filterPositive(fname));
       case _Arg.nonzeroInt:
         final n = _int(arg);
-        if (n == null || n == 0) throw FilenameTemplateError('过滤器「$fname」要带一个不是 0 的数');
+        if (n == null || n == 0) throw FilenameTemplateError(tr.filterNonzero(fname));
     }
     filters.add((name: fname, arg: arg));
   }
