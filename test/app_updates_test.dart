@@ -17,6 +17,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/test_stores.dart';
+import 'support/widget_io.dart';
+
 const _bytes = [1, 2, 3, 4];
 
 Map<String, Object?> _release({
@@ -76,12 +79,6 @@ class _Updater extends AppUpdater {
     if (changed) throw const UpdateFileChanged();
     installs++;
   }
-}
-
-class _Store extends SettingsStore {
-  _Store(Directory temp) : super(File.fromUri(temp.uri.resolve('settings.json')));
-  @override
-  Future<void> save(AppSettings settings) async {}
 }
 
 void main() {
@@ -260,7 +257,7 @@ void main() {
         theme: buildTheme(),
         home: AppShell(
           settings: updater.settings,
-          settingsStore: _Store(temp),
+          settingsStore: MemorySettingsStore(),
           imageStore: ImageStore(temp),
           updater: updater,
         ),
@@ -308,7 +305,7 @@ void main() {
     await tap(t, '下载更新');
     await tap(t, '安装并重启');
     expect(u.installs, 1);
-    await t.pumpWidget(const SizedBox());
+    await unmountImageUi(t);
   });
 
   testWidgets('关闭启动检查后只在手动检查时联网，失败可重试', (t) async {
@@ -324,7 +321,7 @@ void main() {
     await tap(t, '重新检查');
     expect(find.text('已是最新版本'), findsOneWidget);
     await tap(t, '关闭');
-    await t.pumpWidget(const SizedBox());
+    await unmountImageUi(t);
   });
 
   testWidgets('跳过的版本不再自动提醒', (t) async {
@@ -332,7 +329,7 @@ void main() {
     await start(t, u);
     expect(u.checks, 1);
     expect(find.text('查看更新'), findsNothing);
-    await t.pumpWidget(const SizedBox());
+    await unmountImageUi(t);
   });
 
   testWidgets('窄屏更新可以取消下载，不会自行安装', (t) async {
@@ -346,6 +343,6 @@ void main() {
     u.pending!.complete(File('fixture'));
     await t.pumpAndSettle();
     expect(u.installs, 0);
-    await t.pumpWidget(const SizedBox());
+    await unmountImageUi(t);
   });
 }

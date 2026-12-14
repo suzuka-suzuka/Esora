@@ -1,11 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/nai_client.dart';
 import 'package:esora/app/app.dart';
 import 'package:esora/app/esora_logo.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/features/generate/ai_settings.dart';
 import 'package:esora/features/generate/canvas_editor.dart';
@@ -20,13 +18,9 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
+import 'support/test_stores.dart';
 
 void main() {
-  late Directory temp;
-
-  setUp(() => temp = Directory.systemTemp.createTempSync('esora_ui_'));
-  tearDown(() => temp.deleteSync(recursive: true));
-
   Future<AppSettings> pumpPage(WidgetTester tester, Size size, {bool connected = false}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -54,8 +48,8 @@ void main() {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: GeneratePage(
           settings: settings,
-          settingsStore: SettingsStore(File('${temp.path}/settings.json')),
-          imageStore: ImageStore(Directory('${temp.path}/images')),
+          settingsStore: MemorySettingsStore(),
+          imageStore: UnusedImageStore(),
           clientFactory: (s) => NaiClient(baseUrl: s.baseUrl, apiKey: s.apiKey, httpClient: client),
         ),
       ),
@@ -64,15 +58,9 @@ void main() {
     return settings;
   }
 
-  /// 拆掉界面、等保存的计时器和写文件都走完，再释放控制器（不然临时目录删不掉）。
   Future<void> finish(WidgetTester tester, GenerateController c) async {
     await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 1));
-    // 计时器触发的保存是在假时钟里开始的，每一步文件操作都要真时间加一次 pump 才能往下走。
-    for (var i = 0; i < 20; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await tester.pump();
-    }
+    await c.flush();
     c.dispose();
   }
 
@@ -366,8 +354,8 @@ void main() {
     final settings = AppSettings(params: GenerationParams(model: ImageModel.v45Full));
     final controller = GenerateController(
       settings: settings,
-      settingsStore: SettingsStore(File('${temp.path}/settings.json')),
-      imageStore: ImageStore(Directory('${temp.path}/images')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     controller.addCharacter(CharacterGender.female);
     await tester.pumpWidget(
@@ -399,6 +387,8 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await finish(tester, controller);
+    final saved = (await controller.settingsStore.load()).params.characters.single;
+    expect((saved.x, saved.y), (0.1, 0.9));
   });
 
   testWidgets('默认 V5 Curated；模型菜单分新旧两组；V5 Full 默认节省档，负面提示词整块隐藏', (tester) async {
@@ -554,8 +544,8 @@ void main() {
     final settings = AppSettings(baseUrl: '', apiKey: '');
     final controller = GenerateController(
       settings: settings,
-      settingsStore: SettingsStore(File('${temp.path}/settings.json')),
-      imageStore: ImageStore(Directory('${temp.path}/images')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     await tester.pumpWidget(
       MaterialApp(

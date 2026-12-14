@@ -1,10 +1,8 @@
 ﻿import 'dart:convert';
-import 'dart:io';
 
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/nai_client.dart';
 import 'package:esora/app/app.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/png_metadata.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/core/touch.dart';
@@ -21,13 +19,9 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
+import 'support/test_stores.dart';
 
 void main() {
-  late Directory temp;
-
-  setUp(() => temp = Directory.systemTemp.createTempSync('esora_tools_'));
-  tearDown(() => temp.deleteSync(recursive: true));
-
   http.Response account() => http.Response(
     jsonEncode({
       'tier': 3,
@@ -58,8 +52,8 @@ void main() {
         apiKey: 'k',
         params: GenerationParams(model: ImageModel.v45Full, steps: 28, prompt: prompt),
       ),
-      settingsStore: SettingsStore(File('${temp.path}/settings.json')),
-      imageStore: ImageStore(Directory('${temp.path}/images')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
       clientFactory: (s) => NaiClient(baseUrl: s.baseUrl, apiKey: s.apiKey, httpClient: client),
     );
   }
@@ -85,10 +79,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// 拆掉界面、等保存的计时器走完，再释放控制器。
   Future<void> finish(WidgetTester tester, GenerateController c) async {
     await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 1));
+    await c.flush();
     c.dispose();
   }
 

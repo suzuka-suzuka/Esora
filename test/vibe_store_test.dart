@@ -6,7 +6,6 @@ import 'package:esora/api/generation.dart';
 import 'package:esora/api/metadata_import.dart';
 import 'package:esora/api/nai_client.dart';
 import 'package:esora/api/references.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/png_metadata.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/core/vibe_store.dart';
@@ -19,13 +18,9 @@ import 'package:http/testing.dart';
 
 import 'image_ops_test.dart' show solidPng;
 import 'png_metadata_test.dart' show fakePng;
+import 'support/test_stores.dart';
 
 void main() {
-  late Directory temp;
-
-  setUp(() => temp = Directory.systemTemp.createTempSync('esora_vibe_'));
-  tearDown(() => temp.deleteSync(recursive: true));
-
   GenerateController make({VibeStore? store, ImageModel model = ImageModel.v45Full}) =>
       GenerateController(
         settings: AppSettings(
@@ -33,8 +28,8 @@ void main() {
           apiKey: 'k',
           params: GenerationParams(model: model, prompt: '1girl'),
         ),
-        settingsStore: SettingsStore(File('${temp.path}/settings.json')),
-        imageStore: ImageStore(Directory('${temp.path}/images')),
+        settingsStore: MemorySettingsStore(),
+        imageStore: UnusedImageStore(),
         clientFactory: (s) => NaiClient(
           baseUrl: s.baseUrl,
           apiKey: s.apiKey,
@@ -95,6 +90,8 @@ void main() {
   });
 
   test('Vibe 列表存在本地：重开后还在（含开关和强度），没用到的文件删掉', () async {
+    final temp = Directory.systemTemp.createTempSync('esora_vibe_');
+    addTearDown(() => temp.deleteSync(recursive: true));
     final store = VibeStore(Directory('${temp.path}/vibes'));
     final c = make(store: store);
     final a = VibeReference(image: fakePng(), thumbnail: fakePng(), strength: 0.4);

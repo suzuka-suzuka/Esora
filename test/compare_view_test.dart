@@ -1,9 +1,7 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:esora/api/generation.dart';
 import 'package:esora/app/app.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/features/generate/compare_view.dart';
 import 'package:esora/features/generate/generate_controller.dart';
@@ -14,6 +12,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/test_stores.dart';
+
 Future<Uint8List> _png(int w, int h) async {
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder).drawRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint());
@@ -22,14 +22,10 @@ Future<Uint8List> _png(int w, int h) async {
 }
 
 void main() {
-  late Directory temp;
-  setUp(() => temp = Directory.systemTemp.createTempSync('esora_compare_'));
-  tearDown(() => temp.deleteSync(recursive: true));
-
   GenerateController make([AppSettings? settings]) => GenerateController(
     settings: settings ?? AppSettings(reducedMotion: true),
-    settingsStore: SettingsStore(File('${temp.path}/s.json')),
-    imageStore: ImageStore(Directory('${temp.path}/i')),
+    settingsStore: MemorySettingsStore(),
+    imageStore: UnusedImageStore(),
   );
 
   HistoryEntry entry(int seed, {Uint8List? bytes, String prompt = 'a, b', int steps = 23}) =>

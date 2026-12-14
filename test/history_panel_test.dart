@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
+import 'support/test_stores.dart';
+import 'support/widget_io.dart';
 
 void main() {
   late Directory temp;
@@ -21,7 +23,7 @@ void main() {
     temp = Directory.systemTemp.createTempSync('esora_history_panel_');
     c = GenerateController(
       settings: AppSettings(),
-      settingsStore: SettingsStore(File('${temp.path}/settings.json')),
+      settingsStore: MemorySettingsStore(),
       imageStore: ImageStore(temp),
     );
   });
@@ -46,14 +48,6 @@ void main() {
         ),
       ),
     );
-  }
-
-  Future<void> waitUntil(WidgetTester tester, bool Function() ready) async {
-    for (var i = 0; i < 100 && !ready(); i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(ready(), isTrue);
   }
 
   final thumbs = find.byType(Image);
@@ -101,7 +95,7 @@ void main() {
     final [old, first, second] = entries!;
     c.history.add(old);
     await showPanel(tester);
-    await waitUntil(tester, () => widths(tester).contains(40));
+    await pumpUntilIo(tester, () => widths(tester).contains(40));
     for (final e in [first, second]) {
       // 不依赖图片缓存命中，已经在显示的图仍然要跟着记录走。
       if (e == second) PaintingBinding.instance.imageCache.clear();
@@ -110,7 +104,7 @@ void main() {
       c.select(e);
       await tester.pump();
       expect(widths(tester), e == first ? [null, 40] : [null, 44, 40]);
-      await waitUntil(tester, () => widths(tester).contains(e.seed));
+      await pumpUntilIo(tester, () => widths(tester).contains(e.seed));
     }
     expect(widths(tester), [48, 44, 40]);
     await tester.tap(thumbs.at(1));
@@ -119,8 +113,8 @@ void main() {
     c.removeFromHistory(second);
     await tester.pump();
     expect(widths(tester), [44, 40]);
-    await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(c.flush);
+    await unmountImageUi(tester);
+    await c.flush();
   });
 
   testWidgets('首张还没解码就插入共用同一文件的变体原图，两条记录都能显示', (tester) async {
@@ -141,13 +135,13 @@ void main() {
     c.historyAdded++;
     c.select(mirror);
     await tester.pump();
-    await waitUntil(tester, () => widths(tester).whereType<int>().length == 2);
+    await pumpUntilIo(tester, () => widths(tester).whereType<int>().length == 2);
     expect(find.text('原图'), findsOneWidget);
     await tester.tap(thumbs.at(1));
     await tester.pump();
     expect(c.selected, first);
-    await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(c.flush);
+    await unmountImageUi(tester);
+    await c.flush();
   });
 
   testWidgets('历史图暂时读不到时显示重试，文件恢复后能在原位重新加载', (tester) async {
@@ -155,14 +149,14 @@ void main() {
     c.history.add(HistoryEntry(params: GenerationParams(), seed: 1, batchSize: 1, file: file));
     await showPanel(tester);
     final retry = find.byTooltip('图片加载失败，点击重试');
-    await waitUntil(tester, () => retry.evaluate().isNotEmpty);
+    await pumpUntilIo(tester, () => retry.evaluate().isNotEmpty);
     file.writeAsBytesSync((await tester.runAsync(() => solidPng(40, 60)))!);
     await tester.tap(retry);
     await tester.pump();
-    await waitUntil(tester, () => widths(tester).contains(40));
+    await pumpUntilIo(tester, () => widths(tester).contains(40));
     expect(retry, findsNothing);
     expect(c.selected, isNull);
-    await tester.pumpWidget(const SizedBox());
+    await unmountImageUi(tester);
   });
 
   testWidgets('窄栏里用缩略图；手机上整宽一列直接用原图，和大图区共用', (tester) async {
@@ -176,13 +170,13 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await showPanel(tester);
     expect(shown(), isA<LocalImageProvider>().having((p) => p.width, 'width', historyThumbWidth));
-    await waitUntil(tester, () => widths(tester).contains(historyThumbWidth));
+    await pumpUntilIo(tester, () => widths(tester).contains(historyThumbWidth));
 
     tester.view.devicePixelRatio = 3;
     await showPanel(tester, width: 392);
     expect(shown(), entry.image);
-    await waitUntil(tester, () => widths(tester).contains(400));
-    await tester.pumpWidget(const SizedBox());
+    await pumpUntilIo(tester, () => widths(tester).contains(400));
+    await unmountImageUi(tester);
   });
 
   testWidgets('长按历史图：电脑上弹键盘操作提示，手机上不弹，选中的那张直接有删除按钮', (tester) async {
@@ -195,7 +189,7 @@ void main() {
 
     debugTouchOnly = false;
     await showPanel(tester);
-    await waitUntil(tester, () => widths(tester).contains(40));
+    await pumpUntilIo(tester, () => widths(tester).contains(40));
     expect(find.byIcon(Icons.close), findsNothing, reason: '电脑上悬停才出删除按钮');
     await tester.longPress(thumbs);
     await tester.pump(const Duration(milliseconds: 100));
@@ -209,6 +203,6 @@ void main() {
     expect(find.textContaining('Ctrl+点击'), findsNothing);
     expect(find.byIcon(Icons.close), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
-    await tester.pumpWidget(const SizedBox());
+    await unmountImageUi(tester);
   });
 }

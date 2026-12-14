@@ -25,6 +25,7 @@ import 'package:http/testing.dart';
 import 'image_ops_test.dart' show redAt, solidPng, textChunk;
 import 'msgpack_test.dart' show encodeMsgpack, frame;
 import 'png_metadata_test.dart' show fakePng;
+import 'support/test_stores.dart';
 
 Uint8List _zip(Map<String, List<int>> files) {
   final archive = Archive();
@@ -76,15 +77,14 @@ void main() {
       streamPreview: stream,
       params: GenerationParams(model: ImageModel.v45Full, steps: 28, prompt: prompt),
     ),
-    settingsStore: SettingsStore(File('${temp.path}/settings.json')),
+    settingsStore: MemorySettingsStore(),
     imageStore: ImageStore(Directory('${temp.path}/images')),
     clientFactory: (s) => NaiClient(baseUrl: s.baseUrl, apiKey: s.apiKey, httpClient: client),
     vibeCache: cache,
   );
 
   Future<void> finish(GenerateController c) async {
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    await c.save();
+    await c.flush();
     c.dispose();
   }
 
@@ -104,6 +104,10 @@ void main() {
         );
       }),
     );
+    final refreshed = Completer<void>();
+    c.addListener(() {
+      if (c.account != null && !refreshed.isCompleted) refreshed.complete();
+    });
     c.params
       ..nSamples = 2
       ..seed = 10;
@@ -118,8 +122,9 @@ void main() {
     expect(c.selected, c.history.first);
     expect(c.history.first.file!.existsSync(), true);
     expect(c.history.first.file!.path, endsWith('_11.png'));
-    await finish(c);
+    await refreshed.future.timeout(const Duration(seconds: 3));
     expect(c.account?.anlas, 500);
+    await finish(c);
   });
 
   test('服务器报错：显示中文错误，不进历史', () async {

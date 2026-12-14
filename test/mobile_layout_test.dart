@@ -24,14 +24,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
-
-// 界面测试只检查当前会话，避免真实文件异步写入和模拟时钟交叉。
-class _MemorySettingsStore extends SettingsStore {
-  _MemorySettingsStore(Directory root) : super(File('${root.path}/settings.json'));
-
-  @override
-  Future<void> save(AppSettings settings) async {}
-}
+import 'support/test_stores.dart';
+import 'support/widget_io.dart';
 
 void main() {
   late Directory temp;
@@ -50,7 +44,7 @@ void main() {
     temp.deleteSync(recursive: true);
   });
 
-  // 图片解码、图库索引和设置写入会在真实时钟上执行。
+  // 图片解码和图库索引会在真实时钟上执行。
   Future<void> settle(WidgetTester t) async {
     for (var i = 0; i < 14; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -75,7 +69,7 @@ void main() {
         ),
         home: AppShell(
           settings: AppSettings(),
-          settingsStore: _MemorySettingsStore(temp),
+          settingsStore: MemorySettingsStore(),
           imageStore: ImageStore(Directory('${temp.path}/images')),
         ),
       ),
@@ -86,8 +80,7 @@ void main() {
   }
 
   Future<void> finish(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox());
-    await settle(t);
+    await unmountImageUi(t);
     expect(t.takeException(), isNull);
   }
 
@@ -135,7 +128,7 @@ void main() {
         key: screen,
         child: EsoraApp(
           settings: AppSettings(language: AppLanguage.simplified),
-          settingsStore: _MemorySettingsStore(temp),
+          settingsStore: MemorySettingsStore(),
           imageStore: ImageStore(folder),
         ),
       ),

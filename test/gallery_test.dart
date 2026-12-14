@@ -21,6 +21,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
+import 'support/test_stores.dart';
+import 'support/widget_io.dart';
 
 final _sep = Platform.pathSeparator;
 
@@ -397,24 +399,6 @@ void main() {
   });
 
   group('界面', () {
-    Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
-      // 文件读写走真实时钟。指定条件时等到界面更新，慢磁盘上最多轮询约 3 秒。
-      final attempts = until == null ? 10 : 100;
-      for (var i = 0; i < attempts; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
-        await tester.pump();
-        if (until != null && until()) return;
-      }
-      if (until != null) fail('等待图库操作完成超时');
-    }
-
-    /// 拆掉界面、等保存的计时器和写文件都走完。
-    Future<void> finish(WidgetTester tester) async {
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 1));
-      await settle(tester);
-    }
-
     Finder rail(String label) =>
         find.descendant(of: find.byType(NavRail), matching: find.text(label));
 
@@ -435,7 +419,7 @@ void main() {
         app(
           AppShell(
             settings: settings,
-            settingsStore: SettingsStore(File('${temp.path}${_sep}s.json')),
+            settingsStore: MemorySettingsStore(),
             imageStore: ImageStore(Directory('${temp.path}${_sep}images')),
           ),
         ),
@@ -448,7 +432,7 @@ void main() {
       expect(find.byIcon(Icons.refresh), findsNothing);
 
       await tester.tap(rail('图库'));
-      await settle(tester);
+      await pumpUntilIo(tester, () => find.text('还没有图').evaluate().isNotEmpty);
       expect(find.byType(GalleryPage), findsOneWidget);
       expect(find.text('还没有图'), findsOneWidget);
       expect(find.text('生成 1 张图').hitTestable(), findsNothing);
@@ -470,7 +454,7 @@ void main() {
       await tester.pump();
       expect(find.text('先填好服务地址和密钥'), findsOneWidget);
       expect(find.byType(SettingsPage).hitTestable(), findsOneWidget);
-      await finish(tester);
+      await unmountImageUi(tester);
     });
 
     testWidgets('设置页：改了马上写进设置并通知保存', (tester) async {
@@ -585,7 +569,7 @@ void main() {
         ];
       }))!;
       final settings = AppSettings();
-      final store = SettingsStore(File('${temp.path}${_sep}s.json'));
+      final store = MemorySettingsStore();
       final images = ImageStore(Directory(root));
       final c = GenerateController(settings: settings, settingsStore: store, imageStore: images);
       final g = GalleryController(
@@ -602,7 +586,7 @@ void main() {
           ),
         ),
       );
-      await settle(tester, until: () => g.loaded);
+      await pumpUntilIo(tester, () => g.loaded);
       expect(find.text('2 张'), findsOneWidget);
 
       await tester.tap(find.byKey(ValueKey(files[0].path)));
@@ -611,13 +595,13 @@ void main() {
       expect(find.text('a.png'), findsOneWidget);
 
       await tester.tap(find.byTooltip('收藏'));
-      await settle(tester, until: () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
+      await pumpUntilIo(tester, () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
       final copy = File('$root$_sep收藏${_sep}a.png');
       expect(copy.existsSync(), true);
       expect(find.byTooltip('取消收藏'), findsOneWidget);
 
       await tester.tap(find.text('用作基础图'));
-      await settle(tester, until: () => opened == 1);
+      await pumpUntilIo(tester, () => opened == 1);
       expect(c.baseImage, isNotNull);
       expect(opened, 1);
 
@@ -625,14 +609,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('移到回收站？'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, '移到回收站'));
-      await settle(tester, until: () => g.total == 1);
+      await pumpUntilIo(tester, () => find.text('dog, beach').evaluate().isNotEmpty);
       expect(files[0].existsSync(), false);
       expect(g.total, 1);
       expect(copy.existsSync(), false);
       // 删掉后看的是剩下那张。
       expect(find.text('dog, beach'), findsOneWidget);
 
-      await finish(tester);
+      await unmountImageUi(tester);
       g.dispose();
       c.dispose();
     });
@@ -650,7 +634,7 @@ void main() {
         ];
       }))!;
       final settings = AppSettings()..galleryThumbSize = 96;
-      final store = SettingsStore(File('${temp.path}${_sep}s.json'));
+      final store = MemorySettingsStore();
       final images = ImageStore(Directory(root));
       final c = GenerateController(settings: settings, settingsStore: store, imageStore: images);
       final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
@@ -661,7 +645,7 @@ void main() {
           ),
         ),
       );
-      await settle(tester);
+      await pumpUntilIo(tester, () => g.loaded);
 
       // 中间宽 1400 - 220 - 340 - 两边 32 = 808：一行 8 张方图（94 高），第二行 2 张（96 高，不拉伸）。
       Rect box(int i) => tester.getRect(find.byKey(ValueKey(files[i].path)));
@@ -684,7 +668,7 @@ void main() {
       await tester.pump();
       expect(g.focused?.name, '8.png', reason: '最上面一行再往上不动');
 
-      await finish(tester);
+      await unmountImageUi(tester);
       g.dispose();
       c.dispose();
     });
@@ -701,7 +685,7 @@ void main() {
         ];
       }))!;
       final settings = AppSettings()..galleryThumbSize = 96;
-      final store = SettingsStore(File('${temp.path}${_sep}s.json'));
+      final store = MemorySettingsStore();
       final images = ImageStore(Directory(root));
       final c = GenerateController(settings: settings, settingsStore: store, imageStore: images);
       final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
@@ -712,7 +696,7 @@ void main() {
           ),
         ),
       );
-      await settle(tester);
+      await pumpUntilIo(tester, () => g.loaded);
       final grid = find.descendant(
         of: find.byType(CustomScrollView),
         matching: find.byType(Scrollable),
@@ -741,7 +725,7 @@ void main() {
       await tester.pump();
       expect(at(anchor).dy - top, closeTo(before, 0.5));
 
-      await finish(tester);
+      await unmountImageUi(tester);
       g.dispose();
       c.dispose();
     });
@@ -754,7 +738,7 @@ void main() {
       final file = (await tester.runAsync(() => _naiPng('$root${_sep}a.png')))!;
       final bytes = file.readAsBytesSync();
       final settings = AppSettings(reducedMotion: true);
-      final store = SettingsStore(File('${temp.path}${_sep}s.json'));
+      final store = MemorySettingsStore();
       final images = ImageStore(Directory(root));
       final c = GenerateController(settings: settings, settingsStore: store, imageStore: images);
       final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
@@ -781,18 +765,18 @@ void main() {
       await tester.pump();
 
       await tester.tap(find.byTooltip('收藏'));
-      await settle(tester, until: () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
+      await pumpUntilIo(tester, () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
       final copy = File('$root$_sep收藏${_sep}a.png');
       expect(copy.existsSync(), true);
       expect(g.loaded, true);
       expect(find.byTooltip('取消收藏'), findsOneWidget);
 
       await tester.tap(find.byTooltip('取消收藏'));
-      await settle(tester, until: () => find.byTooltip('收藏').evaluate().isNotEmpty);
+      await pumpUntilIo(tester, () => find.byTooltip('收藏').evaluate().isNotEmpty);
       expect(copy.existsSync(), false);
       expect(find.byTooltip('收藏'), findsOneWidget);
 
-      await finish(tester);
+      await unmountImageUi(tester);
       g.dispose();
       c.dispose();
     });
@@ -805,7 +789,7 @@ void main() {
         app(
           AppShell(
             settings: AppSettings(),
-            settingsStore: SettingsStore(File('${temp.path}${_sep}s.json')),
+            settingsStore: MemorySettingsStore(),
             imageStore: ImageStore(Directory('${temp.path}${_sep}images')),
           ),
         ),
@@ -834,7 +818,10 @@ void main() {
         await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(label)));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
-        await settle(tester);
+        if (label == '图库') {
+          final g = tester.widget<GalleryPage>(find.byType(GalleryPage)).gallery;
+          await pumpUntilIo(tester, () => g.loaded && !g.loading);
+        }
         expect(find.byType(Drawer), findsNothing);
       }
 
@@ -878,7 +865,7 @@ void main() {
       expect(find.byType(NavRail), findsOneWidget);
       expect(find.byTooltip('菜单'), findsNothing);
       expect(find.text('服务地址'), findsOneWidget);
-      await finish(tester);
+      await unmountImageUi(tester);
     });
   });
 }

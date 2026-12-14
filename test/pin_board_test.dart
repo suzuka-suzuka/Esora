@@ -1,7 +1,4 @@
-import 'dart:io';
-
 import 'package:esora/api/generation.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/pin_board_view.dart';
@@ -10,15 +7,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  late Directory temp;
-  setUp(() => temp = Directory.systemTemp.createTempSync('esora_pins_'));
-  tearDown(() => temp.deleteSync(recursive: true));
+import 'support/test_stores.dart';
 
+void main() {
   GenerateController make() => GenerateController(
     settings: AppSettings(baseUrl: 'x', apiKey: 'k'),
-    settingsStore: SettingsStore(File('${temp.path}/s.json')),
-    imageStore: ImageStore(Directory('${temp.path}/i')),
+    settingsStore: MemorySettingsStore(),
+    imageStore: UnusedImageStore(),
   );
 
   HistoryEntry entry() => HistoryEntry(

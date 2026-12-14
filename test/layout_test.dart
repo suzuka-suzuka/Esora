@@ -1,14 +1,14 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:esora/app/app.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/features/generate/generate_page.dart';
 import 'package:esora/features/generate/layout/layout_editor.dart';
 import 'package:esora/features/generate/layout/page_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'support/test_stores.dart';
 
 void main() {
   test('官网五套布局：能解析、通过校验、导出的 JSON 和原来一样', () {
@@ -192,16 +192,14 @@ void main() {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_layout_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final settings = AppSettings()..imageLayoutPresetId = 'layout-c';
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(),
         home: GeneratePage(
           settings: settings,
-          settingsStore: SettingsStore(File('${temp.path}/s.json')),
-          imageStore: ImageStore(Directory('${temp.path}/i')),
+          settingsStore: MemorySettingsStore(),
+          imageStore: UnusedImageStore(),
         ),
       ),
     );

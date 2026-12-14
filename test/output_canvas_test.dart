@@ -1,9 +1,7 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:esora/api/generation.dart';
 import 'package:esora/app/app.dart';
-import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/image_area.dart';
@@ -12,6 +10,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'support/test_stores.dart';
 
 Future<Uint8List> _png(int w, int h) async {
   final recorder = ui.PictureRecorder();
@@ -25,13 +25,11 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_canvas_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final settings = AppSettings(reducedMotion: true);
     final c = GenerateController(
       settings: settings,
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final p = GenerationParams();
@@ -85,12 +83,10 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_canvas_shift_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(reducedMotion: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final a = HistoryEntry(
@@ -153,13 +149,11 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_fill_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final settings = AppSettings(reducedMotion: true);
     final c = GenerateController(
       settings: settings,
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final p = GenerationParams();
@@ -224,12 +218,10 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_pins_canvas_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(reducedMotion: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final p = GenerationParams();
@@ -299,12 +291,10 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_undo_canvas_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(reducedMotion: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final p = GenerationParams();
@@ -367,12 +357,10 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_overview_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(reducedMotion: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final p = GenerationParams();
@@ -451,12 +439,10 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_overview_back_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(reducedMotion: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final p = GenerationParams();
@@ -590,12 +576,10 @@ void main() {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_hide_board_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(reducedMotion: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final a = HistoryEntry(
@@ -663,12 +647,10 @@ void main() {
     tester.view.physicalSize = const Size(230, 600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final temp = Directory.systemTemp.createTempSync('esora_bar_');
-    addTearDown(() => temp.deleteSync(recursive: true));
     final c = GenerateController(
       settings: AppSettings(simpleOutputViewer: true),
-      settingsStore: SettingsStore(File('${temp.path}/s.json')),
-      imageStore: ImageStore(Directory('${temp.path}/i')),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
     );
     final png = (await tester.runAsync(() => _png(64, 96)))!;
     final e = HistoryEntry(params: GenerationParams(), seed: 1, batchSize: 1, bytes: png);

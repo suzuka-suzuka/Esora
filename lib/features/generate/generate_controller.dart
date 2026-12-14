@@ -511,6 +511,8 @@ class GenerateController extends ChangeNotifier {
 
   final _hashes = Expando<String>();
   Timer? _saveTimer;
+  // 防抖计时器触发后就不再 active，但文件可能还在写。flush 也要等这些写入。
+  final _pendingSaves = <Future<void>>{};
   bool _disposed = false;
 
   GenerateAction get action =>
@@ -1113,7 +1115,9 @@ class GenerateController extends ChangeNotifier {
     _vibeSaveTimer = Timer(const Duration(milliseconds: 800), saveVibes);
   }
 
-  Future<void> saveVibes() async {
+  Future<void> saveVibes() => _trackSave(_writeVibes());
+
+  Future<void> _writeVibes() async {
     _vibeSaveTimer?.cancel();
     await vibeStore?.save(_vibeGroups);
   }
@@ -2611,7 +2615,16 @@ class GenerateController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> save() async {
+  Future<void> _trackSave(Future<void> write) {
+    _pendingSaves.add(write);
+    return write.whenComplete(() {
+      _pendingSaves.remove(write);
+    });
+  }
+
+  Future<void> save() => _trackSave(_writeSettings());
+
+  Future<void> _writeSettings() async {
     _saveTimer?.cancel();
     try {
       await settingsStore.save(settings);
@@ -2659,6 +2672,7 @@ class GenerateController extends ChangeNotifier {
   /// 关程序前：还没存的设置、Vibe、钉图板马上存，正在写的文件等它写完。
   Future<void> flush() async {
     await Future.wait([
+      ..._pendingSaves,
       if (_saveTimer?.isActive ?? false) save(),
       if (_vibeSaveTimer?.isActive ?? false) saveVibes(),
       if (_boardSaveTimer?.isActive ?? false) _saveBoards(),

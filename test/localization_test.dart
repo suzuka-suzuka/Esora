@@ -9,6 +9,7 @@ import 'package:esora/core/png_metadata.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/core/touch.dart';
 import 'package:esora/features/gallery/gallery_index.dart';
+import 'package:esora/features/gallery/gallery_page.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
 import 'package:esora/features/generate/history_store.dart';
@@ -23,24 +24,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
-
-class _Store extends SettingsStore {
-  _Store(Directory root) : super(File.fromUri(root.uri.resolve('settings.json')));
-
-  Map<String, Object?>? saved;
-  @override
-  Future<void> save(AppSettings settings) async => saved = settings.toJson();
-}
+import 'support/test_stores.dart';
+import 'support/widget_io.dart';
 
 void main() {
   late Directory root;
-  late _Store store;
+  late MemorySettingsStore store;
   final languages = AppLanguage.values.where((language) => language != AppLanguage.system);
   const prompt = '夏の空, 雲, a blue sky, 1.2::light::';
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('esora_language_');
-    store = _Store(root);
+    store = MemorySettingsStore();
   });
 
   tearDown(() {
@@ -81,7 +76,7 @@ void main() {
     expect(AppSettings.fromJson({'language': 'xx'}).language, AppLanguage.system);
     expect(AppSettings.fromJson({'language': 1}).language, AppLanguage.system);
     for (final language in AppLanguage.values) {
-      final storage = SettingsStore(store.file);
+      final storage = SettingsStore(File.fromUri(root.uri.resolve('settings.json')));
       await storage.save(
         AppSettings(
           language: language,
@@ -205,8 +200,7 @@ void main() {
   }
 
   Future<void> finish(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpWidget(const SizedBox.shrink());
+    await unmountImageUi(tester);
     await tester.pumpAndSettle();
   }
 
@@ -237,7 +231,7 @@ void main() {
       final material = MaterialLocalizations.of(tester.element(find.byType(SettingsPage)));
       expect(material.cancelButtonLabel.toLowerCase(), s.cancel.toLowerCase());
       await tester.pump(const Duration(seconds: 1));
-      expect(store.saved?['language'], language.tag);
+      expect((await store.load()).language, language);
       await tap(tester, nav(s.generate));
       expect(tester.widget<GeneratePage>(find.byType(GeneratePage)).controller, same(controller));
       expect(find.text(s.generateImages(1)), findsOneWidget);
@@ -281,12 +275,10 @@ void main() {
       Future<void> go(String title) async {
         await tap(tester, find.byTooltip(s.menu).hitTestable());
         await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text(title)));
-        // 图库扫描使用真实文件和 isolate，等真实时钟上的 Future 返回再等抽屉动画。
         if (title == s.gallery) {
-          for (var i = 0; i < 15; i++) {
-            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-            await tester.pump(const Duration(milliseconds: 50));
-          }
+          await tester.pump();
+          final gallery = tester.widget<GalleryPage>(find.byType(GalleryPage)).gallery;
+          await pumpUntilIo(tester, () => gallery.loaded && !gallery.loading);
         }
         await tester.pumpAndSettle();
       }
@@ -425,6 +417,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(tr.generateImages(1)), findsOneWidget);
       }
+      await unmountImageUi(tester);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildTheme(language),
