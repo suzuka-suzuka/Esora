@@ -39,5 +39,6 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - assets/welcome/starlight.webp
     # 本地词元计数。词表来源及许可见 licenses/README.md。
     - assets/tokenizers/

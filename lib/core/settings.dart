@@ -170,6 +170,7 @@ bool get supportsSystemProxy => debugSupportsSystemProxy ?? !Platform.isAndroid;
 class AppSettings {
   AppSettings({
     this.language = AppLanguage.system,
+    this.welcomeCompleted = false,
     this.baseUrl = '',
     this.apiKey = '',
     ProxyMode proxyMode = ProxyMode.system,
@@ -235,6 +236,7 @@ class AppSettings {
        seenHints = seenHints ?? {};
 
   AppLanguage language;
+  bool welcomeCompleted;
   String baseUrl;
 
   /// 存进设置文件时由 [SettingsStore] 加密（Windows 用 DPAPI），内存里是明文。
@@ -389,8 +391,11 @@ class AppSettings {
 
   bool get isConnectionSet => baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;
 
+  bool get needsWelcome => !welcomeCompleted && !isConnectionSet && !apiKeyUnreadable;
+
   Map<String, Object?> toJson() => {
     'language': language.tag,
+    'welcomeCompleted': welcomeCompleted,
     'baseUrl': baseUrl,
     'apiKey': apiKey,
     'proxyMode': proxyMode.name,
@@ -452,6 +457,7 @@ class AppSettings {
     final hints = json['seenHints'];
     return AppSettings(
       language: AppLanguage.fromTag(json['language']),
+      welcomeCompleted: json['welcomeCompleted'] == true,
       baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
       apiKey: json['apiKey'] is String ? json['apiKey'] as String : '',
       proxyMode: ProxyMode.values.asNameMap()[json['proxyMode']] ?? ProxyMode.system,
@@ -617,6 +623,8 @@ class SettingsStore {
       }
     }
     final settings = AppSettings.fromJson(data)..apiKeyUnreadable = unreadable.contains('apiKey');
+    // 已经配置过的用户即使以后手动清空密钥，也不用再走首次引导。
+    if (settings.isConnectionSet || settings.apiKeyUnreadable) settings.welcomeCompleted = true;
     if (plaintext) {
       try {
         await save(settings);

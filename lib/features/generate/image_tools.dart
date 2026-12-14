@@ -12,7 +12,7 @@ String _costText(CostEstimate? cost) => cost == null
     : cost.tooLong
     ? tooLongMessage
     : cost.anlas == 0
-    ? (cost.usesStamina ? tr.freeWithStamina : tr.free)
+    ? (cost.usesStamina ? tr.usesOpusAllowance : tr.free)
     : tr.anlasAmount(cost.anlas);
 
 String _anlasText(int? anlas) => anlas == null

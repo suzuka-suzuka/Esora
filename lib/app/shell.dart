@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../api/app_updates.dart';
+import '../api/nai_client.dart';
 import '../core/android_bridge.dart';
 import '../core/app_updater.dart';
 import '../core/image_store.dart';
@@ -17,6 +18,7 @@ import '../features/generate/generate_controller.dart';
 import '../features/generate/generate_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/update_dialog.dart';
+import '../features/settings/welcome_page.dart';
 import '../l10n/language.dart';
 import 'app_menu.dart';
 import 'palette.dart';
@@ -36,6 +38,7 @@ class AppShell extends StatefulWidget {
     required this.settingsStore,
     required this.imageStore,
     this.clientFactory = defaultClientFactory,
+    this.initialAccount,
     this.vibeCache,
     this.vibeStore,
     this.historyStore,
@@ -48,6 +51,7 @@ class AppShell extends StatefulWidget {
   final SettingsStore settingsStore;
   final ImageStore imageStore;
   final ClientFactory clientFactory;
+  final AccountInfo? initialAccount;
   final VibeCache? vibeCache;
   final VibeStore? vibeStore;
   final HistoryStore? historyStore;
@@ -69,7 +73,7 @@ class _AppShellState extends State<AppShell> {
     vibeCache: widget.vibeCache,
     vibeStore: widget.vibeStore,
     historyStore: widget.historyStore,
-  );
+  )..account = widget.initialAccount;
 
   late final _gallery = GalleryController(
     settings: widget.settings,
@@ -205,9 +209,37 @@ class _AppShellState extends State<AppShell> {
     _go(AppPage.gallery);
   }
 
-  /// 没连接时点点数、点生成：关掉盖在上面的页面（导演工具、画布），切到设置。
+  /// 跳过引导后可从「未连接」再打开。已有部分配置或密钥失效时，直接去连接设置修正。
   void _openSettings() {
     Navigator.of(context).popUntil((route) => route.isFirst);
+    final settings = widget.settings;
+    if (settings.welcomeCompleted &&
+        settings.baseUrl.isEmpty &&
+        settings.apiKey.isEmpty &&
+        !settings.apiKeyUnreadable) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (routeContext) => WelcomePage(
+            settings: settings,
+            settingsStore: widget.settingsStore,
+            clientFactory: widget.clientFactory,
+            onLanguageChanged: () => widget.onLanguageChanged?.call(),
+            onFinished: (account) {
+              Navigator.of(routeContext).pop();
+              if (!settings.isConnectionSet) return;
+              // 设置页里的文本控制器可能还是空的，下次打开时从新的连接配置重建。
+              setState(() => _visited.remove(AppPage.settings));
+              _controller.account = account;
+              _controller.settingsChanged();
+              if (account == null) _controller.refreshAccount();
+              _controller.warmUpTags();
+            },
+          ),
+        ),
+      );
+      return;
+    }
     _go(AppPage.settings);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _page == AppPage.settings) _settingsBack.openConnection?.call();

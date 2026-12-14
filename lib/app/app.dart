@@ -3,12 +3,15 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api/nai_client.dart';
 import '../core/image_store.dart';
 import '../core/settings.dart';
 import '../core/vibe_cache.dart';
 import '../core/vibe_store.dart';
 import '../features/gallery/gallery_index.dart';
+import '../features/generate/generate_controller.dart' show ClientFactory, defaultClientFactory;
 import '../features/generate/history_store.dart';
+import '../features/settings/welcome_page.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../l10n/language.dart';
 import 'palette.dart';
@@ -21,6 +24,7 @@ class EsoraApp extends StatefulWidget {
     required this.settings,
     required this.settingsStore,
     required this.imageStore,
+    this.clientFactory = defaultClientFactory,
     this.vibeCache,
     this.vibeStore,
     this.historyStore,
@@ -30,6 +34,7 @@ class EsoraApp extends StatefulWidget {
   final AppSettings settings;
   final SettingsStore settingsStore;
   final ImageStore imageStore;
+  final ClientFactory clientFactory;
   final VibeCache? vibeCache;
   final VibeStore? vibeStore;
   final HistoryStore? historyStore;
@@ -41,6 +46,8 @@ class EsoraApp extends StatefulWidget {
 
 class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
   late AppLanguage _language;
+  late bool _showWelcome = widget.settings.needsWelcome;
+  AccountInfo? _initialAccount;
 
   @override
   void initState() {
@@ -52,6 +59,10 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(EsoraApp oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.settings != oldWidget.settings) {
+      _showWelcome = widget.settings.needsWelcome;
+      _initialAccount = null;
+    }
     _resolveLanguage();
   }
 
@@ -113,16 +124,29 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      home: AppShell(
-        settings: widget.settings,
-        settingsStore: widget.settingsStore,
-        imageStore: widget.imageStore,
-        vibeCache: widget.vibeCache,
-        vibeStore: widget.vibeStore,
-        historyStore: widget.historyStore,
-        galleryStore: widget.galleryStore,
-        onLanguageChanged: () => setState(_resolveLanguage),
-      ),
+      home: _showWelcome
+          ? WelcomePage(
+              settings: widget.settings,
+              settingsStore: widget.settingsStore,
+              clientFactory: widget.clientFactory,
+              onLanguageChanged: () => setState(_resolveLanguage),
+              onFinished: (account) => setState(() {
+                _initialAccount = account;
+                _showWelcome = false;
+              }),
+            )
+          : AppShell(
+              settings: widget.settings,
+              clientFactory: widget.clientFactory,
+              initialAccount: _initialAccount,
+              settingsStore: widget.settingsStore,
+              imageStore: widget.imageStore,
+              vibeCache: widget.vibeCache,
+              vibeStore: widget.vibeStore,
+              historyStore: widget.historyStore,
+              galleryStore: widget.galleryStore,
+              onLanguageChanged: () => setState(_resolveLanguage),
+            ),
     );
   }
 }

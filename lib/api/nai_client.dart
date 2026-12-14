@@ -97,6 +97,7 @@ class NaiClient {
 
   static const generateTimeout = Duration(minutes: 5);
   static const accountTimeout = Duration(seconds: 30);
+  static const officialUrl = 'https://image.novelai.net';
 
   /// 把用户填的地址整理成根地址；格式不对时抛 [NaiException]。
   static Uri parseBaseUrl(String text) {

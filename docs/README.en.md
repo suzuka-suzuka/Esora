@@ -22,9 +22,11 @@ Download one package from [GitHub Releases](https://github.com/suzuka-suzuka/Eso
 
 ## Connect and generate
 
-1. In **Settings → Connection**, enter `https://image.novelai.net` as the **Server URL** and a persistent token starting with `pst-` as the **API key**. Create the token in your NovelAI account settings. For a compatible service, use its base URL and key.
+1. On the welcome screen, choose **NovelAI** and paste the persistent token starting with `pst-` from your NovelAI account settings. Esora fills in the official URL. For a compatible provider, choose **Third-party** and enter its base URL and API key.
 2. Windows follows the system proxy by default. Android uses the current network and does not automatically read the Wi-Fi proxy. To specify a proxy, turn on **Set proxy manually** and enter an HTTP or mixed port such as `127.0.0.1:7890`. SOCKS ports are unsupported.
-3. Choose **Test connection** to check your balance. Open **Generate**, enter a prompt, review the estimated Anlas cost and generate an image.
+3. Choose **Connect and continue** to verify your key and see your balance. Enter a prompt, review the estimated Anlas cost and generate an image.
+
+**Skip for now** opens the workspace without saving your connection details. Esora remembers that choice. Select **Not connected** to reopen setup or go to **Settings → Connection** to edit your connection.
 
 Esora supports V3 through V5, character prompts and positioning, tag suggestions, prompt snippets and live previews. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections, outpainting and posing VRM, PMX and GLB models.
 

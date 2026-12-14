@@ -192,6 +192,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = mobile ? const Size(360, 740) : const Size(1400, 900);
     addTearDown(tester.view.reset);
+    settings.welcomeCompleted = true;
     await tester.pumpWidget(
       EsoraApp(settings: settings, settingsStore: store, imageStore: ImageStore(root)),
     );

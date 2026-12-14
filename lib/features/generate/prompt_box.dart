@@ -9,6 +9,10 @@ import 'prompt_chunks_dialog.dart';
 import 'prompt_field.dart';
 import 'widgets.dart';
 
+/// 只在悬浮预览里把同一标签内的空格换成不换行空格，让换行优先落在逗号后。
+String _presetTooltip(String tags) =>
+    tags.split(', ').map((tag) => tag.replaceAll(' ', '\u00a0')).join(', ');
+
 /// 提示词框，照官网有两种摆法：
 /// - 拆开（默认）：上面「提示词」，下面「负面提示词」，负面那一栏右上角可以合并回去；
 /// - 合并：标题行是「提示词 | 负面提示词」两个标签，负面标签上可以再拆开。
@@ -190,7 +194,7 @@ class _PromptBoxState extends State<PromptBox> {
               : q == QualityPreset.none
               ? tr.offOption
               : tr.enabled,
-          tooltip: qualityTagsFor(p.model, p.effectiveQuality),
+          tooltip: _presetTooltip(qualityTagsFor(p.model, p.effectiveQuality)),
           onSelected: (q) => c.update((p) => p.quality = q),
         ),
       ],
@@ -220,7 +224,7 @@ class _PromptBoxState extends State<PromptBox> {
           value: p.effectiveUcPreset,
           items: ucPresetsFor(p.model),
           itemLabel: (u) => u.label,
-          tooltip: ucPresetText(p.model, p.effectiveUcPreset),
+          tooltip: _presetTooltip(ucPresetText(p.model, p.effectiveUcPreset)),
           onSelected: (u) => c.update((p) => p.ucPreset = u),
         ),
       ],
@@ -252,6 +256,7 @@ class _Body extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tooltip = TooltipTheme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(13, 0, 13, 12),
       child: Column(
@@ -260,11 +265,20 @@ class _Body extends StatelessWidget {
         children: [
           if (fill) Expanded(child: field) else field,
           const SizedBox(height: 6),
-          Wrap(
-            alignment: footer.length > 1 ? WrapAlignment.spaceBetween : WrapAlignment.end,
-            spacing: 4,
-            runSpacing: 4,
-            children: footer,
+          TooltipTheme(
+            data: tooltip.copyWith(
+              constraints: const BoxConstraints(maxWidth: 380),
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              textAlign: TextAlign.start,
+              textStyle: tooltip.textStyle?.copyWith(height: 1.5),
+            ),
+            child: Wrap(
+              alignment: footer.length > 1 ? WrapAlignment.spaceBetween : WrapAlignment.end,
+              spacing: 4,
+              runSpacing: 4,
+              children: footer,
+            ),
           ),
           const SizedBox(height: 10),
           ListenableBuilder(

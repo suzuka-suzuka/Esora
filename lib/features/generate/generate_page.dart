@@ -92,9 +92,9 @@ class _GeneratePageState extends State<GeneratePage> {
   @override
   void initState() {
     super.initState();
-    _controller
-      ..refreshAccount()
-      ..warmUpTags();
+    // 从欢迎页进入时已经查过一次余额。
+    if (_controller.account == null) _controller.refreshAccount();
+    _controller.warmUpTags();
     _messages = _controller.messages.listen((text) {
       if (mounted) showMessage(context, text);
     });
@@ -466,6 +466,11 @@ class AnlasPill extends StatelessWidget {
         context.l10n.disconnected,
         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.muted),
       );
+    } else if (controller.keyRejected) {
+      amount = Text(
+        context.l10n.invalidKey,
+        style: const TextStyle(fontSize: 13, color: Palette.danger),
+      );
     } else if (account == null) {
       amount = const Text('—', style: TextStyle(fontSize: 15, color: Palette.muted));
     } else {
@@ -490,7 +495,7 @@ class AnlasPill extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: connected ? null : onOpenSettings,
+        onTap: connected && account != null ? null : onOpenSettings,
         child: SizedBox(
           height: 40,
           child: Padding(
@@ -837,8 +842,8 @@ class GenerateButton extends StatelessWidget {
                         ),
                         batches > 1
                             ? context.l10n.batchEstimate(batches)
-                            : cost.usesStamina
-                            ? context.l10n.firstUsesStamina
+                            : cost.anlas == 0 && cost.usesStamina
+                            ? context.l10n.usesOpusAllowance
                             : context.l10n.estimatedAnlas,
                       ),
                   ],

@@ -351,6 +351,8 @@ class GenerateController extends ChangeNotifier {
   int paramsVersion = 0;
 
   AccountInfo? account;
+  bool keyRejected = false;
+  int _accountRevision = 0;
 
   /// 生成按钮上面「Opus 免费生成剩余」显示的百分比：Opus 订阅有效、接口给了额度、
   /// 设置里没关掉时才有，否则为空（不显示那条）。
@@ -2599,20 +2601,24 @@ class GenerateController extends ChangeNotifier {
 
   /// 查余额。查不到不影响生成，只是不显示点数。
   Future<void> refreshAccount() async {
+    final revision = ++_accountRevision;
     AccountInfo? info;
+    var rejected = false;
     if (settings.isConnectionSet) {
       NaiClient? client;
       try {
         client = clientFactory(settings);
         info = await client.account();
-      } on NaiException {
-        info = null;
+      } on NaiException catch (e) {
+        rejected = e.statusCode == 401 || e.statusCode == 403;
       } finally {
         client?.close();
       }
     }
+    if (_disposed || revision != _accountRevision) return;
     account = info;
-    if (!_disposed) notifyListeners();
+    keyRejected = rejected;
+    notifyListeners();
   }
 
   Future<void> _trackSave(Future<void> write) {

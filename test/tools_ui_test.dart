@@ -110,6 +110,10 @@ void main() {
     expect(find.text('Vibe 迁移'), findsNothing);
     expect(find.text('保真度'), findsNothing);
     expect(find.text('保留原服装'), findsOneWidget);
+    // 基础生成由 Opus 额度覆盖，但精准参考仍要付点数。
+    expect(c.cost!.anlas, 5);
+    expect(find.byTooltip('预计消耗点数'), findsOneWidget);
+    expect(find.byTooltip('使用 Opus 免费生成额度'), findsNothing);
     expect(tester.takeException(), isNull);
     await finish(tester, c);
   });
@@ -180,6 +184,16 @@ void main() {
     expect(find.text('幅度'), findsOneWidget);
     expect(find.textContaining('预计'), findsOneWidget);
     expect(find.textContaining('1280 × 1856'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    c.update((p) => p.model = ImageModel.v5Full);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('增强'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1×'));
+    await tester.pumpAndSettle();
+    expect(find.text('使用 Opus 免费生成额度'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 

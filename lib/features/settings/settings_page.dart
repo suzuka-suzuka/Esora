@@ -81,7 +81,6 @@ class _SettingsPageState extends State<SettingsPage> {
   late final _apiKey = TextEditingController(text: widget.settings.apiKey);
   late final _proxy = TextEditingController(text: widget.settings.proxyAddress);
   var _section = SettingsSection.connection;
-  bool _showKey = false;
   bool _testing = false;
   int _connectionRevision = 0;
   String? _testMessage;
@@ -378,128 +377,31 @@ class _SettingsPageState extends State<SettingsPage> {
     ],
   };
 
-  Widget _proxyAddressField() {
-    String? problem;
-    if (_s.proxyAddress.isNotEmpty) {
-      try {
-        ProxyServer.parse(_s.proxyAddress);
-      } on FormatException catch (e) {
-        problem = e.message;
-      }
-    }
-    return TextField(
-      controller: _proxy,
-      keyboardType: TextInputType.url,
-      autocorrect: false,
-      enableSuggestions: false,
-      decoration: InputDecoration(hintText: '127.0.0.1:7890', errorText: problem, errorMaxLines: 3),
-      onChanged: (_) => _applyConnection(),
-    );
-  }
-
-  List<Widget> _proxySetting() {
-    final mode = _s.proxyMode;
-    if (!supportsSystemProxy) {
-      final manual = mode == ProxyMode.manual;
-      return [
-        _SwitchRow(
-          title: tr.useManualProxy,
-          subtitle: manual ? tr.mobileProxyHint : tr.mobileDirect,
-          value: manual,
-          onChanged: (v) => _applyConnection(v ? ProxyMode.manual : ProxyMode.none),
-        ),
-        if (manual) ...[
-          const SizedBox(height: 10),
-          _proxyAddressField(),
-          const SizedBox(height: 4),
-          HintText(tr.proxyAuthHint, color: Palette.faint),
-        ],
-      ];
-    }
-    return [
-      _FieldTitle(tr.proxy),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          NaiDropdown<ProxyMode>(
-            value: mode,
-            items: ProxyMode.values,
-            itemLabel: (m) => m.label,
-            height: 38,
-            onSelected: _applyConnection,
-          ),
-          if (mode == ProxyMode.manual) ...[
-            const SizedBox(width: 10),
-            Expanded(child: _proxyAddressField()),
-          ],
-        ],
-      ),
-      const SizedBox(height: 4),
-      HintText(_proxyHint(), color: Palette.faint),
-    ];
-  }
-
-  String _proxyHint() {
-    switch (_s.proxyMode) {
-      case ProxyMode.none:
-        return tr.directConnection;
-      case ProxyMode.manual:
-        return tr.desktopProxyHint;
-      case ProxyMode.system:
-        Uri target;
-        try {
-          target = NaiClient.parseBaseUrl(_s.baseUrl.isEmpty ? 'image.novelai.net' : _s.baseUrl);
-        } on NaiException {
-          target = Uri.parse('https://image.novelai.net');
-        }
-        if (isLoopbackHost(target.host)) return tr.localDirect;
-        final system = SystemProxy.read();
-        final server = proxyFor(target, ProxyMode.system, '', system: () => system);
-        if (server != null) return tr.systemProxyFor(target.host, server.label);
-        if (!system.isEmpty) return tr.proxyBypass(target.host);
-        if (system.autoConfig) {
-          return tr.pacUnsupported;
-        }
-        return tr.noSystemProxy;
-    }
-  }
-
   List<Widget> _connection() {
-    InputDecoration field({String? hint, Widget? suffix}) =>
-        InputDecoration(hintText: hint, suffixIcon: suffix);
     return [
       _FieldTitle(tr.serverUrl),
       TextField(
         controller: _baseUrl,
-        decoration: field(hint: 'https://image.novelai.net'),
+        decoration: const InputDecoration(hintText: NaiClient.officialUrl),
         onChanged: (_) => _applyConnection(),
       ),
       const SizedBox(height: 4),
       HintText(tr.serverUrlHint, color: Palette.faint),
       const SizedBox(height: 18),
       _FieldTitle(tr.apiKey),
-      TextField(
-        controller: _apiKey,
-        obscureText: !_showKey,
-        decoration: field(
-          suffix: IconButton(
-            tooltip: _showKey ? tr.hide : tr.show,
-            icon: Icon(
-              _showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-              size: 18,
-            ),
-            onPressed: () => setState(() => _showKey = !_showKey),
-          ),
-        ),
-        onChanged: (_) => _applyConnection(),
-      ),
+      ApiKeyField(controller: _apiKey, onChanged: _applyConnection),
       const SizedBox(height: 4),
       if (_s.apiKeyUnreadable)
         HintText(tr.keyUnreadable, color: Palette.danger)
       else
         HintText(tr.apiKeyHint, color: Palette.faint),
       const SizedBox(height: 18),
-      ..._proxySetting(),
+      ProxyFields(
+        mode: _s.proxyMode,
+        baseUrl: _s.baseUrl,
+        address: _proxy,
+        onChanged: _applyConnection,
+      ),
       const SizedBox(height: 20),
       Row(
         children: [
@@ -519,6 +421,158 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     ];
   }
+}
+
+/// 欢迎页与设置页使用同一套代理选项，地址的草稿由调用方管理。
+class ProxyFields extends StatelessWidget {
+  const ProxyFields({
+    super.key,
+    required this.mode,
+    required this.baseUrl,
+    required this.address,
+    required this.onChanged,
+    this.showTitle = true,
+  });
+
+  final ProxyMode mode;
+  final String baseUrl;
+  final TextEditingController address;
+  final ValueChanged<ProxyMode> onChanged;
+  final bool showTitle;
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _proxySetting());
+
+  Widget _proxyAddressField() {
+    String? problem;
+    if (address.text.trim().isNotEmpty) {
+      try {
+        ProxyServer.parse(address.text.trim());
+      } on FormatException catch (e) {
+        problem = e.message;
+      }
+    }
+    return TextField(
+      controller: address,
+      keyboardType: TextInputType.url,
+      autocorrect: false,
+      enableSuggestions: false,
+      decoration: InputDecoration(hintText: '127.0.0.1:7890', errorText: problem, errorMaxLines: 3),
+      onChanged: (_) => onChanged(mode),
+    );
+  }
+
+  List<Widget> _proxySetting() {
+    if (!supportsSystemProxy) {
+      final manual = mode == ProxyMode.manual;
+      return [
+        _SwitchRow(
+          title: tr.useManualProxy,
+          subtitle: manual ? tr.mobileProxyHint : tr.mobileDirect,
+          value: manual,
+          onChanged: (v) => onChanged(v ? ProxyMode.manual : ProxyMode.none),
+        ),
+        if (manual) ...[
+          const SizedBox(height: 10),
+          _proxyAddressField(),
+          const SizedBox(height: 4),
+          HintText(tr.proxyAuthHint, color: Palette.faint),
+        ],
+      ];
+    }
+    return [
+      if (showTitle) _FieldTitle(tr.proxy),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          NaiDropdown<ProxyMode>(
+            value: mode,
+            items: ProxyMode.values,
+            itemLabel: (m) => m.label,
+            height: 38,
+            onSelected: onChanged,
+          ),
+          if (mode == ProxyMode.manual) ...[
+            const SizedBox(width: 10),
+            Expanded(child: _proxyAddressField()),
+          ],
+        ],
+      ),
+      const SizedBox(height: 4),
+      HintText(_proxyHint(), color: Palette.faint),
+    ];
+  }
+
+  String _proxyHint() {
+    switch (mode) {
+      case ProxyMode.none:
+        return tr.directConnection;
+      case ProxyMode.manual:
+        return tr.desktopProxyHint;
+      case ProxyMode.system:
+        Uri target;
+        try {
+          target = NaiClient.parseBaseUrl(baseUrl.isEmpty ? NaiClient.officialUrl : baseUrl);
+        } on NaiException {
+          target = Uri.parse(NaiClient.officialUrl);
+        }
+        if (isLoopbackHost(target.host)) return tr.localDirect;
+        final system = SystemProxy.read();
+        final server = proxyFor(target, ProxyMode.system, '', system: () => system);
+        if (server != null) return tr.systemProxyFor(target.host, server.label);
+        if (!system.isEmpty) return tr.proxyBypass(target.host);
+        if (system.autoConfig) {
+          return tr.pacUnsupported;
+        }
+        return tr.noSystemProxy;
+    }
+  }
+}
+
+class ApiKeyField extends StatefulWidget {
+  const ApiKeyField({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    this.onSubmitted,
+    this.hint,
+    this.error,
+  });
+
+  final TextEditingController controller;
+  final VoidCallback onChanged;
+  final VoidCallback? onSubmitted;
+  final String? hint;
+  final String? error;
+
+  @override
+  State<ApiKeyField> createState() => _ApiKeyFieldState();
+}
+
+class _ApiKeyFieldState extends State<ApiKeyField> {
+  bool _showKey = false;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: widget.controller,
+    obscureText: !_showKey,
+    autocorrect: false,
+    enableSuggestions: false,
+    enableIMEPersonalizedLearning: false,
+    decoration: InputDecoration(
+      hintText: widget.hint,
+      errorText: widget.error,
+      errorMaxLines: 3,
+      suffixIcon: IconButton(
+        tooltip: _showKey ? tr.hide : tr.show,
+        icon: Icon(_showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+        onPressed: () => setState(() => _showKey = !_showKey),
+      ),
+    ),
+    onChanged: (_) => widget.onChanged(),
+    onSubmitted: (_) => widget.onSubmitted?.call(),
+  );
 }
 
 /// 宽窗口：左边一列分类。

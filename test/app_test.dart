@@ -11,6 +11,9 @@ import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
 import 'package:esora/features/generate/history_panel.dart';
 import 'package:esora/features/generate/position_editor.dart';
+import 'package:esora/features/generate/prompt_box.dart';
+import 'package:esora/features/generate/widgets.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -239,9 +242,68 @@ void main() {
   testWidgets('连上后显示余额和预计消耗', (tester) async {
     await pumpPage(tester, const Size(1400, 900), connected: true);
     expect(find.text('500'), findsOneWidget);
-    // Opus 还有 V5 体力，第一张免费，生成按钮右边的消耗是 0。
+    // 单张免费时提示额度来源，不显示图片序号。
     expect(find.text('0'), findsOneWidget);
+    expect(find.byTooltip('使用 Opus 免费生成额度'), findsOneWidget);
     expect(find.text('Opus 免费生成剩余 73%'), findsOneWidget);
+
+    final c = tester.widget<GenerateButton>(find.byType(GenerateButton)).controller;
+    c.update((p) => p.nSamples = 2);
+    await tester.pumpAndSettle();
+    expect(c.cost!.anlas, greaterThan(0));
+    expect(find.byTooltip('预计消耗点数'), findsOneWidget);
+    expect(find.byTooltip('使用 Opus 免费生成额度'), findsNothing);
+
+    c.settings.batchCount = 3;
+    c.update((p) => p.nSamples = 1);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('每批预计消耗点数，共 3 批'), findsOneWidget);
+  });
+
+  testWidgets('预设悬浮提示按标签折行，宽屏限宽，窄屏不超出窗口', (tester) async {
+    final c = GenerateController(
+      settings: AppSettings(
+        params: GenerationParams(model: ImageModel.v5Full, effort: Effort.high),
+      ),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
+    );
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    final tags = ucPresetText(c.params.model, UcPreset.heavy);
+    for (final width in [1920.0, 320.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(width: 400, child: PromptBox(controller: c)),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await mouse.moveTo(tester.getCenter(find.byType(ChipDropdown<UcPreset>)));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      final tip = find.textContaining('lowres,', findRichText: true);
+      final text = tester.widget<RichText>(tip).text.toPlainText();
+      expect(text.replaceAll('\u00a0', ' '), tags);
+      expect(text, contains('too\u00a0many\u00a0watermarks'));
+      final rect = tester.getRect(tip);
+      expect(rect.width, lessThanOrEqualTo(360));
+      expect(rect.height, greaterThan(36));
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(width));
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+    }
+    await mouse.removePointer();
+    await finish(tester, c);
   });
 
   testWidgets('没连接就生成：提示并打开设置', (tester) async {
