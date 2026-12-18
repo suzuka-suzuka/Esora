@@ -439,6 +439,72 @@ void main() {
     });
   });
 
+  testWidgets('832 × 1216 连续局部重绘：沿用上次结果，保留两处改动和远处原图', (tester) async {
+    await tester.runAsync(() async {
+      const w = 832, h = 1216;
+      final colors = [
+        await solidPng(w, h, const Color(0xFFFF0000)),
+        await solidPng(w, h, const Color(0xFF00FF00)),
+      ];
+      var calls = 0;
+      final c = make(
+        MockClient((request) async {
+          if (request.url.path == '/user/subscription') return _account();
+          final body = jsonDecode(request.body) as Map;
+          expect(body['action'], 'infill');
+          final input = base64Decode(body['parameters']['image'] as String);
+          expect(await redAt(input, 160, 160), calls == 0 ? 0 : 255);
+          return http.Response.bytes(colors[calls++], 200, headers: {'content-type': 'image/png'});
+        }),
+      );
+      await c.setBaseImage(await solidPng(w, h, const Color(0xFF0000FF)));
+      for (final center in [20.0, 70.0]) {
+        c.setMask(MaskGrid.forCanvas(w, h)..stamp(center, center, 16));
+        await c.generate();
+        expect(c.error, isNull);
+        expect(c.busy, isFalse);
+        expect(await c.useAsBaseImage(c.history.first), isTrue);
+      }
+      expect(calls, 2);
+      expect(c.history, hasLength(2));
+      final pixels = await decodeRgba(await c.history.first.readBytes(), w, h);
+      List<int> pixel(int n) {
+        final start = (n * w + n) * 4;
+        return pixels.sublist(start, start + 4);
+      }
+
+      expect(pixel(160), [255, 0, 0, 255]);
+      expect(pixel(560), [0, 255, 0, 255]);
+      expect(pixel(800), [0, 0, 255, 255]);
+      await finish(c);
+    });
+  });
+
+  testWidgets('重绘合成图全透明时报错，不存空图，保留蒙版并可继续生成', (tester) async {
+    await tester.runAsync(() async {
+      final blank = encodePng(Uint8List(512 * 512 * 4), 512, 512);
+      var response = blank;
+      final c = make(
+        MockClient((request) async {
+          if (request.url.path == '/user/subscription') return _account();
+          return http.Response.bytes(response, 200, headers: {'content-type': 'image/png'});
+        }),
+      );
+      await c.setBaseImage(blank);
+      c.setMask(MaskGrid.forCanvas(512, 512)..stamp(32, 32, 8));
+      await c.generate();
+      expect(c.error, contains('全透明'));
+      expect(c.history, isEmpty);
+      expect(c.baseImage!.hasMask, isTrue);
+      expect(c.busy, isFalse);
+      response = _redPng(512, 512);
+      await c.generate();
+      expect(c.error, isNull);
+      expect(await redAt(await c.history.single.readBytes(), 256, 256), 255);
+      await finish(c);
+    });
+  });
+
   testWidgets('用作基础图：同一张图再点不会清掉蒙版；读不出来的图报错', (tester) async {
     await tester.runAsync(() async {
       final c = make(MockClient((_) async => _account()));

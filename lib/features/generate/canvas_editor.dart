@@ -14,6 +14,7 @@ import 'package:pasteboard/pasteboard.dart';
 import '../../app/palette.dart';
 import '../../app/phone_layout.dart';
 import '../../core/canvas_pixels.dart';
+import '../../core/local_image.dart';
 import '../../core/mask_grid.dart';
 import '../../core/save_location.dart';
 import '../../core/settings.dart';
@@ -687,7 +688,13 @@ class _CanvasEditorState extends State<CanvasEditor> {
       if (cached != null) {
         doc = CanvasDocument.fromSnapshot(cached);
       } else if (bytes != null) {
-        final image = await _decode(bytes);
+        final image = widget.maskMode && Platform.isWindows
+            ? await LocalImageProvider(
+                bytes: bytes,
+                width: _maxCanvasSide,
+                height: _maxCanvasSide,
+              ).decodeImage()
+            : await _decode(bytes);
         doc = CanvasDocument(image.width, image.height)..addLayer(image: image, save: false);
         doc.clearHistory();
       } else {

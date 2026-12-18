@@ -4,11 +4,13 @@ import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart' show getCrc32;
 
+import 'package:esora/core/cpu_image.dart';
 import 'package:esora/core/image_ops.dart';
 import 'package:esora/core/inpaint.dart';
 import 'package:esora/core/mask_grid.dart';
 import 'package:esora/core/png_metadata.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 /// 纯色 PNG，测试用。要在 tester.runAsync 里调用。
 Future<Uint8List> solidPng(
@@ -49,6 +51,25 @@ Future<int> redAt(Uint8List png, int x, int y) async {
 }
 
 void main() {
+  test('CPU 读取保留原始半透明像素，缩放时不混入完全透明的隐藏色', () {
+    final rgba = Uint8List.fromList([200, 0, 0, 128, 0, 255, 0, 0]);
+    final src = decodeCpuImage(encodePng(rgba, 2, 1))!;
+    expect(sampleRgba(src, 2, 1), rgba);
+    expect(sampleRgba(src, 1, 1), [200, 0, 0, 64]);
+    expect(sampleRgba(src, 3, 1).sublist(4, 8), [200, 0, 0, 64]);
+  });
+
+  test('CPU 聚焦裁剪按小数坐标取样，放大不掺入框外颜色，RGB 补足不透明度', () {
+    final src = img.Image(width: 4, height: 1)
+      ..setPixelRgb(0, 0, 0, 255, 0)
+      ..setPixelRgb(1, 0, 255, 0, 0)
+      ..setPixelRgb(2, 0, 0, 0, 255)
+      ..setPixelRgb(3, 0, 0, 255, 0);
+    final crop = sampleRgba(src, 3, 1, source: const ui.Rect.fromLTWH(1, 0, 2, 1));
+    expect(crop, [255, 0, 0, 255, 128, 0, 128, 255, 0, 0, 255, 255]);
+    expect(sampleRgba(src, 1, 1, source: const ui.Rect.fromLTWH(1.25, 0, 1, 1)), [191, 0, 64, 255]);
+  });
+
   testWidgets('读尺寸；尺寸对的 PNG 原样返回，不对的缩放', (tester) async {
     await tester.runAsync(() async {
       final png = await solidPng(40, 60);

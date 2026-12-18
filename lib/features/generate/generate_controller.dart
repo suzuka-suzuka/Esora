@@ -164,7 +164,9 @@ class BaseImage {
   /// 生成时只把这块放大到约 1MP 重画，再贴回。没框时为空。
   CellRect? focusArea;
 
-  late final ImageProvider image = MemoryImage(bytes);
+  late final ImageProvider image = Platform.isWindows
+      ? LocalImageProvider(bytes: bytes)
+      : MemoryImage(bytes);
 
   bool get hasMask => mask?.isNotEmpty ?? false;
   bool get focused => hasMask && focusArea != null;
@@ -1740,7 +1742,8 @@ class GenerateController extends ChangeNotifier {
     final mask = grid.resized(w ~/ 8, h ~/ 8);
     final cells = _focusCells(base, w, h);
     if (cells != null) return _prepareFocused(base, mask, cells, w, h);
-    final baseRgba = await decodeRgba(base.bytes, w, h);
+    final prepared = await prepareInpaintImage(base.bytes, w, h);
+    final baseRgba = prepared.canvas;
     final masks = await Isolate.run(() {
       final request = mask.toRgba();
       if (!request.contains(255)) throw MaskTooSmall();
@@ -1750,15 +1753,14 @@ class GenerateController extends ChangeNotifier {
       );
     });
     return _PreparedBase(
-      await fitToPng(base.bytes, w, h),
+      prepared.png,
       mask: masks.request,
       compose: (generated) async {
         final result = await decodeRgba(generated, w, h);
         final chunks = pngTextChunks(generated);
         final coverage = masks.coverage;
         return Isolate.run(
-          () =>
-              encodePng(compositeInpainting(baseRgba, result, coverage), w, h, textChunks: chunks),
+          () => encodeInpaintResult(compositeInpainting(baseRgba, result, coverage), w, h, chunks),
         );
       },
     );
@@ -1794,8 +1796,13 @@ class GenerateController extends ChangeNotifier {
     final kx = base.width / w, ky = base.height / h;
     final source = Rect.fromLTWH(crop.x * kx, crop.y * ky, crop.width * kx, crop.height * ky);
     final regionMask = mask.crop(cells);
-    final inputBase = await decodeRgba(base.bytes, tw, th, source: source);
-    final canvasBase = await decodeRgba(base.bytes, w, h);
+    final prepared = await prepareInpaintImage(
+      base.bytes,
+      w,
+      h,
+      focus: (source: source, width: tw, height: th),
+    );
+    final inputBase = prepared.input, canvasBase = prepared.canvas;
     final masks = await Isolate.run(() {
       final request = regionMask.resized(tw ~/ 8, th ~/ 8).toRgba();
       if (!request.contains(255)) throw MaskTooSmall();
@@ -1812,7 +1819,7 @@ class GenerateController extends ChangeNotifier {
       );
     });
     return _PreparedBase(
-      await cropToPng(base.bytes, source, tw, th),
+      prepared.png,
       mask: masks.request,
       requestWidth: tw,
       requestHeight: th,
@@ -1822,7 +1829,7 @@ class GenerateController extends ChangeNotifier {
         final coverage = masks.coverage;
         final cropMask = masks.cropMask;
         return Isolate.run(
-          () => encodePng(
+          () => encodeInpaintResult(
             compositeFocused(
               base: canvasBase,
               width: w,
@@ -1833,7 +1840,7 @@ class GenerateController extends ChangeNotifier {
             ),
             w,
             h,
-            textChunks: chunks,
+            chunks,
           ),
         );
       },

@@ -1,8 +1,13 @@
-// 图生图和局部重绘要用的图片处理：读尺寸、缩放成 PNG、画蒙版。用的都是 Flutter 自带的 dart:ui。
+// 图生图和局部重绘要用的图片处理：读尺寸、缩放成 PNG、画蒙版。
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../l10n/language.dart';
+import 'cpu_image.dart';
+import 'inpaint.dart' show encodePng;
 import 'pixel_snap.dart';
 
 /// 读图片的像素尺寸，不完整解码。读不出来会抛异常。
@@ -121,8 +126,51 @@ Future<Uint8List> cropToPng(Uint8List bytes, ui.Rect crop, int width, int height
   return _encodePng(recorder.endRecording(), width, height);
 }
 
+/// Windows 上 Impeller 的纹理回读可能卡住，或成功返回全零像素。
+/// 一次解码得到贴回用的画布和请求区域，发图时也直接使用这份像素。
+Future<({Uint8List canvas, Uint8List input, Uint8List png})> prepareInpaintImage(
+  Uint8List bytes,
+  int width,
+  int height, {
+  ({ui.Rect source, int width, int height})? focus,
+}) async {
+  if (Platform.isWindows) {
+    return Isolate.run(() {
+      final image = decodeCpuImage(bytes);
+      if (image == null) throw FormatException(tr.imageUnreadable);
+      final canvas = sampleRgba(image, width, height);
+      if (focus == null) {
+        final reuse = _isPng(bytes) && image.width == width && image.height == height;
+        return (
+          canvas: canvas,
+          input: canvas,
+          png: reuse ? bytes : encodePng(canvas, width, height),
+        );
+      }
+      final input = sampleRgba(image, focus.width, focus.height, source: focus.source);
+      return (canvas: canvas, input: input, png: encodePng(input, focus.width, focus.height));
+    });
+  }
+  final canvas = await decodeRgba(bytes, width, height);
+  if (focus == null) {
+    return (canvas: canvas, input: canvas, png: await fitToPng(bytes, width, height));
+  }
+  return (
+    canvas: canvas,
+    input: await decodeRgba(bytes, focus.width, focus.height, source: focus.source),
+    png: await cropToPng(bytes, focus.source, focus.width, focus.height),
+  );
+}
+
 /// 解码成 [width] × [height] 的 RGBA（非预乘）。给了 [source] 时只取原图的这一块；尺寸不同时缩放。
 Future<Uint8List> decodeRgba(Uint8List bytes, int width, int height, {ui.Rect? source}) async {
+  if (Platform.isWindows) {
+    return Isolate.run(() {
+      final image = decodeCpuImage(bytes);
+      if (image == null) throw FormatException(tr.imageUnreadable);
+      return sampleRgba(image, width, height, source: source);
+    });
+  }
   final image = await _decode(bytes);
   try {
     final src = source ?? ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());

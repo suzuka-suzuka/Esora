@@ -184,6 +184,21 @@ Uint8List compositeFocused({
 
 // ---------------------------------------------------------------- PNG
 
+/// 只检查最终合成图，原图和蒙版区域都可以透明。空白结果不能当作成功出图写入历史。
+Uint8List encodeInpaintResult(Uint8List rgba, int width, int height, List<Uint8List> chunks) {
+  for (var i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] != 0) return encodePng(rgba, width, height, textChunks: chunks);
+  }
+  throw const _EmptyInpaintResult();
+}
+
+class _EmptyInpaintResult implements Exception {
+  const _EmptyInpaintResult();
+
+  @override
+  String toString() => tr.fullyTransparent;
+}
+
 final _crcTable = List<int>.generate(256, (n) {
   var c = n;
   for (var k = 0; k < 8; k++) {

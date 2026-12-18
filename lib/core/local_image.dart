@@ -10,6 +10,7 @@ import 'package:flutter/painting.dart';
 import 'package:image/image.dart' as img;
 
 import '../l10n/language.dart';
+import 'cpu_image.dart';
 
 /// Windows 上 Impeller 可能成功返回一张全零的图。缩略图在后台用 CPU
 /// 解码和缩放，历史里的原图也在后台解码，保持原尺寸。
@@ -80,13 +81,8 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
 
   _DecodedPixels? _decodePixels() {
     final data = bytes ?? File(path!).readAsBytesSync();
-    final decoded = img.decodeImage(data, frame: 0);
-    if (decoded == null) return null;
-    var source = decoded;
-    if ((source.exif.imageIfd.orientation ?? 1) != 1) source = img.bakeOrientation(source);
-    if (source.hasPalette || source.format != img.Format.uint8 || source.numChannels < 3) {
-      source = source.convert(format: img.Format.uint8, numChannels: 4);
-    }
+    var source = decodeCpuImage(data);
+    if (source == null) return null;
     // 先预乘再取区域平均，防止透明背景的颜色渗到轮廓里。
     if (source.numChannels == 4) {
       final rgba = source.toUint8List();
