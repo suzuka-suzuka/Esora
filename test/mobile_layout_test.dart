@@ -547,6 +547,77 @@ void main() {
     await finish(t);
   });
 
+  for (final (label, closeLabel) in [('参数', '关闭生成参数'), ('历史', '关闭历史')]) {
+    testWidgets('$label从底部滑入，关闭时滑回底部，底栏保持固定', (t) async {
+      await start(t);
+      final button = find.byTooltip(label);
+      final close = find.byTooltip(closeLabel);
+      final bottomBar = t.getRect(button);
+      final workspaceBottom = t.getBottomLeft(bar).dy;
+      double top() => t.getTopLeft(close).dy;
+
+      await t.tap(button);
+      await t.pump();
+      expect(top(), greaterThanOrEqualTo(workspaceBottom));
+      await t.pump(const Duration(milliseconds: 55));
+      final entering = top();
+      expect(entering, lessThan(workspaceBottom));
+      expect(bar, findsOneWidget);
+      expect(t.getRect(button), bottomBar);
+      // Flutter 在超过 220 ms 的第一帧将动画标记为结束。
+      await t.pump(const Duration(milliseconds: 166));
+      final opened = top();
+      expect(opened, lessThan(entering));
+      expect(bar, findsNothing);
+
+      await t.tap(close);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 55));
+      expect(top(), inExclusiveRange(opened, workspaceBottom));
+      expect(bar, findsOneWidget);
+      expect(t.getRect(button), bottomBar);
+      await t.pump(const Duration(milliseconds: 166));
+      expect(close, findsNothing);
+      expect(bar.hitTestable(), findsOneWidget);
+      await finish(t);
+    });
+  }
+
+  testWidgets('滑动中反复切换参数和历史，返回后恢复原提示词面板', (t) async {
+    await start(t);
+    await tap(t, bar);
+    await tap(t, find.text('片段'));
+    for (final label in ['历史', '参数', '历史']) {
+      await t.tap(find.byTooltip(label));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 60));
+      expect(history, findsOneWidget);
+    }
+    await t.pumpAndSettle();
+    expect(find.byTooltip('关闭生成参数'), findsNothing);
+    expect(find.byTooltip('关闭历史').hitTestable(), findsOneWidget);
+    await back(t);
+    expect(history, findsNothing);
+    expect(find.text('新建片段'), findsOneWidget);
+    await finish(t);
+  });
+
+  testWidgets('系统关闭动画时历史面板立即展开和收起', (t) async {
+    final dispatcher = t.binding.platformDispatcher;
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    await start(t);
+    await t.tap(find.byTooltip('历史'));
+    await t.pump();
+    expect(bar, findsNothing);
+    await t.tap(find.byTooltip('关闭历史'));
+    await t.pump();
+    expect(history, findsNothing);
+    await finish(t);
+  });
+
   testWidgets('历史点按回大图，长按按需复用、取消多选和取消删除', (t) async {
     await start(t);
     await fillHistory(t);

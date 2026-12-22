@@ -42,7 +42,14 @@ class MobileGenerateLayout extends StatefulWidget {
   State<MobileGenerateLayout> createState() => _MobileGenerateLayoutState();
 }
 
-class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
+class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with TickerProviderStateMixin {
+  static const _slideDuration = Duration(milliseconds: 220);
+  static const _slideCurve = Cubic(0.22, 1, 0.36, 1);
+  late final _slides = {
+    _MobileOverlay.settings: AnimationController(vsync: this, duration: _slideDuration),
+    _MobileOverlay.history: AnimationController(vsync: this, duration: _slideDuration),
+  };
+
   bool _sheetOpen = false;
   int _sheetTab = 0; // 0: 提示词, 1: 参考图, 2: 片段
   double _sheetFraction = 0.6;
@@ -52,15 +59,38 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
 
   GenerateController get _c => widget.controller;
 
+  @override
+  void dispose() {
+    for (final slide in _slides.values) {
+      slide.dispose();
+    }
+    super.dispose();
+  }
+
+  void _setOverlay(_MobileOverlay next) {
+    if (_overlay == next) return;
+    if (_overlay == _MobileOverlay.history) _c.clearHistorySelection();
+    final outgoing = _slides[_overlay];
+    final incoming = _slides[next];
+    _overlay = next;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      outgoing?.value = 0;
+      incoming?.value = 1;
+    } else {
+      // 两个面板各自从当前位置滑动，快速切换时也能直接折返。
+      outgoing?.animateBack(0, curve: _slideCurve);
+      incoming?.animateTo(1, curve: _slideCurve);
+    }
+  }
+
   void _toggleOverlay(_MobileOverlay target) {
     FocusScope.of(context).unfocus();
-    if (_overlay == _MobileOverlay.history) _c.clearHistorySelection();
-    setState(() => _overlay = _overlay == target ? _MobileOverlay.none : target);
+    setState(() => _setOverlay(_overlay == target ? _MobileOverlay.none : target));
   }
 
   void _openSheet([int tab = 0]) {
     setState(() {
-      _overlay = _MobileOverlay.none;
+      _setOverlay(_MobileOverlay.none);
       _sheetOpen = true;
       _sheetTab = tab;
     });
@@ -78,10 +108,9 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
 
   void _showResult() {
     FocusScope.of(context).unfocus();
-    if (_overlay == _MobileOverlay.history) _c.clearHistorySelection();
     if (_c.editingPositions) _c.setEditingPositions(false);
     setState(() {
-      _overlay = _MobileOverlay.none;
+      _setOverlay(_MobileOverlay.none);
       _sheetOpen = false;
     });
   }
@@ -129,38 +158,55 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Visibility(
-                    visible: _overlay == _MobileOverlay.none,
-                    maintainState: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (!veryShort && !(_sheetOpen && (keyboard || bounds.maxHeight < 420)))
-                          _topBar(),
-                        Expanded(child: _workspace(keyboard)),
-                      ],
-                    ),
-                  ),
-                  if (_overlay == _MobileOverlay.settings) _settingsPage(),
-                  if (_overlay == _MobileOverlay.history)
-                    ColoredBox(
-                      color: Palette.panel,
-                      child: HistoryPanel(
-                        controller: _c,
-                        onCollapse: () => _toggleOverlay(_MobileOverlay.history),
-                        onSelected: _showResult,
-                      ),
-                    ),
-                ],
+              child: _withOverlays(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!veryShort && !(_sheetOpen && (keyboard || bounds.maxHeight < 420)))
+                      _topBar(),
+                    Expanded(child: _workspace(keyboard)),
+                  ],
+                ),
               ),
             ),
             if (!veryShort || (!_sheetOpen && _overlay == _MobileOverlay.none)) _bottomBar(),
           ],
         );
       },
+    );
+  }
+
+  Widget _withOverlays(Widget workspace) {
+    // 每帧只移动面板，保留面板内容和底下的预览，滑出后再卸载面板。
+    late final settings = _settingsPage();
+    late final history = HistoryPanel(
+      controller: _c,
+      onCollapse: () => _toggleOverlay(_MobileOverlay.history),
+      onSelected: _showResult,
+    );
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: Listenable.merge(_slides.values),
+        builder: (context, _) {
+          final covered = _slides.values.any((slide) => slide.isCompleted);
+          return IgnorePointer(
+            ignoring: _slides.values.any((slide) => slide.isAnimating),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Visibility(visible: !covered, maintainState: true, child: workspace),
+                for (final MapEntry(key: panel, value: slide) in _slides.entries)
+                  if (!slide.isDismissed)
+                    FractionalTranslation(
+                      key: ValueKey(panel),
+                      translation: Offset(0, 1 - slide.value),
+                      child: panel == _MobileOverlay.settings ? settings : history,
+                    ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
