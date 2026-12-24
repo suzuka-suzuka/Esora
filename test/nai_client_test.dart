@@ -175,19 +175,32 @@ void main() {
         httpClient: MockClient((_) async => http.Response(jsonEncode(data), 200)),
       ).account();
       final future = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
-      // 额度只看 isNegative：百分比是 0 但没用成负数也算有；用成负数时买的额度也不算。
+      // 常规额度仍可用，或储备电池有余额，都能抵扣。
       expect(
         (await parse({
           'usage': {'isNegative': false, 'percent': 0},
         })).v5Allowance,
         true,
       );
-      expect(
-        (await parse({
-          'usage': {'isNegative': true, 'percent': 0, 'purchasedPercent': 50},
-        })).v5Allowance,
-        false,
-      );
+      final battery = await parse({
+        'usage': {'isNegative': true, 'percent': 0, 'purchasedPercent': 350},
+      });
+      expect(battery.usagePercent, 0);
+      expect(battery.purchasedPercent, 350);
+      expect(battery.v5Allowance, true);
+      final last = await parse({
+        'usage': {'isNegative': true, 'percent': 0, 'purchasedPercent': 0},
+        'relay': {'billing': 'local', 'v5MediumOnly': true},
+      });
+      expect(last.v5Allowance, false);
+      expect(last.v5MediumOnly, true);
+      for (final invalid in [null, -1, 0, '100']) {
+        final empty = await parse({
+          'usage': {'isNegative': true, 'percent': 0, 'purchasedPercent': invalid},
+        });
+        expect(empty.purchasedPercent, 0);
+        expect(empty.v5Allowance, false);
+      }
       expect((await parse({})).v5Allowance, true);
       // 到期时间没过还要等级大于 0；B2B 等内部账号（accountType 1–4）总是有效。
       expect((await parse({'tier': 3, 'expiresAt': future})).active, true);

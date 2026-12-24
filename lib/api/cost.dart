@@ -54,8 +54,8 @@ CostEstimate? estimateCost(
   if (account == null) return null;
   final v5 = _pricedAsV5(p, action);
   final area = p.width * p.height;
-  // 官网：模型有 Opus 用量上限（V5）且额度用成负数时，第一张不免费。
-  final allowance = !v5 || account.v5Allowance;
+  // V5 首张抵扣可以使用常规体力或额外体力。
+  final allowance = !v5 || account.v5Allowance || (p.isMedium && account.v5MediumOnly);
   final free = _opus(account) && allowance && area <= 1048576 && p.effectiveSteps <= 28;
 
   final raw =

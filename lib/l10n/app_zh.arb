@@ -643,6 +643,8 @@
   "switchMode": "现在是{currentMode}模式，点击换成{nextMode}",
   "@switchMode": {"placeholders": {"currentMode": {"type": "Object"}, "nextMode": {"type": "Object"}}},
   "newBadge": "新",
+  "extraUsage": "额外体力 {percent}%",
+  "@extraUsage": {"placeholders": {"percent": {"type": "Object"}}},
   "opusRemaining": "Opus 免费生成剩余 {percent}%",
   "@opusRemaining": {"placeholders": {"percent": {"type": "Object"}}},
   "stopAfterBatch": "这批完成后停止…",

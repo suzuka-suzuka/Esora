@@ -551,6 +551,7 @@
   "economyHint": "「節省」檔花的點數更少，Opus 免費額度也能多生成幾張，但有些設定不能用",
   "switchMode": "現在是{currentMode}模式，點選換成{nextMode}",
   "newBadge": "新",
+  "extraUsage": "額外體力 {percent}%",
   "opusRemaining": "Opus 免費生成剩餘 {percent}%",
   "stopAfterBatch": "這批完成後停止…",
   "cooldownStatus": "冷卻 {seconds} 秒 · 下一批 {next}/{total}",

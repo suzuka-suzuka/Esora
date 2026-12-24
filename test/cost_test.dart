@@ -45,6 +45,31 @@ void main() {
     expect(free.usesStamina, true);
   });
 
+  test('储备电池可抵扣 High 和 Medium 首张，其他图片、参考费和超规格仍收费', () {
+    const battery = AccountInfo(anlas: 0, tier: 3, active: true, purchasedPercent: 100);
+    for (final effort in [Effort.high, Effort.medium]) {
+      final p = GenerationParams(steps: 28, model: ImageModel.v5Full, effort: effort);
+      expect(estimateCost(p, battery)!.anlas, 0);
+      expect(estimateCost(p, battery)!.usesStamina, true);
+      p.nSamples = 2;
+      expect(estimateCost(p, battery)!.anlas, effort == Effort.high ? 30 : 15);
+      p.width = 1536;
+      expect(estimateCost(p, battery)!.usesStamina, false);
+    }
+    final high = GenerationParams(model: ImageModel.v5Full, effort: Effort.high);
+    expect(estimateCost(high, battery, preciseRefs: 1)!.anlas, 5);
+    const expired = AccountInfo(anlas: 0, tier: 3, purchasedPercent: 100);
+    expect(estimateCost(high, expired)!.usesStamina, false);
+  });
+
+  test('最后半张仅能抵扣 Medium', () {
+    const last = AccountInfo(anlas: 0, tier: 3, active: true, v5MediumOnly: true);
+    final p = GenerationParams(model: ImageModel.v5Full, effort: Effort.medium);
+    expect(estimateCost(p, last)!.anlas, 0);
+    p.effort = Effort.high;
+    expect(estimateCost(p, last)!.anlas, greaterThan(0));
+  });
+
   test('V5 Medium 更便宜', () {
     final medium = GenerationParams(steps: 28, model: ImageModel.v5Full, effort: Effort.medium);
     expect(estimateCost(medium, _tablet)!.anlas, 15);

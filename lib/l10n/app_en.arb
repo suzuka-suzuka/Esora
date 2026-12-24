@@ -551,6 +551,7 @@
   "economyHint": "Economy uses less Anlas and stretches your free Opus allowance. Some settings are unavailable.",
   "switchMode": "{currentMode} mode. Switch to {nextMode}",
   "newBadge": "New",
+  "extraUsage": "Extra usage {percent}%",
   "opusRemaining": "Free Opus generations left: {percent}%",
   "stopAfterBatch": "Stopping after this batch…",
   "cooldownStatus": "Wait {seconds} s · Next {next}/{total}",

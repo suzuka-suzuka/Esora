@@ -298,7 +298,13 @@ class _GeneratePageState extends State<GeneratePage> {
         return AiSettingsResetButton(controller: c);
       case 'banner-stack':
         final percent = c.freeUsagePercent;
-        return percent == null ? null : StaminaBar(percent: percent);
+        return percent == null
+            ? null
+            : StaminaBar(
+                percent: percent,
+                purchasedPercent: c.account!.purchasedPercent,
+                mediumOnly: c.account!.v5MediumOnly,
+              );
       case 'generate':
         return GenerateButton(controller: c, onGenerate: _generate);
       case 'results-viewer':
@@ -692,9 +698,16 @@ class _MenuGroupState extends State<_MenuGroup> {
 }
 
 class StaminaBar extends StatelessWidget {
-  const StaminaBar({super.key, required this.percent});
+  const StaminaBar({
+    super.key,
+    required this.percent,
+    this.purchasedPercent = 0,
+    this.mediumOnly = false,
+  });
 
   final double percent;
+  final double purchasedPercent;
+  final bool mediumOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -702,10 +715,21 @@ class StaminaBar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          context.l10n.opusRemaining(value.round()),
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 13, color: Palette.muted),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 2,
+          children: [
+            Text(
+              context.l10n.opusRemaining(value.round()),
+              style: const TextStyle(fontSize: 13, color: Palette.muted),
+            ),
+            if (mediumOnly || purchasedPercent > 0)
+              Text(
+                mediumOnly ? 'Medium × 1' : context.l10n.extraUsage(purchasedPercent.ceil()),
+                style: const TextStyle(fontSize: 13, color: Palette.accent),
+              ),
+          ],
         ),
         const SizedBox(height: 5),
         ClipRRect(

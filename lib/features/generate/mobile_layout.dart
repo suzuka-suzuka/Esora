@@ -758,7 +758,14 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
                     LegacyUcSetting(controller: c),
                   ],
                 ],
-                if (percent != null) ...[const SizedBox(height: 16), StaminaBar(percent: percent)],
+                if (percent != null) ...[
+                  const SizedBox(height: 16),
+                  StaminaBar(
+                    percent: percent,
+                    purchasedPercent: c.account!.purchasedPercent,
+                    mediumOnly: c.account!.v5MediumOnly,
+                  ),
+                ],
               ],
             ),
           ),

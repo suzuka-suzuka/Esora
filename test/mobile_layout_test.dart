@@ -547,6 +547,21 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('窄屏参数页分开展示用尽的常规体力和储备电池余额', (t) async {
+    await start(t, size: const Size(360, 740));
+    c.account = const AccountInfo(
+      anlas: 0,
+      tier: 3,
+      active: true,
+      usagePercent: 0,
+      purchasedPercent: 400,
+    );
+    await tap(t, find.byTooltip('参数'));
+    expect(find.text('Opus 免费生成剩余 0%'), findsOneWidget);
+    expect(find.text('额外体力 400%'), findsOneWidget);
+    await finish(t);
+  });
+
   for (final (label, closeLabel) in [('参数', '关闭生成参数'), ('历史', '关闭历史')]) {
     testWidgets('$label从底部滑入，关闭时滑回底部，底栏保持固定', (t) async {
       await start(t);

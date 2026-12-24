@@ -38,7 +38,7 @@ void main() {
           'tier': 3,
           'active': true,
           'trainingStepsLeft': {'fixedTrainingStepsLeft': 500},
-          'usage': {'isNegative': false, 'percent': 73},
+          'usage': {'isNegative': false, 'percent': 73, 'purchasedPercent': 300},
         }),
         200,
       ),
@@ -246,6 +246,7 @@ void main() {
     expect(find.text('0'), findsOneWidget);
     expect(find.byTooltip('使用 Opus 免费生成额度'), findsOneWidget);
     expect(find.text('Opus 免费生成剩余 73%'), findsOneWidget);
+    expect(find.text('额外体力 300%'), findsOneWidget);
 
     final c = tester.widget<GenerateButton>(find.byType(GenerateButton)).controller;
     c.update((p) => p.nSamples = 2);

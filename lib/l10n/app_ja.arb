@@ -551,6 +551,7 @@
   "economyHint": "節約モードでは Anlas の消費が減り、Opus の無料枠でより多く生成できます。一部の設定は使えません。",
   "switchMode": "現在は{currentMode}モードです。{nextMode}に切り替え",
   "newBadge": "新着",
+  "extraUsage": "追加使用量 {percent}%",
   "opusRemaining": "Opus 無料生成残量 {percent}%",
   "stopAfterBatch": "このバッチの完了後に停止します…",
   "cooldownStatus": "待機 {seconds} 秒 · 次 {next}/{total}",
