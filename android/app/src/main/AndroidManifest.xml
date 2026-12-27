@@ -12,7 +12,7 @@
         android:maxSdkVersion="32"/>
 
     <application
-        android:label="絵空"
+        android:label="Esora"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

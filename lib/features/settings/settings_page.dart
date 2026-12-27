@@ -1038,7 +1038,7 @@ class _About extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingRow(
-          title: '絵空 Esora $appVersion',
+          title: '$appName $appVersion',
           subtitle: context.l10n.clientDescription,
           trailing: OutlinedButton(onPressed: onCheck, child: Text(context.l10n.checkUpdates)),
         ),

@@ -13,20 +13,31 @@ if (Test-Path -LiteralPath $key) { throw 'Esora is already installed for this us
 $id = "Esora test $([guid]::NewGuid())"
 $dir = Join-Path ([IO.Path]::GetTempPath()) $id
 $group = Join-Path ([Environment]::GetFolderPath('Programs')) 'Esora'
-if (Test-Path -LiteralPath "$group\絵空 Esora.lnk") { throw 'Existing Esora shortcut' }
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+$menuLink = Join-Path $group 'Esora.lnk'
+$desktopLink = Join-Path $desktop 'Esora.lnk'
+$legacyLinks = @("$group\絵空 Esora.lnk", "$desktop\絵空 Esora.lnk")
+$allLinks = $legacyLinks + @($menuLink, $desktopLink)
+if ($allLinks | Where-Object { Test-Path -LiteralPath $_ }) { throw 'Existing Esora shortcut' }
 $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
 $log = Join-Path (Split-Path $PSScriptRoot) 'build/installer-test.log'
-$installFlags = $flags + @('/MERGETASKS="!desktopicon"', ('/DIR="' + $dir + '"'), ('/LOG="' + $log + '"'))
+$installFlags = $flags + @(('/DIR="' + $dir + '"'), ('/LOG="' + $log + '"'))
 $uninstaller = "$dir\unins000.exe"
 $portable = "$dir portable"
 try {
     foreach ($pass in 1, 2) {
-        $installArgs = if ($pass -eq 1) { $installFlags } else { $installFlags + '/ESORAUPDATE=1' }
+        $installArgs = if ($pass -eq 1) {
+            $installFlags + '/MERGETASKS="!desktopicon"'
+        } else {
+            $installFlags + @('/ESORAUPDATE=1', '/MERGETASKS="desktopicon"')
+        }
         $p = Start-Process -FilePath $setup.FullName -ArgumentList $installArgs -WindowStyle Hidden -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "Install exited with $($p.ExitCode)" }
-        if (!(Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath "$group\絵空 Esora.lnk")) {
+        if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayName) -cne 'Esora' -or
+            !(Test-Path -LiteralPath $menuLink) -or (Test-Path -LiteralPath $desktopLink) -ne ($pass -eq 2) -or
+            ($legacyLinks | Where-Object { Test-Path -LiteralPath $_ })) {
             Get-Content -LiteralPath $log -Tail 32
-            throw "Missing uninstall registration or shortcut: $key, $group"
+            throw "Unexpected display name or shortcuts after install pass $pass"
         }
         foreach ($path in "$dir\esora.exe", $uninstaller) {
             $sig = Get-AuthenticodeSignature -LiteralPath $path
@@ -54,7 +65,12 @@ try {
                 Set-Content -LiteralPath "$oldAssets\old.shaderbundle" -Value 'old version'
             }
         }
-        if ($pass -eq 1) { Set-Content -LiteralPath "$dir\LICENSE" -Value 'test replacement' }
+        if ($pass -eq 1) {
+            Set-Content -LiteralPath "$dir\LICENSE" -Value 'test replacement'
+            # 模拟旧版在开始菜单和桌面创建的两个快捷方式。
+            Copy-Item -LiteralPath $menuLink -Destination $legacyLinks[1]
+            Rename-Item -LiteralPath $menuLink -NewName (Split-Path $legacyLinks[0] -Leaf)
+        }
     }
     # 安装版和免安装版并存。更新后者不能转成安装版或改写前者的卸载位置。
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $portable)
@@ -77,7 +93,8 @@ try {
         if ($p.ExitCode -ne 0) { throw "Uninstall exited with $($p.ExitCode)" }
     }
 }
-if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath "$group\絵空 Esora.lnk")) {
+if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $dir) -or
+    ($allLinks | Where-Object { Test-Path -LiteralPath $_ })) {
     throw 'Incomplete uninstall'
 }
 Write-Host 'Uninstall verified'

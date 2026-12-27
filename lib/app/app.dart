@@ -16,6 +16,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../l10n/language.dart';
 import 'palette.dart';
 import 'shell.dart';
+import 'version.dart';
 import 'window_frame.dart';
 
 class EsoraApp extends StatefulWidget {
@@ -87,7 +88,7 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Esora',
+      title: appName,
       debugShowCheckedModeBanner: false,
       locale: _language.locale,
       supportedLocales: AppLocalizations.supportedLocales,

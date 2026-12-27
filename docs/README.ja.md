@@ -1,8 +1,8 @@
-# 絵空 Esora
+# Esora
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · 日本語
 
-絵空（Esora）は Windows と Android で使える非公式の NovelAI 画像生成クライアントです。NovelAI の永続トークン、または NovelAI 互換サービスの API キーを利用できます。NovelAI との提携関係はありません。
+Esora は Windows と Android で使える非公式の NovelAI 画像生成クライアントです。NovelAI の永続トークン、または NovelAI 互換サービスの API キーを利用できます。NovelAI との提携関係はありません。
 
 ## 表示言語を選ぶ
 

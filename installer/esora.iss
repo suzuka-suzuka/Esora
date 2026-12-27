@@ -1,6 +1,6 @@
 [Setup]
 AppId={{85524E41-B348-4429-8C77-91C3E667DF09}
-AppName=絵空 Esora
+AppName=Esora
 AppVersion={#AppVersion}
 AppPublisher=suzuka-suzuka
 AppPublisherURL=https://github.com/suzuka-suzuka/Esora
@@ -8,7 +8,7 @@ AppSupportURL=https://github.com/suzuka-suzuka/Esora/issues
 AppUpdatesURL=https://github.com/suzuka-suzuka/Esora/releases/latest
 VersionInfoVersion={#FileVersion}
 VersionInfoProductVersion={#FileVersion}
-VersionInfoDescription=絵空 Esora Setup
+VersionInfoDescription=Esora Setup
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -20,7 +20,7 @@ DisableDirPage=auto
 WizardStyle=modern dynamic
 SetupIconFile=..\windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\esora.exe
-UninstallDisplayName=絵空 Esora
+UninstallDisplayName=Esora
 OutputBaseFilename=Esora-v{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
@@ -55,11 +55,11 @@ Type: filesandordirs; Name: "{app}\data\flutter_assets\packages\flutter_vrm"; Ch
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\絵空 Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Check: not PortableUpdate
-Name: "{userdesktop}\絵空 Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not PortableUpdate
+Name: "{group}\Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Check: not PortableUpdate
+Name: "{userdesktop}\Esora"; Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not PortableUpdate
 
 [Run]
-Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,絵空 Esora}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Esora}"; Flags: postinstall nowait skipifsilent
 Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RestartAfterUpdate
 
 [Code]
@@ -95,6 +95,33 @@ begin
       'Software\Microsoft\Windows\CurrentVersion\Uninstall\{85524E41-B348-4429-8C77-91C3E667DF09}_is1',
       'InstallLocation', Installed) then
     Result := CompareText(AddBackslash(Installed), AddBackslash(ExpandConstant('{param:DIR|}'))) <> 0;
+end;
+
+// 只清理指向本次安装的旧版快捷方式，保留用户改过目标或添加了参数的链接。
+procedure RemoveLegacyShortcut(const Folder: String);
+var
+  Path: String;
+  Shell, Link: Variant;
+begin
+  Path := AddBackslash(Folder) + '絵空 Esora.lnk';
+  if not FileExists(Path) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    if (CompareText(Link.TargetPath, ExpandConstant('{app}\esora.exe')) = 0) and
+       (Link.Arguments = '') then
+      if not DeleteFile(Path) then Log('Could not remove old shortcut: ' + Path);
+  except
+    Log('Could not inspect old shortcut: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if PortableUpdate then Exit;
+  RemoveLegacyShortcut(ExpandConstant('{group}'));
+  RemoveLegacyShortcut(ExpandConstant('{userdesktop}'));
 end;
 
 function RestartAfterUpdate: Boolean;

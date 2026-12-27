@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/language.dart';
 import 'palette.dart';
+import 'version.dart';
 
 /// 与 Windows 原生窗口（`windows/runner/flutter_window.cpp`）通信的通道名。
 const windowChannelName = 'esora/window';
@@ -21,7 +22,7 @@ class WindowFrame extends StatefulWidget {
   const WindowFrame({
     super.key,
     required this.child,
-    this.title = 'Esora',
+    this.title = appName,
     this.channel = const MethodChannel(windowChannelName),
     this.enabled,
   });

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/language.dart';
 import 'esora_logo.dart';
 import 'palette.dart';
+import 'version.dart';
 
 /// 手机主页面共用左上角的菜单按钮和左侧导航抽屉。
 class AppMenu extends InheritedWidget {
@@ -120,7 +121,7 @@ class AppDrawer extends StatelessWidget {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      '絵空 Esora',
+                      appName,
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                     ),
                   ),

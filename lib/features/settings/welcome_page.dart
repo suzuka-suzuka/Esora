@@ -6,6 +6,7 @@ import '../../api/nai_client.dart';
 import '../../api/proxy.dart';
 import '../../app/esora_logo.dart';
 import '../../app/palette.dart';
+import '../../app/version.dart';
 import '../../core/settings.dart';
 import '../../l10n/language.dart';
 import '../generate/generate_controller.dart' show ClientFactory;
@@ -509,7 +510,7 @@ class _BrandPanel extends StatelessWidget {
                 EsoraLogo(size: 36, color: Palette.accent),
                 SizedBox(width: 12),
                 Text(
-                  'Esora',
+                  appName,
                   style: TextStyle(fontSize: 26, letterSpacing: 1, fontWeight: FontWeight.w700),
                 ),
               ],

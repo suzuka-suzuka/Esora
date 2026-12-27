@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:esora/api/app_updates.dart';
 import 'package:esora/app/app.dart';
 import 'package:esora/app/shell.dart';
+import 'package:esora/app/version.dart';
 import 'package:esora/core/app_updater.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/settings.dart';
@@ -283,6 +284,7 @@ void main() {
     expect(u.settings.skippedUpdate, 'v0.10.0');
     await tap(t, '设置');
     await tap(t, '关于');
+    expect(find.text('Esora $appVersion'), findsOneWidget);
     await tap(t, '启动时自动检查更新');
     expect(u.settings.autoCheckUpdates, isFalse);
     await tap(t, '检查更新');

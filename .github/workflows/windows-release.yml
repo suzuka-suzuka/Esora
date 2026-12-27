@@ -109,5 +109,5 @@ jobs:
 
           EOF
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "絵空 Esora $tag" --generate-notes --notes-file notes.md \
+            --title "Esora $tag" --generate-notes --notes-file notes.md \
             "${base}-setup.exe" "${base}.zip" SHA256SUMS.txt

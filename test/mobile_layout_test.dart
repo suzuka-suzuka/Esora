@@ -197,6 +197,7 @@ void main() {
     expect(find.byTooltip('取消选中图片'), findsNothing);
     expect(find.byTooltip('图片显示设置'), findsOneWidget);
     await tap(t, menu);
+    expect(find.descendant(of: drawer, matching: find.text('Esora')), findsOneWidget);
     await tap(t, find.byTooltip('关闭菜单'));
     expect(drawer, findsNothing);
     await go('图库');

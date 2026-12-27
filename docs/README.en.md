@@ -1,4 +1,4 @@
-# 絵空 Esora
+# Esora
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · English · [日本語](README.ja.md)
 
