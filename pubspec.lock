@@ -89,14 +89,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.7"
-  data_assets:
-    dependency: transitive
-    description:
-      name: data_assets
-      sha256: "8bfdbf25ec8a0f4b5a3c993042c4ab9996ba354f0b03d40f4e360f3730d71cae"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.20.0"
   dbus:
     dependency: transitive
     description:
@@ -201,32 +193,11 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.1"
-  flat_buffers:
-    dependency: transitive
-    description:
-      name: flat_buffers
-      sha256: "7c1de2d6eb5f3e61e5c50040841109f509deaaf2b12ec0d57b92456d9ea50345"
-      url: "https://pub.dev"
-    source: hosted
-    version: "25.9.23"
   flutter:
     dependency: "direct main"
     description: flutter
     source: sdk
     version: "0.0.0"
-  flutter_gpu:
-    dependency: transitive
-    description: flutter
-    source: sdk
-    version: "0.0.0"
-  flutter_gpu_shaders:
-    dependency: transitive
-    description:
-      name: flutter_gpu_shaders
-      sha256: "7f01082ae88cd5eda3e3aa65335129c8c8838513d35788c229289e87e452c0c1"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.5.3"
   flutter_lints:
     dependency: "direct dev"
     description:
@@ -240,27 +211,11 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  flutter_scene:
-    dependency: "direct main"
-    description:
-      name: flutter_scene
-      sha256: "12637c038aa46e10fcf4ff4b0d80f6b2f8ed98b25a74bbb6658bd646543b8609"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.24.6"
   flutter_test:
     dependency: "direct dev"
     description: flutter
     source: sdk
     version: "0.0.0"
-  flutter_vrm:
-    dependency: "direct main"
-    description:
-      name: flutter_vrm
-      sha256: "429e7a6f154a39052023dcddf6183dd6485159a28260d19850cb6df148fbb0ef"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.1.0-dev.2"
   flutter_web_plugins:
     dependency: transitive
     description: flutter
@@ -538,14 +493,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.1"
-  scene:
-    dependency: transitive
-    description:
-      name: scene
-      sha256: "0a3758a7923701054886117b4a338928cc84ce71a638b4fe1a2fc52671052d27"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.4.2"
   sky_engine:
     dependency: transitive
     description: flutter
@@ -624,7 +571,7 @@ packages:
     source: hosted
     version: "4.6.0"
   vector_math:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: vector_math
       sha256: "92b9910f66ed1057fd4da7b040ae7c74cafacf885bdc81be496928d5049b032d"
@@ -671,14 +618,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.4"
-  yaml_edit:
-    dependency: transitive
-    description:
-      name: yaml_edit
-      sha256: "07c9e63ba42519745182b88ca12264a7ba2484d8239958778dfe4d44fe760488"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.2.4"
 sdks:
   dart: ">=3.14.0 <4.0.0"
   flutter: ">=3.47.0"

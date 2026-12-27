@@ -28,7 +28,7 @@ Download one package from [GitHub Releases](https://github.com/suzuka-suzuka/Eso
 
 **Skip for now** opens the workspace without saving your connection details. Esora remembers that choice. Select **Not connected** to reopen setup or go to **Settings → Connection** to edit your connection.
 
-Esora supports V3 through V5, character prompts and positioning, tag suggestions, prompt snippets and live previews. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections, outpainting and posing VRM, PMX and GLB models.
+Esora supports V3 through V5, character prompts and positioning, tag suggestions, prompt snippets and live previews. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections and outpainting.
 
 Drop or paste an image on Windows, or choose one from your phone's gallery, to import its generation settings. Use **Gallery** to search by prompt or seed, mark favorites and reuse settings.
 

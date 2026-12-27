@@ -46,6 +46,11 @@ ja.MissingUpdateTarget=更新する Esora が見つかりません。インス�
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
+[InstallDelete]
+; 覆盖安装时清理旧版随包发布的 3D 渲染资源。
+Type: filesandordirs; Name: "{app}\data\flutter_assets\packages\flutter_scene"; Check: IsEsoraDirectory(ExpandConstant('{app}'))
+Type: filesandordirs; Name: "{app}\data\flutter_assets\packages\flutter_vrm"; Check: IsEsoraDirectory(ExpandConstant('{app}'))
+
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -63,15 +68,17 @@ begin
   Result := ExpandConstant('{param:ESORAUPDATE|0}') = '1';
 end;
 
+function IsEsoraDirectory(Target: String): Boolean;
+begin
+  Result := (Target <> '') and FileExists(AddBackslash(Target) + 'esora.exe')
+    and FileExists(AddBackslash(Target) + 'data\app.so');
+end;
+
 function InitializeSetup: Boolean;
-var
-  Target: String;
 begin
   Result := True;
   if not IsUpdate then Exit;
-  Target := ExpandConstant('{param:DIR|}');
-  Result := (Target <> '') and FileExists(AddBackslash(Target) + 'esora.exe')
-    and FileExists(AddBackslash(Target) + 'data\app.so');
+  Result := IsEsoraDirectory(ExpandConstant('{param:DIR|}'));
   if not Result then
     MsgBox(CustomMessage('MissingUpdateTarget'), mbError, MB_OK);
 end;

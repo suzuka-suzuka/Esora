@@ -5,29 +5,23 @@ import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/canvas_pixels.dart';
-import 'model3d/model3d_state.dart';
 
 /// 画布上的一个图层：一张和画布一样大的图。
 class CanvasLayer {
-  CanvasLayer(this.id, this.image, {this.model3d});
+  CanvasLayer(this.id, this.image);
 
   final String id;
   ui.Image image;
   double opacity = 1;
-
-  /// 官网的 3D 模型图层：模型、姿势和相机；[image] 是按画布大小渲染出来的样子。
-  Model3DLayer? model3d;
-
-  bool get is3D => model3d != null;
 }
 
-/// 撤销栈里的一步：画布大小、每个图层当时的图（图是不可变的，只记引用）和 3D 图层的内容。
+/// 撤销时恢复画布大小、图层和选中位置。图像不可变，只记引用。
 class _CanvasState {
   _CanvasState(this.width, this.height, this.layers, this.selected, this.ownedBytes);
 
   final int width;
   final int height;
-  final List<(String, ui.Image, double, Model3DLayer?)> layers;
+  final List<(String, ui.Image, double)> layers;
   final int selected;
 
   /// 这一步新出现的图占的内存（官网按这个限制撤销栈总共 200MB）。
@@ -79,9 +73,9 @@ class CanvasDocument extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 在最上面加一个图层（官网也是加在最上面并选中它）。[model3d] 不为空时是 3D 模型图层。
-  void addLayer({ui.Image? image, Model3DLayer? model3d, bool save = true}) {
-    layers.add(CanvasLayer('layer-${_nextId++}', image ?? blank(width, height), model3d: model3d));
+  /// 在最上面添加图层并选中它。
+  void addLayer({ui.Image? image, bool save = true}) {
+    layers.add(CanvasLayer('layer-${_nextId++}', image ?? blank(width, height)));
     selected = layers.length - 1;
     if (save) saveState();
     _changed();
@@ -124,15 +118,6 @@ class CanvasDocument extends ChangeNotifier {
     _changed();
   }
 
-  /// 换掉 3D 图层的内容和渲染出来的图。
-  void setLayerModel3D(int index, Model3DLayer state, ui.Image image, {bool save = true}) {
-    layers[index]
-      ..model3d = state
-      ..image = image;
-    if (save) saveState();
-    _changed();
-  }
-
   void clearCurrentLayer() => setLayerImage(selected, blank(width, height));
 
   /// 记一步撤销。和官网一样只给这一步新出现的图算内存，超过上限从最早的丢。
@@ -147,7 +132,7 @@ class CanvasDocument extends ChangeNotifier {
       _CanvasState(
         width,
         height,
-        [for (final l in layers) (l.id, l.image, l.opacity, l.model3d?.copy())],
+        [for (final l in layers) (l.id, l.image, l.opacity)],
         selected,
         owned,
       ),
@@ -175,11 +160,10 @@ class CanvasDocument extends ChangeNotifier {
     layers
       ..clear()
       ..addAll([
-        for (final (id, image, opacity, model3d) in s.layers)
+        for (final (id, image, opacity) in s.layers)
           (byId[id] ?? CanvasLayer(id, image))
             ..image = image
-            ..opacity = opacity
-            ..model3d = model3d?.copy(),
+            ..opacity = opacity,
       ]);
     selected = s.selected.clamp(0, layers.length - 1);
     _changed();
@@ -242,16 +226,13 @@ class CanvasDocument extends ChangeNotifier {
   }
 
   /// 存一份当前的图层，之后能原样恢复（官网保存后再打开同一张图会接着编辑）。
-  CanvasSnapshot snapshot() => CanvasSnapshot(width, height, [
-    for (final l in layers) (l.image, l.opacity, l.model3d?.copy()),
-  ], selected);
+  CanvasSnapshot snapshot() =>
+      CanvasSnapshot(width, height, [for (final l in layers) (l.image, l.opacity)], selected);
 
   static CanvasDocument fromSnapshot(CanvasSnapshot s) {
     final doc = CanvasDocument(s.width, s.height);
-    for (final (image, opacity, model3d) in s.layers) {
-      doc.layers.add(
-        CanvasLayer('layer-${doc._nextId++}', image, model3d: model3d?.copy())..opacity = opacity,
-      );
+    for (final (image, opacity) in s.layers) {
+      doc.layers.add(CanvasLayer('layer-${doc._nextId++}', image)..opacity = opacity);
     }
     doc.selected = s.selected.clamp(0, doc.layers.length - 1);
     doc.clearHistory();
@@ -265,7 +246,7 @@ class CanvasSnapshot {
 
   final int width;
   final int height;
-  final List<(ui.Image, double, Model3DLayer?)> layers;
+  final List<(ui.Image, double)> layers;
   final int selected;
 }
 

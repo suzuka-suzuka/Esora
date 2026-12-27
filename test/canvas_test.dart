@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:esora/app/app.dart' show buildTheme;
 import 'package:esora/core/canvas_pixels.dart';
 import 'package:esora/core/inpaint.dart' show encodePng;
@@ -204,11 +205,15 @@ void main() {
 
     test('保存过的画布按输出图片记住图层', () async {
       final doc = CanvasDocument(4, 4)..addLayer(image: redSquare(4, 4), save: false);
+      doc.current.opacity = 0.5;
       doc.addLayer();
       final png = await doc.encodePng();
       CanvasCache.put(png, doc.snapshot());
+      doc.layers.first.opacity = 1;
       final again = CanvasDocument.fromSnapshot(CanvasCache.get(png)!);
       expect(again.layers.length, 2);
+      expect(again.layers.first.opacity, 0.5);
+      expect(again.layers.last.opacity, 1);
       expect(again.selected, 1);
       expect(again.canUndo, false);
       expect(CanvasCache.get(Uint8List.fromList([1, 2, 3])), isNull);
@@ -286,6 +291,43 @@ void main() {
         await tester.pump();
       }
     }
+
+    testWidgets('混合拖放只把图片加到新图层，保存后保留图片内容', (tester) async {
+      final save = await pumpEditor(tester, CanvasPrefs(layerPanelOpen: true));
+      await open(tester);
+      final png = encodePng(_solid(64, 64, [255, 0, 0, 255]), 64, 64);
+      final target = tester.widget<DropTarget>(find.byType(DropTarget));
+      target.onDragDone!(
+        DropDoneDetails(
+          files: [
+            DropItemFile('archive.zip'),
+            DropItemFile.fromData(png, path: 'image.PNG'),
+          ],
+          localPosition: Offset.zero,
+          globalPosition: Offset.zero,
+        ),
+      );
+      await settle(tester);
+      expect(find.byTooltip('删除图层'), findsNWidgets(2));
+      final result = await save();
+      final pixels = await tester.runAsync(() => _decodePixels(result!));
+      expect(_px(pixels!, 64, 32, 32), [255, 0, 0, 255]);
+    });
+
+    testWidgets('手机图层面板新增绘图图层后可以保存并恢复选中位置', (tester) async {
+      final save = await pumpEditor(tester, CanvasPrefs());
+      tester.view.physicalSize = const Size(392, 850);
+      await open(tester);
+      await tester.tap(find.byTooltip('图层'));
+      await tester.pumpAndSettle();
+      expect(find.text('图层 1'), findsOneWidget);
+      await tester.tap(find.byTooltip('添加图层'));
+      await tester.pumpAndSettle();
+      final result = await save();
+      final snapshot = CanvasCache.get(result!)!;
+      expect(snapshot.layers.length, 2);
+      expect(snapshot.selected, 1);
+    });
 
     testWidgets('手机宽度：撤销、重做在顶上那条，底部工具条可以左右滑', (tester) async {
       tester.view.physicalSize = const Size(392, 850);

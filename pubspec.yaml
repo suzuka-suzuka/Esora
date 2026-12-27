@@ -17,10 +17,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  # 画布的 3D 模型图层：flutter_scene 走 Flutter GPU 渲染（windows/runner/main.cpp 里打开），
-  # flutter_vrm 读 VRM 1.0（骨骼、表情、卡通着色）。
-  flutter_scene: ^0.24.6
-  flutter_vrm: 0.1.0-dev.2
   http: ^1.6.0
   # 在后台用 CPU 解码、缩小缩略图，避开 Windows Impeller 解码时的纹理缩放。
   image: ^4.13.1
@@ -28,7 +24,6 @@ dependencies:
   material_ui: ^1.1.0
   pasteboard: ^0.6.2
   path_provider: ^2.1.6
-  vector_math: ^2.4.3
 
 dev_dependencies:
   flutter_test:

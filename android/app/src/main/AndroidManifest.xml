@@ -50,10 +50,6 @@
             android:exported="false"
             android:foregroundServiceType="dataSync"
             android:stopWithTask="true"/>
-        <!-- 画布的 3D 模型图层用 Flutter GPU（flutter_scene），和 windows/runner/main.cpp 一样要打开。 -->
-        <meta-data
-            android:name="io.flutter.embedding.android.EnableFlutterGPU"
-            android:value="true" />
         <!-- 复制图片到剪贴板（pasteboard 插件）和分享应用私有文件（错误日志）用。 -->
         <provider
             android:name="androidx.core.content.FileProvider"

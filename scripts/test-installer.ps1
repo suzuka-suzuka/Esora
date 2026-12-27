@@ -46,6 +46,14 @@ try {
             }
             Write-Host "Install pass $pass verified $($archive.Entries.Count) entries and signed executables"
         } finally { $archive.Dispose() }
+        foreach ($package in 'flutter_scene', 'flutter_vrm') {
+            $oldAssets = Join-Path $dir "data\flutter_assets\packages\$package"
+            if (Test-Path -LiteralPath $oldAssets) { throw "Obsolete assets after install pass $pass - $package" }
+            if ($pass -eq 1) {
+                New-Item -ItemType Directory -Path $oldAssets -Force | Out-Null
+                Set-Content -LiteralPath "$oldAssets\old.shaderbundle" -Value 'old version'
+            }
+        }
         if ($pass -eq 1) { Set-Content -LiteralPath "$dir\LICENSE" -Value 'test replacement' }
     }
     # 安装版和免安装版并存。更新后者不能转成安装版或改写前者的卸载位置。

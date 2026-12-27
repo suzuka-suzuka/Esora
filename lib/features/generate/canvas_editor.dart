@@ -22,17 +22,9 @@ import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import 'canvas_document.dart';
 import 'generate_controller.dart';
-import 'import_flow.dart' show showMessage;
+import 'import_flow.dart' show isImageFile, showMessage;
 import 'inpaint_editor.dart';
-import 'model3d/model3d_editor.dart';
-import 'model3d/model3d_engine.dart' show Model3DEngine;
-import 'model3d/model3d_panel.dart';
-import 'model3d/model3d_state.dart';
 import 'widgets.dart';
-
-/// 拖进来的文件是不是 3D 模型（放进 3D 图层）。
-bool _isModelFile(String name) =>
-    RegExp(r'\.(vrm|glb|gltf|zip|pmx|pmd)$', caseSensitive: false).hasMatch(name);
 
 /// 官网载入图片时最长边超过 2560 就缩小。
 const _maxCanvasSide = 2560;
@@ -509,7 +501,6 @@ class CanvasEditor extends StatefulWidget {
     this.initialFocusArea,
     this.maskPrefs,
     this.onPrefsChanged,
-    this.model3dEngine,
   });
 
   /// 要编辑的图；为空时是 [width] × [height] 的空白画布。
@@ -527,9 +518,6 @@ class CanvasEditor extends StatefulWidget {
   final CellRect? initialFocusArea;
   final MaskPrefs? maskPrefs;
   final VoidCallback? onPrefsChanged;
-
-  /// 3D 图层的渲染（测试里换成不碰显卡的）；不给就用 flutter_scene。
-  final Model3DEngine Function()? model3dEngine;
 
   @override
   State<CanvasEditor> createState() => _CanvasEditorState();
@@ -612,30 +600,10 @@ class _CanvasEditorState extends State<CanvasEditor> {
   (int, Uint8List)? _pixels;
 
   bool _dragging = false;
-
-  // 3D 模型图层。
-  late final Model3DEditor _m3d = Model3DEditor(
-    engineFactory: widget.model3dEngine,
-    onMessage: (text) {
-      // 手机参数区已经显示了错误，避免提示条再盖住画笔和图层按钮。
-      if (mounted && !(_narrow && _showTools && text == _m3d.error)) {
-        showMessage(context, text);
-      }
-    },
-  )..addListener(_m3dChanged);
   double _dpr = 1;
 
   CanvasPrefs get _prefs => widget.prefs;
   CanvasDocument get _d => _doc!;
-
-  /// 正在编辑 3D 图层：画布上的鼠标和按键都交给它。
-  bool get _is3D => !_editingMask && _m3d.active;
-
-  View3D get _view3d => (origin: _origin, scale: _scale, canvas: Size(_w, _h));
-
-  void _m3dChanged() {
-    if (mounted) setState(() {});
-  }
 
   @override
   void initState() {
@@ -646,7 +614,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
   @override
   void dispose() {
     _focus.dispose();
-    _m3d.dispose();
     _doc?.dispose();
     super.dispose();
   }
@@ -703,26 +670,14 @@ class _CanvasEditorState extends State<CanvasEditor> {
       }
       if (!mounted) return;
       doc.onCommitted = _onDocCommitted;
-      _m3d.doc = doc;
       setState(() => _doc = doc..addListener(_docChanged));
-      _m3d.documentChanged();
     } catch (e) {
       if (mounted) setState(() => _loadError = tr.imageLoadError(e));
     }
   }
 
   void _docChanged() {
-    _m3d.documentChanged();
     if (mounted) setState(() {});
-  }
-
-  /// 官网图层面板的「Add 3D Model Layer」。
-  void _add3DLayer() {
-    if (_doc == null) return;
-    _commitSelection();
-    if (_editingMask) setState(() => _editingMask = false);
-    _touched = true;
-    _d.addLayer(model3d: Model3DLayer());
   }
 
   void _prefsChanged(void Function(CanvasPrefs p) change) {
@@ -781,8 +736,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
 
   void _startPinch() {
     final pts = _touches.values.take(2).toList();
-    // 3D 图层上两指操作镜头（单指转镜头）。
-    if (_is3D) _m3d.touchStart();
     // 第一根手指已经开始画的那笔不要了。
     _edgeDrag = null;
     _stroke = null;
@@ -803,11 +756,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
     final pts = _touches.values.take(2).toList();
     final focal = (pts[0] + pts[1]) / 2;
     final dist = max((pts[0] - pts[1]).distance, 1.0);
-    if (_is3D) {
-      _m3d.touchMove(focal - _pinchFocal!, dist / _pinchDistance!, _view3d);
-    } else {
-      _scaleAround(_pinchFocal!, focal, dist / _pinchDistance!);
-    }
+    _scaleAround(_pinchFocal!, focal, dist / _pinchDistance!);
     _pinchDistance = dist;
     _pinchFocal = focal;
   }
@@ -921,7 +870,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
     });
   }
 
-  /// 松手时按拖出来的大小改画布；能撤销（有 3D 图层时和官网一样清空撤销）。
+  /// 松手时按拖出来的大小改画布，记一步撤销。
   void _endEdgeDrag(Offset at) {
     final d = _edgeDrag;
     if (d == null) return;
@@ -939,7 +888,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
       right: (s.right * unitX).round(),
       bottom: (s.bottom * unitY).round(),
     );
-    final has3D = _d.layers.any((l) => l.is3D);
     setState(() {
       _touched = true;
       if (widget.maskMode) {
@@ -976,16 +924,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
           oldOrigin - Offset(docShift.left * oldScale, docShift.top * oldScale) - _center(oldScale);
       _edgeHover = _edgeAt(at);
     });
-    if (has3D) {
-      _m3d.canvasResized();
-      _d.clearHistory();
-      if (widget.maskMode) {
-        _historyUndo.clear();
-        _historyRedo.clear();
-        _maskUndo.clear();
-        _maskRedo.clear();
-      }
-    }
   }
 
   /// 拖动中画布的新范围（屏幕坐标）；没拖动时为空。
@@ -1213,10 +1151,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
         return;
       }
     }
-    if (_is3D) {
-      _m3d.pointerDown(e.localPosition, e.buttons, _view3d);
-      return;
-    }
     final panButton = widget.maskMode
         ? (kMiddleMouseButton | kSecondaryMouseButton)
         : kMiddleMouseButton;
@@ -1307,10 +1241,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
       return;
     }
     _hover = e.localPosition;
-    if (_is3D) {
-      _m3d.pointerMove(e.localPosition, _view3d);
-      return;
-    }
     if (_editingMask) {
       _maskMove(e);
       return;
@@ -1341,7 +1271,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
     if (_touches.remove(e.pointer) != null && _pinchDistance != null) {
       if (_touches.isEmpty) {
         _pinchDistance = _pinchFocal = null;
-        if (_is3D) _m3d.touchEnd();
       }
       return;
     }
@@ -1355,10 +1284,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
     }
     if (_panning) {
       setState(() => _panning = false);
-      return;
-    }
-    if (_is3D) {
-      _m3d.pointerUp(e.localPosition, _view3d);
       return;
     }
     if (_editingMask) {
@@ -1675,7 +1600,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
     return _cloneSource == null ? tr.altPickSource : tr.altChangeSource;
   }
 
-  bool get _canSelectionToLayer => _selection != null && !_d.current.is3D;
+  bool get _canSelectionToLayer => _selection != null;
 
   /// 工具卡片上的「复制 / 剪切到新图层」按钮（手机上没有 Alt+L）。
   void _selectionToLayerPressed({required bool cut}) {
@@ -1686,7 +1611,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
   /// 官网 Alt+L：选中的内容复制到新图层；Alt+Shift+L：剪切到新图层。
   void _selectionToLayer({required bool cut}) {
     final s = _selection;
-    if (s == null || _d.current.is3D) return;
+    if (s == null) return;
     _selection = null;
     final base = _d.current.image;
     final clip = s.clipPath;
@@ -1799,7 +1724,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
   }
 
   void _clearLayer() {
-    if (_doc == null || _d.current.is3D) return;
+    if (_doc == null) return;
     _commitSelection();
     _d.clearCurrentLayer();
   }
@@ -1857,7 +1782,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
   Future<void> _download() async {
     if (_doc == null) return;
     _commitSelection();
-    _m3d.flush();
     final path = await chooseSaveLocation(
       suggestedName: 'canvas.png',
       acceptedTypeGroups: const [
@@ -1874,7 +1798,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
   Future<void> _saveAndClose() async {
     if (!_ready || _busy) return;
     _commitSelection();
-    _m3d.flush();
     if (widget.maskMode) {
       final mask = _mask.copy();
       final focus = _focusArea;
@@ -1901,7 +1824,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
   // ------------------------------------------------------------------ HSV
 
   Future<void> _openHsv() async {
-    if (_doc == null || _d.current.is3D) return;
+    if (_doc == null) return;
     if (_hsvOpen) return _cancelHsv();
     _commitSelection();
     final image = _d.current.image;
@@ -1980,11 +1903,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
     if (shift == null || !mounted) return;
     _touched = true;
     _d.shiftEdges(shift);
-    // 3D 图层按新大小重新渲染，再从这里重新记撤销。
-    if (_d.layers.any((l) => l.is3D)) {
-      _m3d.canvasResized();
-      _d.clearHistory();
-    }
     _resetView();
   }
 
@@ -2034,7 +1952,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
       return KeyEventResult.handled;
     }
     if (_doc == null) return KeyEventResult.ignored;
-    if (_is3D) return _m3d.key(k) ? KeyEventResult.handled : KeyEventResult.ignored;
     if (k == LogicalKeyboardKey.keyL && keys.isAltPressed) {
       _selectionToLayer(cut: keys.isShiftPressed);
       return KeyEventResult.handled;
@@ -2099,18 +2016,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
             onDragExited: (_) => setState(() => _dragging = false),
             onDragDone: (d) async {
               setState(() => _dragging = false);
-              final models = <Model3DFile>[];
               for (final f in d.files) {
-                if (_isModelFile(f.name)) {
-                  models.add(Model3DFile(f.name, await f.readAsBytes(), path: f.path));
-                } else {
-                  await _importImage(await f.readAsBytes());
-                }
-              }
-              if (models.isNotEmpty && _doc != null) {
-                // 拖进 3D 模型：当前不是 3D 图层就先加一个。
-                if (!_is3D) _add3DLayer();
-                await _m3d.importFiles(models);
+                if (!mounted) return;
+                if (isImageFile(f.name)) await _importImage(await f.readAsBytes());
               }
             },
             child: Stack(
@@ -2201,16 +2109,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
         final landscape = box.maxWidth >= 600 && box.maxHeight < 520;
         final typing = MediaQuery.viewInsetsOf(this.context).bottom > 0;
         final minimal = box.maxHeight < 160;
-        final options =
-            _ready && _showTools && (_is3D || !_editingMask || _maskTool != _MaskTool.fill);
+        final options = _ready && _showTools && (!_editingMask || _maskTool != _MaskTool.fill);
         final tools = SingleChildScrollView(
-          key: ValueKey(
-            _editingMask
-                ? _maskTool
-                : _is3D
-                ? _m3d.tool
-                : _tool,
-          ),
+          key: ValueKey(_editingMask ? _maskTool : _tool),
           primary: false,
           child: options ? _toolCard() : const SizedBox.shrink(),
         );
@@ -2232,11 +2133,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
             ],
             Expanded(
               child: Text(
-                _editingMask
-                    ? _maskTool.label
-                    : _is3D
-                    ? _m3d.tool.label
-                    : _tool.label,
+                _editingMask ? _maskTool.label : _tool.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
@@ -2258,13 +2155,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
           ],
         );
         final strip = SingleChildScrollView(
-          key: ValueKey(
-            _editingMask
-                ? 'mask-tools'
-                : _is3D
-                ? 'model-tools'
-                : 'draw-tools',
-          ),
+          key: ValueKey(_editingMask ? 'mask-tools' : 'draw-tools'),
           scrollDirection: Axis.horizontal,
           child: _ready ? _toolbar() : const SizedBox.shrink(),
         );
@@ -2403,7 +2294,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
   /// 左上角：当前工具和它的设置（官网的工具栏）。
   Widget _toolCard() {
     if (_editingMask) return _maskToolCard();
-    if (_is3D) return Model3DToolCard(editor: _m3d);
     final tool = _tool;
     final brush = tool == CanvasTool.draw || tool == CanvasTool.erase;
     final buttonSize = _narrow ? 42.0 : 34.0;
@@ -2712,65 +2602,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
         ),
       );
     }
-    if (_is3D) {
-      Widget tool3d(Model3DTool t) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: SquareButton(
-          icon: t.icon,
-          tooltip: withShortcut(t.label, t.key),
-          width: _narrow ? 44 : 40,
-          height: _narrow ? 44 : 36,
-          color: Colors.transparent,
-          selected: _m3d.tool == t,
-          onPressed: () => _m3d.setTool(t),
-        ),
-      );
-      return Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: Palette.panel,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Palette.border, width: 0.8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (widget.maskMode && !_narrow) ...[modeSwitch(), divider()],
-            for (final t in Model3DTool.values) tool3d(t),
-            const SizedBox(width: 24),
-            if (!widget.maskMode)
-              FlatIconButton(
-                icon: Icons.aspect_ratio,
-                tooltip: tr.resizeCanvas,
-                size: 36,
-                onPressed: _resize,
-              ),
-            if (!_narrow)
-              FlatIconButton(
-                icon: Icons.fit_screen_outlined,
-                tooltip: withShortcut(tr.fitWindow, 'Ctrl+0'),
-                size: 36,
-                onPressed: _resetView,
-              ),
-            const SizedBox(width: 8),
-            if (!_narrow) ...[
-              FlatIconButton(
-                icon: Icons.undo,
-                tooltip: withShortcut(tr.undo, 'Ctrl+Z'),
-                size: 36,
-                onPressed: _canUndo ? _undo : null,
-              ),
-              FlatIconButton(
-                icon: Icons.redo,
-                tooltip: withShortcut(tr.redo, 'Ctrl+Y'),
-                size: 36,
-                onPressed: _canRedo ? _redo : null,
-              ),
-            ],
-          ],
-        ),
-      );
-    }
     Widget tool(CanvasTool t) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: SquareButton(
@@ -2852,7 +2683,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
         void pick(VoidCallback action) {
           Navigator.pop(ctx);
           action();
-          if (_is3D) setState(() => _showTools = true);
         }
 
         return SafeArea(
@@ -2875,11 +2705,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
                         icon: const Icon(Icons.add),
                         tooltip: tr.addLayer,
                         onPressed: () => pick(_addDrawingLayer),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.view_in_ar_outlined),
-                        tooltip: tr.addModelLayer,
-                        onPressed: () => pick(_add3DLayer),
                       ),
                       IconButton(
                         icon: const Icon(Icons.close),
@@ -2926,13 +2751,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    Flexible(
-                                      child: Text(
-                                        doc.layers[i].is3D
-                                            ? tr.modelLayerNumber(i + 1)
-                                            : tr.layerNumber(i + 1),
-                                      ),
-                                    ),
+                                    Flexible(child: Text(tr.layerNumber(i + 1))),
                                   ],
                                 ),
                               ),
@@ -3077,22 +2896,11 @@ class _CanvasEditorState extends State<CanvasEditor> {
             ),
             const Divider(height: 12, color: Palette.border),
           ],
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              FlatIconButton(
-                icon: Icons.add,
-                tooltip: tr.addLayer,
-                size: 28,
-                onPressed: _doc == null ? null : _addDrawingLayer,
-              ),
-              FlatIconButton(
-                icon: Icons.view_in_ar_outlined,
-                tooltip: tr.addModelLayer,
-                size: 28,
-                onPressed: _doc == null ? null : _add3DLayer,
-              ),
-            ],
+          FlatIconButton(
+            icon: Icons.add,
+            tooltip: tr.addLayer,
+            size: 28,
+            onPressed: _doc == null ? null : _addDrawingLayer,
           ),
           const SizedBox(height: 6),
           Flexible(
@@ -3125,25 +2933,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
                                 children: [
                                   CustomPaint(painter: _CheckerPainter(cell: 4)),
                                   RawImage(image: layers[i].image, fit: BoxFit.fill),
-                                  if (layers[i].model3d case final m3d?)
-                                    Positioned(
-                                      left: 2,
-                                      bottom: 2,
-                                      child: Tooltip(
-                                        message: Model3DEditor.describe(m3d),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                            vertical: 1,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Palette.background.withValues(alpha: 0.8),
-                                            borderRadius: BorderRadius.circular(2),
-                                          ),
-                                          child: const Text('3D', style: TextStyle(fontSize: 10)),
-                                        ),
-                                      ),
-                                    ),
                                   Positioned(
                                     right: 0,
                                     top: 0,
@@ -3273,12 +3062,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
             ? edge.cursor
             : _panning
             ? SystemMouseCursors.grabbing
-            : _is3D
-            ? (_m3d.dragging
-                  ? SystemMouseCursors.grabbing
-                  : _m3d.overGizmo
-                  ? SystemMouseCursors.move
-                  : SystemMouseCursors.basic)
             : maskBrush || (!_editingMask && _tool.circleCursor)
             ? SystemMouseCursors.none
             : !_editingMask &&
@@ -3298,12 +3081,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
             onPointerCancel: _onUp,
             onPointerSignal: (e) {
               if (e is! PointerScrollEvent || _hsvOpen) return;
-              // 3D 图层上滚轮是相机远近（官网这样）。
-              if (_is3D) {
-                _m3d.scroll(e.scrollDelta.dy);
-              } else {
-                _zoomAt(e.localPosition, e.scrollDelta.dy);
-              }
+              _zoomAt(e.localPosition, e.scrollDelta.dy);
             },
             // 触控板：两指移动平移，捏合缩放。
             onPointerPanZoomStart: (_) {
@@ -3326,7 +3104,6 @@ class _CanvasEditorState extends State<CanvasEditor> {
               cursor: cursor,
               onHover: (e) {
                 final edge = _edgeAt(e.localPosition);
-                if (_is3D && edge == null) _m3d.hoverAt(e.localPosition, _view3d);
                 setState(() {
                   _hover = e.localPosition;
                   _edgeHover = edge;
@@ -3433,13 +3210,6 @@ class _CanvasPainter extends CustomPainter {
       final quality = scale < 1 ? FilterQuality.medium : FilterQuality.none;
       for (final (i, layer) in d.layers.indexed) {
         final opacity = Paint()..color = Color.fromRGBO(0, 0, 0, layer.opacity);
-        if (i == d.selected && !s._editingMask && s._m3d.canPaintLive(layer)) {
-          // 正在编辑的 3D 图层直接画场景，改动马上看得到。
-          canvas.saveLayer(s._bounds, opacity);
-          s._m3d.paintLive(canvas, model3DPixelRatio(scale, s._dpr));
-          canvas.restore();
-          continue;
-        }
         final image = i == d.selected ? (s._hsvPreview ?? layer.image) : layer.image;
         if (i != d.selected || (s._stroke == null && s._blur == null && s._clone == null)) {
           canvas.drawImage(
@@ -3477,11 +3247,6 @@ class _CanvasPainter extends CustomPainter {
       canvas.restore();
     }
 
-    if (s._is3D) {
-      s._m3d.paintOverlay(canvas, s._view3d);
-      _paintEdges(canvas);
-      return;
-    }
     if (!s._editingMask) _paintSelection(canvas);
     _paintEdges(canvas);
     if (s._edgeHover == null && s._edgeDrag == null) _paintCursor(canvas);
