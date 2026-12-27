@@ -383,12 +383,16 @@ class GenerateController extends ChangeNotifier {
       ? tr.backgroundInterrupted
       : e.message;
 
-  /// 生成按钮上面「Opus 免费生成剩余」显示的百分比：Opus 订阅有效、接口给了额度、
-  /// 设置里没关掉时才有，否则为空（不显示那条）。
+  /// 官网根据当前模型决定是否显示体力条。自动显示时分别比较两种余额，不取整、不相加。
   double? get freeUsagePercent {
     final a = account;
-    if (!settings.showFreeUsage || a == null || !a.active || a.tier != 3) return null;
-    return a.usagePercent;
+    if (!params.model.isV5 || a == null || !a.active || a.tier < 3) return null;
+    final regular = a.usagePercent;
+    if (regular == null || !regular.isFinite) return null;
+    if (!settings.alwaysShowOpusUsageBar && (regular >= 5 || a.purchasedPercent >= 5)) {
+      return null;
+    }
+    return max(0.0, regular);
   }
 
   GenerationTask? task;

@@ -34,7 +34,6 @@ class AccountInfo {
     bool v5Allowance = false,
     this.usagePercent,
     this.purchasedPercent = 0,
-    this.v5MediumOnly = false,
   }) : _regularAllowance = v5Allowance;
 
   /// 剩余点数。
@@ -63,10 +62,7 @@ class AccountInfo {
   /// 独立于常规体力的额外额度，可叠加到 400%。
   final double purchasedPercent;
 
-  /// 中继可用体力只够最后一次 Medium 抵扣。
-  final bool v5MediumOnly;
-
-  /// Opus 免费生成额度还剩百分之几（官网生成按钮上面那条）；接口没给时为空。
+  /// Opus 常规体力剩余百分比。接口明确标记耗尽时按 0 处理，余额未知时为空。
   final double? usagePercent;
 }
 
@@ -422,9 +418,9 @@ class NaiClient {
       final steps = data['trainingStepsLeft'] as Map<String, Object?>? ?? const {};
       num n(Object? v) => v is num ? v : 0;
       final usage = data['usage'] is Map ? data['usage'] as Map : const {};
-      final regular = usage['percent'];
+      final exhausted = usage['isNegative'] == true;
+      final regular = exhausted ? 0 : usage['percent'];
       final purchased = n(usage['purchasedPercent']);
-      final relay = data['relay'];
       final tier = n(data['tier']).toInt();
       final expiresAt = data['expiresAt'];
       // 官网：B2B、服务、客服、管理员账号（accountType 1–4）总是有效；其余看到期时间和等级。
@@ -437,11 +433,8 @@ class NaiClient {
         anlas: (n(steps['fixedTrainingStepsLeft']) + n(steps['purchasedTrainingSteps'])).toInt(),
         tier: tier,
         active: active,
-        v5Allowance: usage['isNegative'] != true,
-        usagePercent: regular is num
-            ? (usage['isNegative'] == true ? 0 : regular.toDouble())
-            : null,
-        v5MediumOnly: relay is Map && relay['billing'] == 'local' && relay['v5MediumOnly'] == true,
+        v5Allowance: !exhausted,
+        usagePercent: regular is num && regular.isFinite ? regular.toDouble() : null,
         purchasedPercent: purchased.isFinite && purchased > 0 ? purchased.toDouble() : 0,
       );
     } on Object {

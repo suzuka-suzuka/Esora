@@ -517,6 +517,14 @@ void main() {
       await tester.pump();
       expect(settings.tagSuggestions, false);
       expect(changed, 2);
+      await tester.tap(find.text('界面'));
+      await tester.pumpAndSettle();
+      final alwaysShow = find.text('始终显示体力条');
+      await tester.ensureVisible(alwaysShow);
+      await tester.tap(alwaysShow);
+      await tester.pumpAndSettle();
+      expect(settings.alwaysShowOpusUsageBar, true);
+      expect(changed, 3);
       await tester.tap(find.text('图片和文件'));
       await tester.pump();
       expect(find.text(temp.path), findsOneWidget);

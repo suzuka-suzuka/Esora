@@ -547,7 +547,7 @@ void main() {
     await finish(t);
   });
 
-  testWidgets('窄屏参数页分开展示用尽的常规体力和储备电池余额', (t) async {
+  testWidgets('窄屏参数页按两种体力的余额自动显示，也能始终显示', (t) async {
     await start(t, size: const Size(360, 740));
     c.account = const AccountInfo(
       anlas: 0,
@@ -557,8 +557,26 @@ void main() {
       purchasedPercent: 400,
     );
     await tap(t, find.byTooltip('参数'));
+    expect(find.byType(StaminaBar), findsNothing);
+    c.settings.alwaysShowOpusUsageBar = true;
+    c.settingsChanged();
+    await t.pumpAndSettle();
     expect(find.text('Opus 免费生成剩余 0%'), findsOneWidget);
     expect(find.text('额外体力 400%'), findsOneWidget);
+    c.settings.alwaysShowOpusUsageBar = false;
+    c.account = const AccountInfo(
+      anlas: 0,
+      tier: 3,
+      active: true,
+      usagePercent: 4,
+      purchasedPercent: 4,
+    );
+    c.settingsChanged();
+    await t.pumpAndSettle();
+    expect(find.text('额外体力 4%'), findsOneWidget);
+    c.switchModel(ImageModel.v4Full);
+    await t.pumpAndSettle();
+    expect(find.byType(StaminaBar), findsNothing);
     await finish(t);
   });
 

@@ -204,7 +204,7 @@ class AppSettings {
     this.lockViewerCamera = false,
     this.reducedMotion = false,
     this.simpleOutputViewer = false,
-    this.showFreeUsage = true,
+    this.alwaysShowOpusUsageBar = false,
     this.showBatchCount = false,
     this.batchCount = 1,
     this.batchCooldown = 0,
@@ -344,8 +344,8 @@ class AppSettings {
   /// 官网「简洁输出视图」：只显示当前这张，不显示最近几批。
   bool simpleOutputViewer;
 
-  /// 生成按钮上面显示「Opus 免费生成剩余」那条（只有 Opus 订阅有效时才有）。
-  bool showFreeUsage;
+  /// 支持体力限制的模型始终显示 Opus 体力条。关闭时只在两种体力都不足 5% 时显示。
+  bool alwaysShowOpusUsageBar;
 
   /// 「生成张数」那一栏现在显示的是生成批次（点标题切换）。只管显示，张数和批次都一直有效。
   bool showBatchCount;
@@ -446,7 +446,7 @@ class AppSettings {
     'lockViewerCamera': lockViewerCamera,
     'reducedMotion': reducedMotion,
     'simpleOutputViewer': simpleOutputViewer,
-    'showFreeUsage': showFreeUsage,
+    'alwaysShowOpusUsageBar': alwaysShowOpusUsageBar,
     'showBatchCount': showBatchCount,
     'batchCount': batchCount,
     'batchCooldown': batchCooldown,
@@ -540,7 +540,8 @@ class AppSettings {
       lockViewerCamera: json['lockViewerCamera'] == true,
       reducedMotion: json['reducedMotion'] == true,
       simpleOutputViewer: json['simpleOutputViewer'] == true,
-      showFreeUsage: json['showFreeUsage'] != false,
+      // 旧版 showFreeUsage 默认开启，不能据此判断用户主动选择了始终显示。
+      alwaysShowOpusUsageBar: json['alwaysShowOpusUsageBar'] == true,
       showBatchCount: json['showBatchCount'] == true,
       batchCount: json['batchCount'] is int
           ? (json['batchCount'] as int).clamp(1, maxBatchCount)

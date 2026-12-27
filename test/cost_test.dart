@@ -62,12 +62,14 @@ void main() {
     expect(estimateCost(high, expired)!.usesStamina, false);
   });
 
-  test('最后半张仅能抵扣 Medium', () {
-    const last = AccountInfo(anlas: 0, tier: 3, active: true, v5MediumOnly: true);
-    final p = GenerationParams(model: ImageModel.v5Full, effort: Effort.medium);
-    expect(estimateCost(p, last)!.anlas, 0);
-    p.effort = Effort.high;
-    expect(estimateCost(p, last)!.anlas, greaterThan(0));
+  test('V5 额度耗尽时 Medium 和 High 都按点数估算', () {
+    const empty = AccountInfo(anlas: 0, tier: 3, active: true, usagePercent: 0);
+    for (final effort in [Effort.medium, Effort.high]) {
+      final p = GenerationParams(model: ImageModel.v5Full, effort: effort);
+      final cost = estimateCost(p, empty)!;
+      expect(cost.anlas, greaterThan(0));
+      expect(cost.usesStamina, isFalse);
+    }
   });
 
   test('V5 Medium 更便宜', () {

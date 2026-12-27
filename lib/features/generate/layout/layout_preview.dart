@@ -4,6 +4,7 @@ import '../../../app/esora_logo.dart';
 import '../../../app/palette.dart';
 import '../../../core/settings.dart';
 import '../../../l10n/language.dart';
+import '../stamina_bar.dart';
 import '../widgets.dart';
 import 'layout_view.dart';
 import 'page_layout.dart';
@@ -176,26 +177,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
       case 'ai-settings-reset':
         return const Icon(Icons.restart_alt, size: 18, color: Palette.muted);
       case 'banner-stack':
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              tr.opusRemaining(73),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Palette.muted),
-            ),
-            const SizedBox(height: 4),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: const LinearProgressIndicator(
-                value: 0.73,
-                minHeight: 4,
-                backgroundColor: Palette.inset,
-                color: Palette.accent,
-              ),
-            ),
-          ],
-        );
+        return const StaminaBar(percent: 73, purchasedPercent: 100);
       case 'generate':
         return Container(
           height: 40,

@@ -188,12 +188,20 @@ void main() {
       expect(battery.usagePercent, 0);
       expect(battery.purchasedPercent, 350);
       expect(battery.v5Allowance, true);
-      final last = await parse({
+      final exhausted = await parse({
+        'usage': {'isNegative': true, 'purchasedPercent': 4},
+      });
+      expect(exhausted.usagePercent, 0);
+      expect(exhausted.purchasedPercent, 4);
+      expect((await parse({})).usagePercent, isNull);
+      // 即使旧中继仍返回专用标记，也只读取标准 usage 字段。
+      final exhaustedUsage = await parse({
         'usage': {'isNegative': true, 'percent': 0, 'purchasedPercent': 0},
         'relay': {'billing': 'local', 'v5MediumOnly': true},
       });
-      expect(last.v5Allowance, false);
-      expect(last.v5MediumOnly, true);
+      expect(exhaustedUsage.usagePercent, 0);
+      expect(exhaustedUsage.purchasedPercent, 0);
+      expect(exhaustedUsage.v5Allowance, false);
       for (final invalid in [null, -1, 0, '100']) {
         final empty = await parse({
           'usage': {'isNegative': true, 'percent': 0, 'purchasedPercent': invalid},

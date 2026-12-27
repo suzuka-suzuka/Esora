@@ -35,7 +35,10 @@ import 'mobile_layout.dart';
 import 'prompt_box.dart';
 import 'prompt_chunks_dialog.dart';
 import 'reference_section.dart';
+import 'stamina_bar.dart';
 import 'widgets.dart';
+
+export 'stamina_bar.dart' show StaminaBar;
 
 /// 生图页，布局照官网：左栏参数（底部固定生成按钮），中间大图，右边历史。
 class GeneratePage extends StatefulWidget {
@@ -300,11 +303,7 @@ class _GeneratePageState extends State<GeneratePage> {
         final percent = c.freeUsagePercent;
         return percent == null
             ? null
-            : StaminaBar(
-                percent: percent,
-                purchasedPercent: c.account!.purchasedPercent,
-                mediumOnly: c.account!.v5MediumOnly,
-              );
+            : StaminaBar(percent: percent, purchasedPercent: c.account!.purchasedPercent);
       case 'generate':
         return GenerateButton(controller: c, onGenerate: _generate);
       case 'results-viewer':
@@ -693,55 +692,6 @@ class _MenuGroupState extends State<_MenuGroup> {
         widget.title,
         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Palette.faint),
       ),
-    );
-  }
-}
-
-class StaminaBar extends StatelessWidget {
-  const StaminaBar({
-    super.key,
-    required this.percent,
-    this.purchasedPercent = 0,
-    this.mediumOnly = false,
-  });
-
-  final double percent;
-  final double purchasedPercent;
-  final bool mediumOnly;
-
-  @override
-  Widget build(BuildContext context) {
-    final value = percent.clamp(0, 100).toDouble();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 12,
-          runSpacing: 2,
-          children: [
-            Text(
-              context.l10n.opusRemaining(value.round()),
-              style: const TextStyle(fontSize: 13, color: Palette.muted),
-            ),
-            if (mediumOnly || purchasedPercent > 0)
-              Text(
-                mediumOnly ? 'Medium × 1' : context.l10n.extraUsage(purchasedPercent.ceil()),
-                style: const TextStyle(fontSize: 13, color: Palette.accent),
-              ),
-          ],
-        ),
-        const SizedBox(height: 5),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: value / 100,
-            minHeight: 4,
-            backgroundColor: Palette.inset,
-            color: Palette.accent,
-          ),
-        ),
-      ],
     );
   }
 }

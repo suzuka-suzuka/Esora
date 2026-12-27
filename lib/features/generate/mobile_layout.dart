@@ -760,11 +760,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
                 ],
                 if (percent != null) ...[
                   const SizedBox(height: 16),
-                  StaminaBar(
-                    percent: percent,
-                    purchasedPercent: c.account!.purchasedPercent,
-                    mediumOnly: c.account!.v5MediumOnly,
-                  ),
+                  StaminaBar(percent: percent, purchasedPercent: c.account!.purchasedPercent),
                 ],
               ],
             ),

@@ -372,10 +372,10 @@ class _SettingsPageState extends State<SettingsPage> {
         onChanged: (v) => _set(() => _s.reducedMotion = v),
       ),
       _SwitchRow(
-        title: tr.showOpus,
-        subtitle: tr.showOpusHint,
-        value: _s.showFreeUsage,
-        onChanged: (v) => _set(() => _s.showFreeUsage = v),
+        title: tr.alwaysShowOpusUsageBar,
+        subtitle: tr.opusUsageBarHint,
+        value: _s.alwaysShowOpusUsageBar,
+        onChanged: (v) => _set(() => _s.alwaysShowOpusUsageBar = v),
       ),
     ],
     SettingsSection.files => [

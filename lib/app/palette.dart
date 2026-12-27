@@ -23,6 +23,9 @@ abstract final class Palette {
   /// 浅金色：生成按钮、点数、选中的历史图。
   static const accent = Color(0xFFF5F3C2);
 
+  /// 官网深色主题的额外体力段。
+  static const extraUsage = Color(0xFF9773FF);
+
   static const text = Color(0xFFFFFFFF);
 
   /// 次要文字（70%）。

@@ -245,10 +245,14 @@ void main() {
     // 单张免费时提示额度来源，不显示图片序号。
     expect(find.text('0'), findsOneWidget);
     expect(find.byTooltip('使用 Opus 免费生成额度'), findsOneWidget);
+    expect(find.byType(StaminaBar), findsNothing);
+    final c = tester.widget<GenerateButton>(find.byType(GenerateButton)).controller;
+    c.settings.alwaysShowOpusUsageBar = true;
+    c.settingsChanged();
+    await tester.pumpAndSettle();
     expect(find.text('Opus 免费生成剩余 73%'), findsOneWidget);
     expect(find.text('额外体力 300%'), findsOneWidget);
 
-    final c = tester.widget<GenerateButton>(find.byType(GenerateButton)).controller;
     c.update((p) => p.nSamples = 2);
     await tester.pumpAndSettle();
     expect(c.cost!.anlas, greaterThan(0));
@@ -259,6 +263,13 @@ void main() {
     c.update((p) => p.nSamples = 1);
     await tester.pumpAndSettle();
     expect(find.byTooltip('每批预计消耗点数，共 3 批'), findsOneWidget);
+
+    c.switchModel(ImageModel.v45Full);
+    await tester.pumpAndSettle();
+    expect(find.byType(StaminaBar), findsNothing);
+    c.switchModel(ImageModel.v5Full);
+    await tester.pumpAndSettle();
+    expect(find.byType(StaminaBar), findsOneWidget);
   });
 
   testWidgets('预设悬浮提示按标签折行，宽屏限宽，窄屏不超出窗口', (tester) async {
