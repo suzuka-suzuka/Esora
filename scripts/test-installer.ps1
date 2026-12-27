@@ -33,11 +33,12 @@ try {
         }
         $p = Start-Process -FilePath $setup.FullName -ArgumentList $installArgs -WindowStyle Hidden -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "Install exited with $($p.ExitCode)" }
-        if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayName) -cne 'Esora' -or
-            !(Test-Path -LiteralPath $menuLink) -or (Test-Path -LiteralPath $desktopLink) -ne ($pass -eq 2) -or
-            ($legacyLinks | Where-Object { Test-Path -LiteralPath $_ })) {
+        $displayName = Get-ItemPropertyValue -LiteralPath $key -Name DisplayName
+        $remaining = @($legacyLinks | Where-Object { Test-Path -LiteralPath $_ })
+        if ($displayName -cne 'Esora' -or !(Test-Path -LiteralPath $menuLink) -or
+            (Test-Path -LiteralPath $desktopLink) -ne ($pass -eq 2) -or $remaining.Count) {
             Get-Content -LiteralPath $log -Tail 32
-            throw "Unexpected display name or shortcuts after install pass $pass"
+            throw "Install pass $pass failed. Display name '$displayName', remaining shortcuts [$remaining]"
         }
         foreach ($path in "$dir\esora.exe", $uninstaller) {
             $sig = Get-AuthenticodeSignature -LiteralPath $path

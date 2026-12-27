@@ -63,6 +63,9 @@ Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgra
 Filename: "{app}\esora.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: RestartAfterUpdate
 
 [Code]
+const
+  LegacyShortcutName = '絵空 Esora.lnk';
+
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:ESORAUPDATE|0}') = '1';
@@ -100,17 +103,24 @@ end;
 // 只清理指向本次安装的旧版快捷方式，保留用户改过目标或添加了参数的链接。
 procedure RemoveLegacyShortcut(const Folder: String);
 var
-  Path: String;
-  Shell, Link: Variant;
+  Path, Target: String;
+  Shell, Dir, Item, Link: Variant;
 begin
-  Path := AddBackslash(Folder) + '絵空 Esora.lnk';
+  Path := AddBackslash(Folder) + LegacyShortcutName;
   if not FileExists(Path) then Exit;
   try
-    Shell := CreateOleObject('WScript.Shell');
-    Link := Shell.CreateShortcut(Path);
-    if (CompareText(Link.TargetPath, ExpandConstant('{app}\esora.exe')) = 0) and
-       (Link.Arguments = '') then
-      if not DeleteFile(Path) then Log('Could not remove old shortcut: ' + Path);
+    // WScript.Shell 会按系统代码页转换文件名，英文系统读不到旧版日文名称。
+    Shell := CreateOleObject('Shell.Application');
+    Dir := Shell.NameSpace(Folder);
+    Item := Dir.ParseName(LegacyShortcutName);
+    Link := Item.GetLink;
+    Target := Link.Path;
+    if (CompareText(Target, ExpandConstant('{app}\esora.exe')) <> 0) or
+       (Link.Arguments <> '') then begin
+      Log('Keeping shortcut with a different target or arguments: ' + Path);
+      Exit;
+    end;
+    if not DeleteFile(Path) then Log('Could not remove old shortcut: ' + Path);
   except
     Log('Could not inspect old shortcut: ' + GetExceptionMessage);
   end;
