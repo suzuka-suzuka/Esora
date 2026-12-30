@@ -305,7 +305,7 @@ extension PinActions on GenerateController {
     notifyListeners();
   }
 
-  /// 对比模式里用方向键换图：[delta] 为 -1 是历史里上面一张（更新的），1 是下面一张。
+  /// 用方向键换历史图：[delta] 为 -1 是历史里上面一张（更新的），1 是下面一张。
   void selectAdjacent(int delta) {
     if (history.isEmpty) return;
     final i = selected == null ? -1 : history.indexOf(selected!);

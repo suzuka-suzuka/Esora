@@ -86,7 +86,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: Palette.border, width: 0.8),
           ),
-          child: const Center(
+          child: Center(
             widthFactor: 1,
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -175,7 +175,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
           ],
         );
       case 'ai-settings-reset':
-        return const Icon(Icons.restart_alt, size: 18, color: Palette.muted);
+        return Icon(Icons.restart_alt, size: 18, color: Palette.muted);
       case 'banner-stack':
         return const StaminaBar(percent: 73, purchasedPercent: 100);
       case 'generate':
@@ -185,7 +185,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
           alignment: Alignment.center,
           child: Text(
             tr.generateImages(1),
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Palette.background),
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Palette.onGold),
           ),
         );
       case 'results-viewer':
@@ -208,7 +208,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: Palette.muted)),
+        Text(label, style: TextStyle(fontSize: 12, color: Palette.muted)),
         const SizedBox(width: 6),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -242,11 +242,11 @@ class _LayoutPreviewState extends State<LayoutPreview> {
               children: [
                 Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 const Spacer(),
-                const Icon(Icons.bookmarks_outlined, size: 14, color: Palette.muted),
+                Icon(Icons.bookmarks_outlined, size: 14, color: Palette.muted),
               ],
             ),
             const SizedBox(height: 6),
-            Text(hint, style: const TextStyle(fontSize: 12, color: Palette.faint)),
+            Text(hint, style: TextStyle(fontSize: 12, color: Palette.faint)),
           ],
         ),
       );
@@ -307,7 +307,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5, color: Palette.muted),
+                style: TextStyle(fontSize: 11.5, color: Palette.muted),
               ),
             ],
           ),
@@ -356,7 +356,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: Palette.border, width: 0.8),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   Icon(Icons.crop_portrait, size: 15, color: Palette.accent),
@@ -499,7 +499,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
                 visible.length == 1
                     ? (viewerWidgetInfo(visible.first)?.name ?? visible.first)
                     : '${viewerWidgetInfo(visible.first)?.name ?? visible.first} +${visible.length - 1}',
-                style: const TextStyle(fontSize: 11, color: Palette.muted),
+                style: TextStyle(fontSize: 11, color: Palette.muted),
               ),
             ),
           );
@@ -570,7 +570,7 @@ class _LayoutPreviewState extends State<LayoutPreview> {
             border: Border.all(color: i == 0 ? Palette.accent : Palette.border),
           ),
           alignment: Alignment.center,
-          child: Text('#${i + 1}', style: const TextStyle(fontSize: 11, color: Palette.muted)),
+          child: Text('#${i + 1}', style: TextStyle(fontSize: 11, color: Palette.muted)),
         ),
     ];
     if (horizontal) {

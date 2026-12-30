@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import 'android_bridge.dart';
@@ -84,10 +85,14 @@ String imageExtension(Uint8List bytes) {
 String _join(List<String> parts) => parts.join(Platform.pathSeparator);
 
 /// 能不能在系统的文件管理器里打开文件夹（只有 Windows 能；手机上这些按钮不显示）。
-bool get canOpenFolders => Platform.isWindows;
+bool get canOpenFolders => debugAndroidFiles == null ? Platform.isWindows : !debugAndroidFiles!;
 
 /// 手机上「在文件夹中显示」换成「分享」。
-bool get canShareFiles => Platform.isAndroid;
+bool get canShareFiles => debugAndroidFiles ?? Platform.isAndroid;
+
+/// 测试里假装在安卓上（分享）或电脑上（打开文件夹）。
+@visibleForTesting
+bool? debugAndroidFiles;
 
 /// 打开系统的分享面板。
 Future<void> shareFile(String path) => AndroidBridge.share(path);

@@ -1,8 +1,10 @@
-﻿import 'dart:convert';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/nai_client.dart';
 import 'package:esora/app/app.dart';
+import 'package:esora/app/palette.dart';
 import 'package:esora/core/png_metadata.dart';
 import 'package:esora/core/settings.dart';
 import 'package:esora/core/touch.dart';
@@ -10,8 +12,10 @@ import 'package:esora/features/generate/director_page.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
 import 'package:esora/features/generate/import_flow.dart';
+import 'package:esora/features/generate/layout/page_layout.dart';
 import 'package:esora/features/generate/prompt_field.dart';
-import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:esora/features/generate/touch_preview.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -20,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
 import 'support/test_stores.dart';
+import 'support/widget_io.dart';
 
 void main() {
   http.Response account() => http.Response(
@@ -113,7 +118,7 @@ void main() {
     // 基础生成由 Opus 额度覆盖，但精准参考仍要付点数。
     expect(c.cost!.anlas, 5);
     expect(find.byTooltip('预计消耗点数'), findsOneWidget);
-    expect(find.byTooltip('使用 Opus 免费生成额度'), findsNothing);
+    expect(find.byTooltip('使用 Opus 免费额度'), findsNothing);
     expect(tester.takeException(), isNull);
     await finish(tester, c);
   });
@@ -163,6 +168,125 @@ void main() {
     await finish(tester, c);
   });
 
+  testWidgets('工具条：导演工具的结果没有复用参数和种子，放大的和普通的照常有', (tester) async {
+    final c = makeController(prompt: 'x');
+    late Uint8List bytes;
+    await tester.runAsync(() async => bytes = await solidPng(64, 96));
+    // '线稿' 是以前存的历史里的写法。
+    for (final (tool, shown) in [
+      (null, true),
+      ('upscale', true),
+      ('线稿', false),
+      for (final t in DirectorTool.values) (t.id, false),
+      ('放大线稿', false),
+    ]) {
+      final entry = HistoryEntry(
+        params: GenerationParams(),
+        seed: 4321,
+        batchSize: 1,
+        bytes: bytes,
+        tool: tool == '放大线稿' ? 'upscale' : tool,
+        // 循环里前一张是导演工具的结果。
+        original: tool == '放大线稿' ? c.history.first : null,
+      );
+      c.history.insert(0, entry);
+      c.selected = entry;
+      await pump(tester, c);
+      final count = shown ? findsOneWidget : findsNothing;
+      expect(find.text('4321'), count, reason: '$tool');
+      expect(find.byTooltip('复用参数（不含种子）'), count, reason: '$tool');
+      expect(find.byTooltip('变体'), findsOneWidget, reason: '$tool');
+    }
+    expect(tester.takeException(), isNull);
+    await finish(tester, c);
+  });
+
+  testWidgets('图片工具栏：按住眼睛看原图，松开、取消、失焦或选别的图都恢复', (tester) async {
+    final c = makeController();
+    c.settings.simpleOutputViewer = true;
+    final source = HistoryEntry(
+      params: GenerationParams(),
+      seed: 4321,
+      batchSize: 1,
+      bytes: await tester.runAsync(() => solidPng(64, 96)),
+    );
+    final result = HistoryEntry(
+      params: source.params,
+      seed: source.seed,
+      batchSize: 1,
+      bytes: await tester.runAsync(() => solidPng(64, 96, Colors.blue)),
+      tool: 'lineart',
+      original: source,
+    );
+    c.history.addAll([result, source]);
+    c.select(result);
+    await pump(tester, c);
+    const label = '按住查看原图';
+    final eye = find.bySemanticsLabel(label);
+    final picture = find.descendant(of: find.byType(TouchPreview), matching: find.byType(Image));
+    void check(bool held) {
+      expect(c.selected, same(result));
+      expect(c.showingOriginal, held);
+      expect(tester.widget<Image>(picture).image, (held ? source : result).image);
+      final icon = tester.widget<Icon>(find.descendant(of: eye, matching: find.byType(Icon)));
+      expect(icon.icon, held ? Icons.visibility : Icons.visibility_outlined);
+      expect(icon.color, held ? Palette.accent : Palette.text);
+    }
+
+    expect(viewerWidgetInfo('display.old-compare')!.name, label);
+    expect(find.byTooltip(label), findsOneWidget);
+    expect(find.text('4321'), findsNothing);
+    expect(find.byTooltip('复用参数（不含种子）'), findsNothing);
+    expect(tester.getSize(eye), tester.getSize(find.byTooltip('钉到钉图板')));
+    check(false);
+    for (final cancel in [false, true]) {
+      final press = await tester.startGesture(
+        tester.getCenter(eye),
+        kind: cancel ? PointerDeviceKind.touch : PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      check(true);
+      if (cancel) {
+        await press.cancel();
+      } else {
+        await press.up();
+      }
+      await tester.pump();
+      check(false);
+    }
+
+    final focus = Focus.of(tester.element(find.byIcon(Icons.visibility_outlined)));
+    focus.requestFocus();
+    await tester.pump();
+    for (final key in [LogicalKeyboardKey.space, LogicalKeyboardKey.enter]) {
+      await tester.sendKeyDownEvent(key);
+      await tester.pump();
+      check(true);
+      if (key == LogicalKeyboardKey.enter) {
+        focus.unfocus();
+        await tester.pumpAndSettle();
+        check(false);
+      }
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+      check(false);
+    }
+
+    c.settings.imageLayoutPresetId = 'layout-e';
+    c.settingsChanged();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(eye), tester.getSize(find.byTooltip('钉到钉图板')));
+    final press = await tester.startGesture(tester.getCenter(eye));
+    await tester.pump();
+    check(true);
+    c.select(source);
+    await tester.pump();
+    expect(eye, findsNothing);
+    expect(c.showingOriginal, isFalse);
+    await press.up();
+    await finish(tester, c);
+  });
+
   testWidgets('图片工具栏：增强、放大、导演工具的对话框', (tester) async {
     final c = makeController(prompt: 'x');
     late Uint8List bytes;
@@ -193,7 +317,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('1×'));
     await tester.pumpAndSettle();
-    expect(find.text('使用 Opus 免费生成额度'), findsOneWidget);
+    expect(find.text('使用 Opus 免费额度'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
@@ -336,6 +460,147 @@ void main() {
     expect(c.params.prompt, '1girl, !macro:发型!');
     expect(find.text('long hair'), findsNothing);
     expect(tester.takeException(), isNull);
+    await finish(tester, c);
+  });
+
+  testWidgets('双击提示词里的片段展开成内容，连同里面引用的片段；能撤销；点空白、点一下、没有的片段不动', (tester) async {
+    const text = 'girl, !macro:外景!, !macro:夜晚!';
+    final c = makeController(prompt: text);
+    c.saveChunk(PromptChunk(label: '夜晚', expansion: 'starry sky'));
+    c.saveChunk(PromptChunk(label: '外景', expansion: '!macro:夜晚!, field'));
+    await pump(tester, c);
+    final field = find.byType(PromptField).first;
+    PromptTextController controller() => tester.widget<PromptField>(field).controller;
+    final render = tester
+        .state<EditableTextState>(find.descendant(of: field, matching: find.byType(EditableText)))
+        .renderEditable;
+    Rect boxOf(String reference) {
+      final start = controller().text.indexOf(reference);
+      final box = render
+          .getBoxesForSelection(
+            TextSelection(baseOffset: start, extentOffset: start + reference.length),
+          )
+          .first
+          .toRect();
+      return render.localToGlobal(box.topLeft) & box.size;
+    }
+
+    Future<void> doubleTap(Offset at) async {
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle(const Duration(milliseconds: 600));
+    }
+
+    await tester.tapAt(boxOf('!macro:外景!').center);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(c.params.prompt, text);
+
+    await doubleTap(boxOf('!macro:外景!').center);
+    expect(c.params.prompt, 'girl, starry sky, field, !macro:夜晚!');
+    expect(
+      controller().selection,
+      const TextSelection.collapsed(offset: 'girl, starry sky, field'.length),
+    );
+
+    // 行尾空白离最后那个片段最近，但没点在它上面。
+    await doubleTap(boxOf('!macro:夜晚!').centerRight + const Offset(20, 0));
+    expect(c.params.prompt, 'girl, starry sky, field, !macro:夜晚!');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(c.params.prompt, text);
+
+    await tester.enterText(field, '!macro:没有!');
+    await tester.pumpAndSettle();
+    await doubleTap(boxOf('!macro:没有!').center);
+    expect(c.params.prompt, '!macro:没有!');
+    await finish(tester, c);
+  });
+
+  testWidgets('图生图的上传和换一张都先问用途；带 Vibe 的图和 Vibe 文件直接加进 Vibe', (tester) async {
+    final temp = Directory.systemTemp.createTempSync('esora_upload');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final c = makeController();
+    final vibe = jsonEncode({
+      'identifier': 'novelai-vibe-transfer',
+      'version': 1,
+      'type': 'encoding',
+      'id': 'a' * 64,
+      'encodings': {
+        'v4-5full': {
+          'b' * 64: {
+            'encoding': base64Encode([1, 2, 3]),
+            'params': {'information_extracted': 1},
+          },
+        },
+      },
+      'name': '雨天',
+      'importInfo': {
+        'model': 'nai-diffusion-4-5-full',
+        'information_extracted': 1,
+        'strength': 0.6,
+      },
+    });
+    late File image, other, vibeImage;
+    await tester.runAsync(() async {
+      image = File('${temp.path}/a.png')..writeAsBytesSync(await solidPng(64, 96));
+      final bytes = await solidPng(96, 64);
+      other = File('${temp.path}/b.png')..writeAsBytesSync(bytes);
+      vibeImage = File('${temp.path}/c.png')
+        ..writeAsBytesSync(writePngText(bytes, {'naidata': base64Encode(utf8.encode(vibe))}));
+    });
+    final vibeFile = File('${temp.path}/d.naiv4vibe')..writeAsStringSync(vibe);
+
+    var picked = image;
+    const channel = MethodChannel('plugins.flutter.io/file_selector');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => [picked.path]);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pump(tester, c);
+
+    final dialog = find.byType(Dialog);
+    Future<void> upload(String tooltip, File file) async {
+      picked = file;
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pump();
+    }
+
+    Future<void> use(String label) async {
+      await pumpUntilIo(tester, () => find.text('这张图要怎么用？').evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: dialog, matching: find.text(label)));
+      await tester.pumpAndSettle();
+    }
+
+    await upload('上传图片', image);
+    await pumpUntilIo(tester, () => dialog.evaluate().isNotEmpty);
+    expect(c.baseImage, isNull);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: dialog, matching: find.byTooltip('关闭')));
+    await tester.pumpAndSettle();
+    expect(c.baseImage, isNull);
+
+    await upload('上传图片', image);
+    await use('图生图');
+    await pumpUntilIo(tester, () => c.baseImage != null);
+    await tester.pumpAndSettle();
+
+    await upload('换一张', other);
+    await use('精准参考');
+    await pumpUntilIo(tester, () => c.preciseRefs.isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(c.baseImage!.height, 96, reason: '选了别的用途，基础图不变');
+
+    for (final (i, file) in [vibeImage, vibeFile].indexed) {
+      await upload('换一张', file);
+      await pumpUntilIo(tester, () => c.vibes.length == i + 1);
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+    }
+    expect(c.baseImage!.height, 96);
     await finish(tester, c);
   });
 

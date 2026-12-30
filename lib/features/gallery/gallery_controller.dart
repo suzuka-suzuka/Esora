@@ -2,58 +2,60 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/foundation.dart';
 
 import '../../api/models.dart';
 import '../../core/favorites.dart';
+import '../../core/image_ops.dart';
 import '../../core/image_store.dart';
 import '../../core/recycle_bin.dart';
 import '../../core/settings.dart';
 import 'gallery_index.dart';
 
-enum ScopeKind { all, favorites, month, day, folder }
+enum ScopeKind { all, favorites, folder }
 
-/// 左边栏选的范围：全部、收藏、某个月、某一天、某个文件夹。
+/// 先选在哪儿看，再选其中的一个月或一天。
 class GalleryScope {
-  const GalleryScope.all() : kind = ScopeKind.all, date = null, folder = null;
-  const GalleryScope.favorites() : kind = ScopeKind.favorites, date = null, folder = null;
-  GalleryScope.month(DateTime d)
-    : kind = ScopeKind.month,
-      date = DateTime(d.year, d.month),
-      folder = null;
-  GalleryScope.day(DateTime d)
-    : kind = ScopeKind.day,
-      date = DateTime(d.year, d.month, d.day),
-      folder = null;
-  const GalleryScope.folder(String this.folder) : kind = ScopeKind.folder, date = null;
+  const GalleryScope._(this.kind, this.folder, this.month, this.day);
+  const GalleryScope.all() : this._(ScopeKind.all, null, null, null);
+  const GalleryScope.favorites() : this._(ScopeKind.favorites, null, null, null);
+  const GalleryScope.folder(String folder) : this._(ScopeKind.folder, folder, null, null);
 
   final ScopeKind kind;
-  final DateTime? date;
   final String? folder;
+  final DateTime? month;
+  final DateTime? day;
+
+  GalleryScope _withDate(DateTime? month, [DateTime? day]) =>
+      GalleryScope._(kind, folder, month, day);
+
+  bool inPlace(GalleryItem item, Set<String> favorites) => switch (kind) {
+    ScopeKind.all => true,
+    ScopeKind.favorites => favorites.contains(galleryPathKey(item.path)),
+    ScopeKind.folder => galleryPathKey(
+      item.path,
+    ).startsWith(galleryPathKey(folder!) + Platform.pathSeparator),
+  };
 
   bool contains(GalleryItem item, Set<String> favorites) {
+    if (!inPlace(item, favorites)) return false;
+    if (month == null) return true;
     final t = item.time;
-    return switch (kind) {
-      ScopeKind.all => true,
-      ScopeKind.favorites => favorites.contains(galleryPathKey(item.path)),
-      ScopeKind.month => t.year == date!.year && t.month == date!.month,
-      ScopeKind.day => t.year == date!.year && t.month == date!.month && t.day == date!.day,
-      ScopeKind.folder => galleryPathKey(
-        item.path,
-      ).startsWith(galleryPathKey(folder!) + Platform.pathSeparator),
-    };
+    return t.year == month!.year && t.month == month!.month && (day == null || t.day == day!.day);
   }
 
-  @override
-  bool operator ==(Object other) =>
-      other is GalleryScope &&
-      other.kind == kind &&
-      other.date == date &&
-      (other.folder == null) == (folder == null) &&
+  bool samePlace(GalleryScope other) =>
+      kind == other.kind &&
       (folder == null || galleryPathKey(other.folder!) == galleryPathKey(folder!));
 
   @override
-  int get hashCode => Object.hash(kind, date, folder == null ? null : galleryPathKey(folder!));
+  bool operator ==(Object other) =>
+      other is GalleryScope && samePlace(other) && month == other.month && day == other.day;
+
+  @override
+  int get hashCode =>
+      Object.hash(kind, month, day, folder == null ? null : galleryPathKey(folder!));
 }
 
 /// 同一天的图（按天分组显示）。
@@ -159,7 +161,37 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
   set scope(GalleryScope v) {
     if (v == _scope) return;
     _scope = v;
+    // 新范围里看不到的不再选中，免得按 Delete 删掉它们。
+    final favorites = favoriteKeys;
+    bool gone(String? key) => switch (_known[key]) {
+      final item? => !v.contains(item, favorites),
+      null => true,
+    };
+    _selected.removeWhere(gone);
+    if (gone(_focused)) _focused = null;
+    if (gone(_anchor)) _anchor = null;
     _filtersChanged();
+  }
+
+  void choosePlace(GalleryScope place) {
+    if (place.kind == ScopeKind.all) {
+      scope = const GalleryScope.all();
+      return;
+    }
+    final next = scope.samePlace(place) ? const GalleryScope.all() : place;
+    final dated = next._withDate(scope.month, scope.day);
+    final favorites = favoriteKeys;
+    scope = scope.month != null && _shown.any((i) => dated.contains(i, favorites)) ? dated : next;
+  }
+
+  void chooseMonth(DateTime month) {
+    final m = DateTime(month.year, month.month);
+    scope = scope._withDate(scope.month == m && scope.day == null ? null : m);
+  }
+
+  void chooseDay(DateTime day) {
+    final d = DateTime(day.year, day.month, day.day);
+    scope = scope._withDate(DateTime(d.year, d.month), scope.day == d ? null : d);
   }
 
   String get query => _query;
@@ -188,16 +220,18 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
     _filtersChanged();
   }
 
-  /// 缩略图的行高。
+  /// 让滑块和图片单独跟着拖动，侧栏不用随之重新统计几千张图。
   int get thumbSize => settings.galleryThumbSize;
+  late final _size = ValueNotifier((size: thumbSize, sizing: false));
+  ValueListenable<({int size, bool sizing})> get thumbnailSize => _size;
 
   /// 拖滑块时只改界面，松手时（[save]）才存设置：每动一下都存的话，生成页也要跟着刷新一遍。
   void setThumbSize(int v, {bool save = true}) {
     v = v.clamp(96, 320);
     if (v == settings.galleryThumbSize && !save) return;
     settings.galleryThumbSize = v;
+    _size.value = (size: v, sizing: !save);
     if (save) onSettingsChanged?.call();
-    _notify();
   }
 
   /// 筛选后、按时间排好的图。
@@ -240,7 +274,9 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
   /// 有图的月份（新的在前）和每个月几张。
   List<({DateTime month, int count})> get months {
     final counts = <DateTime, int>{};
+    final favorites = favoriteKeys;
     for (final i in _shown) {
+      if (!scope.inPlace(i, favorites)) continue;
       final m = DateTime(i.time.year, i.time.month);
       counts[m] = (counts[m] ?? 0) + 1;
     }
@@ -251,7 +287,9 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
   /// 某个月里有图的日子（新的在前）。
   List<({DateTime day, int count})> daysOf(DateTime month) {
     final counts = <DateTime, int>{};
+    final favorites = favoriteKeys;
     for (final i in _shown) {
+      if (!scope.inPlace(i, favorites)) continue;
       final t = i.time;
       if (t.year != month.year || t.month != month.month) continue;
       final d = DateTime(t.year, t.month, t.day);
@@ -473,6 +511,57 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
     if (_selected.remove(from)) _selected.add(to);
   }
 
+  // ---- 加图 ----
+
+  /// 把图片复制进存图文件夹（算今天的图，原文件不动），选中第一张。已经在图库里的不再存一份。
+  /// 返回新加了几张、几张没加成（不是图库认的格式、读不了、写不进去）。
+  Future<({int added, int failed})> addImages(List<XFile> files) async {
+    if (!loaded) await refresh();
+    var added = 0;
+    var failed = 0;
+    GalleryItem? first;
+    for (final f in files) {
+      try {
+        final key = galleryPathKey(f.path);
+        // 手机相册给的名字偶尔没有扩展名，那就只看能不能读。
+        final dot = f.name.lastIndexOf('.');
+        if (dot >= 0 && !isGalleryImage(f.name)) {
+          failed++;
+          continue;
+        }
+        var item = _known[key];
+        if (item == null) {
+          final inside = roots.any(
+            (r) => key.startsWith(galleryPathKey(r) + Platform.pathSeparator),
+          );
+          if (inside) {
+            item = readGalleryItem(f.path, File(f.path).statSync());
+          } else {
+            final bytes = await f.readAsBytes();
+            await readImageSize(bytes);
+            final name = dot > 0 ? f.name.substring(0, dot) : f.name;
+            final file = await imageStore.save(bytes, seed: 0, name: name);
+            item = readGalleryItem(file.path, file.statSync());
+            added++;
+          }
+          // 存的时候正好在读文件夹的话，可能已经读到了。
+          if (!_known.containsKey(galleryPathKey(item.path))) _put(item);
+        }
+        first ??= item;
+      } on Exception {
+        failed++;
+      }
+    }
+    if (first == null) return (added: added, failed: failed);
+    // 正在读文件夹时，读完再读一遍，免得刚加的被读之前的结果盖掉。
+    if (_running != null) _again = true;
+    _selected.clear();
+    _focused = _anchor = galleryPathKey(first.path);
+    _dataChanged();
+    await _saveIndex();
+    return (added: added, failed: failed);
+  }
+
   // ---- 文件夹 ----
 
   /// 新图和新收藏写到新位置，旧文件留在原处。如果之前在看某个目录，切回全部。
@@ -509,7 +598,7 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
     settings.galleryFolders.removeWhere((f) => galleryPathKey(f) == key);
     settings.previousImageFolders.removeWhere((f) => galleryPathKey(f) == key);
     if (_scope.kind == ScopeKind.folder && galleryPathKey(_scope.folder!) == key) {
-      _scope = const GalleryScope.all();
+      scope = const GalleryScope.all();
     }
     onSettingsChanged?.call();
     unawaited(refresh());
@@ -518,6 +607,9 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
   // ---- 选中 ----
 
   GalleryItem? get focused => _focused == null ? null : _known[_focused];
+
+  /// 图库里这个文件现在的记录；删掉或挪走了是空的。
+  GalleryItem? find(String path) => _known[galleryPathKey(path)];
 
   /// 多选了几张时是这几张（按显示顺序），不然是右边详情那一张。
   List<GalleryItem> get selection {
@@ -665,6 +757,7 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
   @override
   void dispose() {
     _disposed = true;
+    _size.dispose();
     super.dispose();
   }
 }

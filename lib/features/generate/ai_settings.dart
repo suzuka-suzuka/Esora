@@ -112,7 +112,7 @@ class ResolutionSetting extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             context.l10n.pixelLimit(maxPixels),
-            style: const TextStyle(fontSize: 12, color: Palette.danger),
+            style: TextStyle(fontSize: 12, color: Palette.dangerText),
           ),
         ],
       ],
@@ -161,14 +161,13 @@ class ImageCountSetting extends StatelessWidget {
                       style: _titleStyle,
                     ),
                     const SizedBox(width: 4),
-                    const Icon(Icons.swap_horiz, size: 16, color: Palette.muted),
+                    Icon(Icons.swap_horiz, size: 16, color: Palette.muted),
                   ],
                 ),
               ),
             ),
             const Spacer(),
-            if (hint != null)
-              Text(hint, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+            if (hint != null) Text(hint, style: TextStyle(fontSize: 13, color: Palette.muted)),
           ],
         ),
         const SizedBox(height: 8),
@@ -192,7 +191,7 @@ class _BatchBox extends StatelessWidget {
 
   final GenerateController controller;
 
-  static const _labelStyle = TextStyle(fontSize: 14, color: Palette.muted);
+  static TextStyle get _labelStyle => TextStyle(fontSize: 14, color: Palette.muted);
 
   void _setCount(int v) {
     controller.settings.batchCount = v.clamp(1, AppSettings.maxBatchCount);
@@ -248,7 +247,7 @@ class _BatchBox extends StatelessWidget {
                       value: count,
                       width: stacked ? fieldWidth : 52,
                       format: (v) => '$v',
-                      parse: (t) => int.tryParse(t)?.clamp(1, AppSettings.maxBatchCount),
+                      parse: (t) => num.tryParse(t)?.clamp(1, AppSettings.maxBatchCount),
                       onCommit: (v) => _setCount(v.toInt()),
                     ),
                     FlatIconButton(
@@ -266,10 +265,7 @@ class _BatchBox extends StatelessWidget {
               if (stacked)
                 const Divider()
               else
-                const SizedBox(
-                  height: 22,
-                  child: VerticalDivider(width: 12, color: Palette.border),
-                ),
+                SizedBox(height: 22, child: VerticalDivider(width: 12, color: Palette.border)),
               Expanded(
                 child: Tooltip(
                   message: context.l10n.cooldownHint,
@@ -351,7 +347,7 @@ class _ResolutionBox extends StatelessWidget {
                 p.width = p.height;
                 p.height = w;
               }),
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                 child: Icon(Icons.close, size: 13, color: Palette.muted),
               ),
@@ -394,7 +390,7 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
         children: [
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(label, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+            child: Text(label, style: TextStyle(fontSize: 13, color: Palette.muted)),
           ),
           const SizedBox(height: 2),
           Text(
@@ -410,7 +406,7 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
       color: Palette.panel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: Palette.border, width: 0.8),
+        side: BorderSide(color: Palette.border, width: 0.8),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
@@ -425,7 +421,7 @@ class _AiSettingsDockState extends State<AiSettingsDock> {
                 item(tr.guidance, p.scale.toStringAsFixed(1), 2),
                 item(tr.seed, p.seed?.toString() ?? tr.random, 3),
                 item(tr.sampler, p.effectiveSampler.label, 4),
-                const Icon(Icons.chevron_right, size: 20, color: Palette.muted),
+                Icon(Icons.chevron_right, size: 20, color: Palette.muted),
               ],
             ),
           ),
@@ -595,7 +591,7 @@ class GuidanceSetting extends StatelessWidget {
         if (_scaleWarning(p) case final warning?)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(warning, style: const TextStyle(fontSize: 12, color: Palette.danger)),
+            child: Text(warning, style: TextStyle(fontSize: 12, color: Palette.dangerText)),
           ),
       ],
     );
@@ -870,7 +866,7 @@ SummaryItem? aiSettingSummary(String id, GenerateController c) {
               child: InkResponse(
                 radius: 12,
                 onTap: c.clearSeed,
-                child: const Icon(Icons.casino_outlined, size: 15, color: Palette.muted),
+                child: Icon(Icons.casino_outlined, size: 15, color: Palette.muted),
               ),
             ),
     ),
@@ -1026,7 +1022,7 @@ class _InlineNumberState extends State<_InlineNumber> {
           child: Container(
             width: double.infinity,
             padding: const EdgeInsets.only(bottom: 2),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: Palette.border)),
             ),
             child: label,
@@ -1050,13 +1046,11 @@ class _InlineNumberState extends State<_InlineNumber> {
         hintText: widget.hint,
         hintStyle: _style.copyWith(color: Palette.faint),
         contentPadding: const EdgeInsets.only(bottom: 1),
-        border: const UnderlineInputBorder(
+        border: UnderlineInputBorder(borderSide: BorderSide(color: Palette.accent, width: 1.5)),
+        enabledBorder: UnderlineInputBorder(
           borderSide: BorderSide(color: Palette.accent, width: 1.5),
         ),
-        enabledBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Palette.accent, width: 1.5),
-        ),
-        focusedBorder: const UnderlineInputBorder(
+        focusedBorder: UnderlineInputBorder(
           borderSide: BorderSide(color: Palette.accent, width: 1.5),
         ),
       ),

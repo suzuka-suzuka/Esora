@@ -217,7 +217,7 @@ void main() {
       expect((await parse({'tier': 0, 'expiresAt': 1, 'accountType': 1})).active, true);
     });
 
-    test('官方地址查账户走 api.novelai.net', () async {
+    test('官方地址查账户和生成都走 image.novelai.net', () async {
       late Uri seen;
       final client = NaiClient(
         baseUrl: 'https://image.novelai.net',
@@ -233,7 +233,7 @@ void main() {
         }),
       );
       final info = await client.account();
-      expect(seen.toString(), 'https://api.novelai.net/user/subscription');
+      expect(seen.toString(), 'https://image.novelai.net/user/subscription');
       expect(info.anlas, 10);
       expect(info.tierName, '未订阅');
     });

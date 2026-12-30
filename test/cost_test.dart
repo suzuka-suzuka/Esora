@@ -36,7 +36,7 @@ void main() {
     expect(estimateCost(GenerationParams(model: ImageModel.v45Full, steps: 29), _opus)!.anlas, 20);
   });
 
-  test('V5 贵一半；Opus 有 V5 额度时第一张用体力', () {
+  test('V5 贵一半；Opus 有 V5 额度时第一张用额度', () {
     final v5 = GenerationParams(steps: 28, model: ImageModel.v5Full, effort: Effort.high);
     expect(estimateCost(v5, _tablet)!.anlas, 30);
     expect(estimateCost(v5, _opusNoV5)!.anlas, 30);
@@ -165,7 +165,7 @@ void main() {
     final p = GenerationParams(model: ImageModel.v5Curated, steps: 28, inpaintStrength: 1);
     expect(estimateCost(p, _tablet)!.anlas, 30);
     expect(estimateCost(p, _tablet, action: GenerateAction.infill)!.anlas, 20);
-    // 不看 V5 免费额度：额度用完了 Opus 照样免费；也不算用体力。
+    // 不看 V5 免费额度：额度用完了 Opus 照样免费；也不算用额度。
     final opus = estimateCost(p, _opusNoV5, action: GenerateAction.infill)!;
     expect(opus.anlas, 0);
     expect(opus.usesStamina, false);

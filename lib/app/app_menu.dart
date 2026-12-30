@@ -52,7 +52,7 @@ class AppMenuButton extends StatelessWidget {
       child: IconButton(
         tooltip: context.l10n.menu,
         padding: EdgeInsets.zero,
-        icon: const Icon(Icons.menu, size: 22, color: Palette.muted),
+        icon: Icon(Icons.menu, size: 22, color: Palette.muted),
         onPressed: open,
       ),
     );
@@ -127,7 +127,7 @@ class AppDrawer extends StatelessWidget {
                   ),
                   IconButton(
                     tooltip: context.l10n.closeMenu,
-                    icon: const Icon(Icons.close, size: 20, color: Palette.muted),
+                    icon: Icon(Icons.close, size: 20, color: Palette.muted),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],

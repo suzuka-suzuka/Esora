@@ -106,6 +106,7 @@ void main() {
       for (final key in keys) {
         final reason = '${s.localeName}.$key';
         expect(messages[key], isNotEmpty, reason: reason);
+        expect(messages[key], isNot(matches(RegExp(r'(?:。|[^.]\.)\}*\s*$'))), reason: reason);
         // 英文复数采用 ICU 的 {count, plural, …}，其他语言可能直接写 {count}。
         final placeholders = template['@$key']?['placeholders'] as Map<String, dynamic>?;
         if (placeholders == null) continue;
@@ -192,11 +193,16 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = mobile ? const Size(360, 740) : const Size(1400, 900);
     addTearDown(tester.view.reset);
+    // 用浅色跑一轮所有布局、手机面板、画布和各类对话框。
+    if (settings.language == AppLanguage.traditional) settings.theme = 'light';
     settings.welcomeCompleted = true;
     await tester.pumpWidget(
       EsoraApp(settings: settings, settingsStore: store, imageStore: ImageStore(root)),
     );
     await tester.pumpAndSettle();
+    if (settings.theme == 'light') {
+      expect(Theme.of(tester.element(find.byType(GeneratePage))).brightness, Brightness.light);
+    }
     return tester.widget<GeneratePage>(find.byType(GeneratePage)).controller!;
   }
 
@@ -284,9 +290,14 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      expect(find.text(s.newCanvas), findsOneWidget);
+      expect(find.text(s.tapToPrompt).hitTestable(), findsOneWidget);
+      expect(find.text(s.newCanvas), findsNothing);
       await go(s.appSettings);
       for (final section in SettingsSection.values) {
+        if (section == SettingsSection.shortcuts) {
+          expect(find.text(s.shortcuts), findsNothing);
+          continue;
+        }
         await tap(tester, find.text(section.label).first);
         if (section == SettingsSection.ui) expect(find.text(s.appLanguage), findsOneWidget);
         await tap(tester, find.byTooltip(s.back).first);
@@ -298,7 +309,8 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await go(s.generate);
-      expect(find.text(s.newCanvas), findsOneWidget);
+      expect(find.text(s.tapToPrompt).hitTestable(), findsOneWidget);
+      expect(find.text(s.newCanvas), findsNothing);
       await finish(tester);
     });
 
@@ -335,6 +347,9 @@ void main() {
       await tap(tester, find.byTooltip(s.directorTools));
       expect(find.text(s.directorTools), findsOneWidget);
       await back();
+      await tap(tester, find.byKey(const ValueKey('mobile-prompt-bar')));
+      await tap(tester, find.text(s.references).hitTestable().first);
+      expect(find.text(s.importImage).hitTestable(), findsOneWidget);
       await tap(tester, find.text(s.newCanvas));
       expect(find.byKey(const ValueKey('canvas-workspace')), findsOneWidget);
       await tap(tester, find.byTooltip(s.layers));

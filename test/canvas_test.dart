@@ -395,6 +395,24 @@ void main() {
       expect(_px(px, 64, 32, 5)[3], 0);
     });
 
+    testWidgets('缩小以后一笔的粗细不变，按图片像素算', (tester) async {
+      final save = await pumpEditor(tester, CanvasPrefs(drawSize: 10));
+      await open(tester);
+      final c = canvasPoint(tester, 32, 32);
+      final mouse = TestPointer(7, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(mouse.hover(c));
+      // 滚轮 8 格，缩到四成多。
+      for (var i = 0; i < 8; i++) {
+        await tester.sendEventToBinding(mouse.scroll(const Offset(0, 20)));
+      }
+      await tester.pump();
+      await drag(tester, c - const Offset(20, 0), c + const Offset(20, 0));
+      final png = await save();
+      final px = await tester.runAsync(() => _decodePixels(png!));
+      final thick = [for (var y = 0; y < 64; y++) y].where((y) => _px(px!, 64, 32, y)[3] > 127);
+      expect(thick.length, closeTo(10, 1));
+    });
+
     testWidgets('触屏两指：不画东西，改成缩放；之后画的一笔按新的缩放落点', (tester) async {
       final save = await pumpEditor(tester, CanvasPrefs(drawSize: 4));
       await open(tester);
@@ -684,20 +702,20 @@ void main() {
         await tester.pump();
       }
 
-      testWidgets('放大以后笔刷在屏幕上一样大，涂到的格子变少', (tester) async {
+      testWidgets('放大以后涂到的格子不变', (tester) async {
         final save = await openMask(tester, brushSize: 20);
         // 适应窗口时点一下：大小 20 格，半径 10 格的圆。
         await drag(tester, at(16 * 8 + 4, 32 * 8 + 4), at(16 * 8 + 4, 32 * 8 + 4));
-        // 在另一处放大约 4.2 倍再点一下：20 / 4.2 ≈ 4.8 格，半径 2 格。
+        // 在另一处放大约 4.2 倍再点一下，还是一样大的圆。
         final b = at(48 * 8 + 4, 32 * 8 + 4);
         await zoomIn(tester, b);
         await drag(tester, b, b);
         final mask = (await save())!.mask;
         expect(cellsNear(mask, 16, 32), greaterThan(300));
-        expect(cellsNear(mask, 48, 32), 21, reason: '5×5 去掉四角');
+        expect(cellsNear(mask, 48, 32), cellsNear(mask, 16, 32));
       });
 
-      testWidgets('笔刷不会缩成方块：大小 4 放大后还是 5×5 去掉四角的圆', (tester) async {
+      testWidgets('大小 4 放大后还是 5×5 去掉四角的圆', (tester) async {
         final save = await openMask(tester);
         final b = at(32 * 8 + 4, 32 * 8 + 4);
         await zoomIn(tester, b);

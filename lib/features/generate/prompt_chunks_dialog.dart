@@ -147,7 +147,10 @@ class _PromptChunksViewState extends State<PromptChunksView> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr.cancel)),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Palette.warning),
+            style: FilledButton.styleFrom(
+              backgroundColor: Palette.current.standard ? Palette.warning : Palette.danger,
+              foregroundColor: Palette.onDanger,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: Text(tr.deleteAll),
           ),
@@ -338,7 +341,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          Text('${chunks.length}', style: const TextStyle(fontSize: 12, color: Palette.faint)),
+          Text('${chunks.length}', style: TextStyle(fontSize: 12, color: Palette.faint)),
           if (category != null)
             FlatIconButton(
               icon: Icons.edit_outlined,
@@ -475,7 +478,7 @@ class _PromptChunksViewState extends State<PromptChunksView> {
           padding: EdgeInsets.only(left: candidates.isEmpty ? 0 : 3),
           decoration: candidates.isEmpty
               ? null
-              : const BoxDecoration(
+              : BoxDecoration(
                   border: Border(left: BorderSide(color: Palette.accent, width: 2)),
                 ),
           child: Tooltip(
@@ -569,7 +572,7 @@ class _ChunkEditorState extends State<_ChunkEditor> {
         : (_existing ? context.l10n.editSnippet : context.l10n.newSnippet);
     Widget label(String text) => Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 4),
-      child: Text(text, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+      child: Text(text, style: TextStyle(fontSize: 13, color: Palette.muted)),
     );
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

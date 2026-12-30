@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../api/generation.dart';
 import '../api/proxy.dart';
+import '../app/theme.dart';
 import '../l10n/language.dart';
 import 'prompt_chunks.dart';
 import 'secret_box.dart';
@@ -170,6 +171,8 @@ bool get supportsSystemProxy => debugSupportsSystemProxy ?? !Platform.isAndroid;
 class AppSettings {
   AppSettings({
     this.language = AppLanguage.system,
+    this.theme = 'dark',
+    this.customColors,
     this.welcomeCompleted = false,
     this.baseUrl = '',
     this.apiKey = '',
@@ -211,7 +214,7 @@ class AppSettings {
     this.imageFolder,
     this.privateCopy = true,
     this.privateExport = false,
-    this.lockGalleryZoom = false,
+    this.showGalleryInfo = true,
     this.filenameTemplateEnabled = false,
     this.filenameTemplate = '{prompt} s-{seed}',
     this.directorTool = 'bg-removal',
@@ -242,6 +245,8 @@ class AppSettings {
        seenHints = seenHints ?? {};
 
   AppLanguage language;
+  String theme;
+  ThemeColors? customColors;
   bool welcomeCompleted;
   String baseUrl;
 
@@ -344,7 +349,7 @@ class AppSettings {
   /// 官网「简洁输出视图」：只显示当前这张，不显示最近几批。
   bool simpleOutputViewer;
 
-  /// 支持体力限制的模型始终显示 Opus 体力条。关闭时只在两种体力都不足 5% 时显示。
+  /// V5 模型始终显示 Opus 额度条。关闭时只在两种额度都不足 5% 时显示。
   bool alwaysShowOpusUsageBar;
 
   /// 「生成张数」那一栏现在显示的是生成批次（点标题切换）。只管显示，张数和批次都一直有效。
@@ -357,7 +362,7 @@ class AppSettings {
   double batchCooldown;
 
   /// 批次数和冷却的范围。
-  static const maxBatchCount = 999;
+  static const maxBatchCount = 50;
   static const maxBatchCooldown = 3600.0;
 
   /// 官网「自定义文件名模板」：存图时按模板起名。
@@ -370,7 +375,7 @@ class AppSettings {
   /// 复制和分享默认清理，另存和历史打包保留原有行为。
   bool privateCopy;
   bool privateExport;
-  bool lockGalleryZoom;
+  bool showGalleryInfo;
 
   /// 导演工具页上次选的工具（官网存在 image-tool 里）。
   String directorTool;
@@ -412,6 +417,8 @@ class AppSettings {
 
   Map<String, Object?> toJson() => {
     'language': language.tag,
+    'theme': theme,
+    'customColors': ?customColors?.toJson(),
     'welcomeCompleted': welcomeCompleted,
     'baseUrl': baseUrl,
     'apiKey': apiKey,
@@ -453,7 +460,7 @@ class AppSettings {
     'imageFolder': ?imageFolder,
     'privateCopy': privateCopy,
     'privateExport': privateExport,
-    'lockGalleryZoom': lockGalleryZoom,
+    'showGalleryInfo': showGalleryInfo,
     'filenameTemplateEnabled': filenameTemplateEnabled,
     'filenameTemplate': filenameTemplate,
     'directorTool': directorTool,
@@ -477,8 +484,14 @@ class AppSettings {
     final categories = json['chunkCategories'];
     final options = json['importOptions'];
     final hints = json['seenHints'];
+    final colors = ThemeColors.fromJson(json['customColors']);
+    final theme = json['theme'];
     return AppSettings(
       language: AppLanguage.fromTag(json['language']),
+      theme: theme is String && (themes.containsKey(theme) || (theme == 'custom' && colors != null))
+          ? theme
+          : 'dark',
+      customColors: colors,
       welcomeCompleted: json['welcomeCompleted'] == true,
       baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
       apiKey: json['apiKey'] is String ? json['apiKey'] as String : '',
@@ -543,8 +556,8 @@ class AppSettings {
       // 旧版 showFreeUsage 默认开启，不能据此判断用户主动选择了始终显示。
       alwaysShowOpusUsageBar: json['alwaysShowOpusUsageBar'] == true,
       showBatchCount: json['showBatchCount'] == true,
-      batchCount: json['batchCount'] is int
-          ? (json['batchCount'] as int).clamp(1, maxBatchCount)
+      batchCount: json['batchCount'] is num
+          ? (json['batchCount'] as num).clamp(1, maxBatchCount).floor()
           : 1,
       batchCooldown: json['batchCooldown'] is num
           ? (json['batchCooldown'] as num).toDouble().clamp(0, maxBatchCooldown)
@@ -552,7 +565,7 @@ class AppSettings {
       imageFolder: json['imageFolder'] is String ? json['imageFolder'] as String : null,
       privateCopy: json['privateCopy'] != false,
       privateExport: json['privateExport'] == true,
-      lockGalleryZoom: json['lockGalleryZoom'] == true,
+      showGalleryInfo: json['showGalleryInfo'] != false,
       filenameTemplateEnabled: json['filenameTemplateEnabled'] == true,
       filenameTemplate: json['filenameTemplate'] is String
           ? json['filenameTemplate'] as String

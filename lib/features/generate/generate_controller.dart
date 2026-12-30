@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show Archive, ArchiveFile, ZipDecoder, ZipEncoder;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import '../../api/cost.dart';
@@ -66,9 +67,14 @@ class HistoryEntry {
     this.toolParams,
     this.index = 0,
     this.variationOriginal = false,
+    bool? hasParams,
     DateTime? time,
     Object? batch,
   }) : toolId = imageToolId(tool),
+       hasParams = switch (imageToolId(tool)) {
+         'upscale' => hasParams ?? original?.hasParams ?? true,
+         final id => DirectorTool.values.every((t) => t.id != id),
+       },
        variantId = switch (variant) {
          '蒙版' => 'mask',
          '生成' => 'generated',
@@ -105,6 +111,11 @@ class HistoryEntry {
   final String? toolId;
   String? get tool => imageToolLabel(toolId);
 
+  /// 用 [params] 和 [seed] 能不能再出这张图，不能的不给复用，也不比参数。
+  /// 导演工具的结果是重新画的，不能；放大不改画面，跟着原来那张图。
+  /// 不能的也照样记着参数，变体要用。
+  final bool hasParams;
+
   /// 存下来的文件；没存上时为空，图片留在内存里。
   final File? file;
   final Uint8List? bytes;
@@ -113,7 +124,7 @@ class HistoryEntry {
   final int width;
   final int height;
 
-  /// 增强、放大、导演工具的结果：原来那张图（官网按住「旧图」可以看）。
+  /// 增强、放大、导演工具处理前的历史图。
   final HistoryEntry? original;
 
   /// 一次返回几张时这张是哪一种（移除背景的「蒙版 / 生成 / 混合」）。
@@ -130,6 +141,8 @@ class HistoryEntry {
 
   /// 导演工具的结果：当时的工具设置（官网 Ctrl+点击历史里的结果可以复用）。
   final Map<String, Object?>? toolParams;
+  DirectorTool? get reusableTool =>
+      DirectorTool.values.where((tool) => tool.id == toolParams?['tool']).firstOrNull;
 
   /// 变体那一批最前面放的原图（官网标着 ORIGINAL）：和原来那张共用文件，不另存，
   /// 打包下载时跳过。
@@ -203,12 +216,52 @@ class ClearedInputs {
       preciseRefs.isEmpty;
 }
 
+class LiveBacking {
+  const LiveBacking(this.source, this.coverage, this.area);
+
+  final ImageProvider source;
+  final Uint8List coverage;
+  final PixelRect area;
+}
+
+class LiveFrame {
+  Uint8List? step;
+  Uint8List? result;
+
+  bool get hasImage => step != null || result != null;
+}
+
+class LiveBatch {
+  LiveBatch(this.width, this.height, int count, {this.backing, this.variationOf})
+    : frames = List.generate(count, (_) => LiveFrame());
+
+  final Object id = Object();
+  final int width, height;
+  final LiveBacking? backing;
+  final HistoryEntry? variationOf;
+  final List<LiveFrame> frames;
+  int shown = 0;
+
+  LiveFrame get current => frames[shown];
+
+  /// 变体原图在历史中占第一格，不占服务器返回的样本编号。
+  int get firstIndex => variationOf == null ? 0 : 1;
+}
+
 /// 生成前准备好的基础图：发给服务器的图和蒙版，以及把结果贴回原图的办法。
 class _PreparedBase {
-  const _PreparedBase(this.image, {this.mask, this.compose, this.requestWidth, this.requestHeight});
+  const _PreparedBase(
+    this.image, {
+    this.mask,
+    this.backing,
+    this.compose,
+    this.requestWidth,
+    this.requestHeight,
+  });
 
   final Uint8List image;
   final Uint8List? mask;
+  final LiveBacking? backing;
   final Future<Uint8List> Function(Uint8List generated)? compose;
 
   /// 聚焦重绘时请求用的尺寸（框出的区域放大到约 1MP）；为空时就是画布尺寸。
@@ -383,7 +436,7 @@ class GenerateController extends ChangeNotifier {
       ? tr.backgroundInterrupted
       : e.message;
 
-  /// 官网根据当前模型决定是否显示体力条。自动显示时分别比较两种余额，不取整、不相加。
+  /// 官网根据当前模型决定是否显示额度条。自动显示时分别比较两种余额，不取整、不相加。
   double? get freeUsagePercent {
     final a = account;
     if (!params.model.isV5 || a == null || !a.active || a.tier < 3) return null;
@@ -409,8 +462,7 @@ class GenerateController extends ChangeNotifier {
     null => null,
   };
 
-  /// 流式生成的中间预览（官网默认头几步不显示，这时为空）。
-  Uint8List? preview;
+  LiveBatch? live;
 
   /// 这次的图已经回来了（进度条不再算「生成中」）。
   bool _imagesArrived = false;
@@ -423,10 +475,10 @@ class GenerateController extends ChangeNotifier {
   Timer? _progressDoneTimer;
 
   /// 历史栏最前面有一格生成中那批的占位（官网生成一开始就把这批放进历史）。
-  bool pendingBatch = false;
-
-  /// 生成中那批的尺寸和张数（占位格用）。
-  int pendingWidth = 1, pendingHeight = 1, pendingCount = 1;
+  bool get pendingBatch => live != null;
+  int get pendingWidth => live?.width ?? 1;
+  int get pendingHeight => live?.height ?? 1;
+  int get pendingCount => live?.frames.length ?? 1;
 
   /// 正在看生成中的那批（照官网）：流式一开始就切过去；非流式停在原来那张，出完才切。
   /// 生成中点了别的图、去看钉图板就不看了，流式出完也不再跳过去。
@@ -457,7 +509,12 @@ class GenerateController extends ChangeNotifier {
   }
 
   final List<HistoryEntry> history = [];
-  HistoryEntry? selected;
+  HistoryEntry? _selected;
+  HistoryEntry? get selected => _selected;
+  set selected(HistoryEntry? entry) {
+    if (entry != _selected) showingOriginal = false;
+    _selected = entry;
+  }
 
   /// 钉图板（官网的 Pins）：可以有好几块，只在这次打开时有效（官网也不保存）。
   final List<PinBoard> pinBoards = [PinBoard('board-1', '')];
@@ -482,11 +539,11 @@ class GenerateController extends ChangeNotifier {
   /// 画布自己量了填进来；还没显示过时为空，按 1680:920。
   double? pinCanvasAspect;
 
-  /// 按住「旧图」时大图换成增强 / 放大之前的那张（官网的 Old 按钮）。
+  /// 按住查看原图时，大图换成处理前的那张。
   bool showingOriginal = false;
 
   void setShowingOriginal(bool on) {
-    if (showingOriginal == on) return;
+    if (_disposed || showingOriginal == on) return;
     showingOriginal = on;
     notifyListeners();
   }
@@ -1582,36 +1639,12 @@ class GenerateController extends ChangeNotifier {
       } catch (e) {
         throw NaiException(tr.baseImageFailed(e));
       }
-      final action = actionFor(hasImage: prepared != null, hasMask: prepared?.mask != null);
-      final focused = prepared?.requestWidth != null;
-      var images = await _generateImages(
+      await _generateImages(
         client,
-        focused
-            ? (request.copy()
-                ..width = prepared!.requestWidth!
-                ..height = prepared.requestHeight!)
-            : request,
+        request,
         seed: seed,
-        image: prepared?.image,
-        mask: prepared?.mask,
-        references: true,
-      );
-      final compose = prepared?.compose;
-      if (compose != null) {
-        try {
-          images = [for (final img in images) await compose(img)];
-        } catch (e) {
-          throw NaiException(tr.mergeInpaintFailed(e));
-        }
-      }
-      await _addResults(
-        images,
-        params: request,
-        seed: seed,
-        action: action,
-        tool: focused ? 'focused-inpaint' : null,
-        width: focused ? request.width : null,
-        height: focused ? request.height : null,
+        prepared: prepared,
+        tool: prepared?.requestWidth == null ? null : 'focused-inpaint',
       );
       _lastGenerationKey = key;
     });
@@ -1759,6 +1792,7 @@ class GenerateController extends ChangeNotifier {
     return _PreparedBase(
       prepared.png,
       mask: masks.request,
+      backing: LiveBacking(base.image, masks.coverage, (x: 0, y: 0, width: w, height: h)),
       compose: (generated) async {
         final result = await decodeRgba(generated, w, h);
         final chunks = pngTextChunks(generated);
@@ -1825,6 +1859,7 @@ class GenerateController extends ChangeNotifier {
     return _PreparedBase(
       prepared.png,
       mask: masks.request,
+      backing: LiveBacking(base.image, masks.coverage, crop),
       requestWidth: tw,
       requestHeight: th,
       compose: (generated) async {
@@ -1871,12 +1906,23 @@ class GenerateController extends ChangeNotifier {
         ..prompt = resolve(c.prompt)
         ..uc = resolve(c.uc);
     }
-    if (circular.isNotEmpty) _tell(tr.circularChunks(circular.join(tr.listSeparator)));
-    if (missing.isNotEmpty) _tell(tr.missingChunks(missing.join(tr.listSeparator)));
+    _tellChunkProblems(missing, circular);
     return p;
   }
 
+  void _tellChunkProblems(Set<String> missing, Set<String> circular) {
+    if (circular.isNotEmpty) _tell(tr.circularChunks(circular.join(tr.listSeparator)));
+    if (missing.isNotEmpty) _tell(tr.missingChunks(missing.join(tr.listSeparator)));
+  }
+
   // ---------------------------------------------------------------- 提示词片段
+
+  /// 提示词框里双击的那个引用展开成内容，里面引用的别的片段也一起展开（官网这样）。
+  String expandChunkReference(String reference) {
+    final e = expandMacrosDetailed(reference, settings.promptChunks);
+    _tellChunkProblems(e.missing, e.circular);
+    return e.text;
+  }
 
   /// 新建或保存片段。改了名字时，当前提示词和别的片段里对它的引用一起改。
   void saveChunk(PromptChunk chunk, {String? oldLabel}) {
@@ -1973,34 +2019,40 @@ class GenerateController extends ChangeNotifier {
     paramsVersion++;
   }
 
-  /// 发一次生成请求，开了实时预览时走流式接口。[references] 为 true 时带上参考图。
-  Future<List<Uint8List>> _generateImages(
+  /// 预览和保存都按完整画布排版，聚焦重绘只改变发给服务器的尺寸。
+  Future<void> _generateImages(
     NaiClient client,
-    GenerationParams request, {
+    GenerationParams params, {
     required int seed,
     Uint8List? image,
-    Uint8List? mask,
-    bool references = false,
+    _PreparedBase? prepared,
     bool upscaledEnhance = false,
-    bool enhance = false,
+    String? tool,
+    HistoryEntry? original,
+    HistoryEntry? variationOf,
   }) async {
+    final request = prepared?.requestWidth == null
+        ? params
+        : (params.copy()
+            ..width = prepared!.requestWidth!
+            ..height = prepared.requestHeight!);
+    image ??= prepared?.image;
+    final mask = prepared?.mask;
     final action = actionFor(hasImage: image != null, hasMask: mask != null);
     var vibeInputs = const <VibeInput>[];
     var preciseInputs = const <PreciseInput>[];
-    if (references) {
-      final problem = _referenceProblem(request, action);
-      if (problem != null) throw NaiException(problem);
-      if (_sendPrecise(request.model, action)) {
-        // V5 Curated 的重绘借用 V4.5 Curated，参考图也按 V4.5 处理。
-        final refModel = action == GenerateAction.infill && request.model == ImageModel.v5Curated
-            ? ImageModel.v45Curated
-            : request.model;
-        preciseInputs = await _preparePrecise(refModel);
-      } else if (_sendVibes(request.model, action)) {
-        vibeInputs = request.model.encodesVibes
-            ? await _prepareVibes(client, request.wireModel)
-            : await _rawVibes();
-      }
+    final problem = _referenceProblem(request, action);
+    if (problem != null) throw NaiException(problem);
+    if (_sendPrecise(request.model, action)) {
+      // V5 Curated 的重绘借用 V4.5 Curated，参考图也按 V4.5 处理。
+      final refModel = action == GenerateAction.infill && request.model == ImageModel.v5Curated
+          ? ImageModel.v45Curated
+          : request.model;
+      preciseInputs = await _preparePrecise(refModel);
+    } else if (_sendVibes(request.model, action)) {
+      vibeInputs = request.model.encodesVibes
+          ? await _prepareVibes(client, request.wireModel)
+          : await _rawVibes();
     }
     final stream = settings.streamPreview && request.model.hasStreaming;
     final body = buildGenerateRequest(
@@ -2011,84 +2063,128 @@ class GenerateController extends ChangeNotifier {
       vibes: vibeInputs,
       precise: preciseInputs,
       upscaledEnhance: upscaledEnhance,
-      enhance: enhance,
+      enhance: original != null,
       stream: stream,
       straightAlpha: settings.straightAlpha,
     );
     final parameters = body['parameters'] as Map;
     final watch = Stopwatch()..start();
-    _beginProgress(parameters, stream: stream);
-    try {
-      final List<Uint8List> images;
-      if (stream) {
-        List<Uint8List>? streamed;
-        try {
-          streamed = await _stream(client, body);
-        } on NaiException catch (e) {
-          // 服务器没有流式接口时退回普通生成。
-          if (!const {404, 405, 415, 501}.contains(e.statusCode)) rethrow;
-        }
-        if (streamed == null) {
-          parameters.remove('stream');
-          _estimateProgress(parameters);
-          images = await client.generateImage(body);
-        } else {
-          images = streamed;
-        }
-      } else {
-        _estimateProgress(parameters);
-        images = await client.generateImage(body);
+    final (w, h) = upscaledEnhance
+        ? maxEnhanceSize(params.width, params.height)
+        : (params.width, params.height);
+    final batch = LiveBatch(
+      w,
+      h,
+      max(1, (parameters['n_samples'] as num?)?.toInt() ?? 1),
+      backing: prepared?.backing,
+      variationOf: variationOf,
+    );
+    if (!_disposed) _beginProgress(batch, stream: stream);
+    final finals = <int, Future<Uint8List?>>{};
+    NaiException? failed;
+
+    // 每张一到就贴回原图，下一张的步骤不用等合成。
+    Future<Uint8List?> finish(int sample, Uint8List bytes) async {
+      final compose = prepared?.compose;
+      final Uint8List result;
+      try {
+        result = compose == null ? bytes : await compose(bytes);
+      } catch (e) {
+        failed ??= NaiException(tr.mergeInpaintFailed(e));
+        return null;
       }
-      if (images.isEmpty) throw NaiException(tr.noImageReturned);
-      _learnGenerationRate(parameters, watch.elapsedMilliseconds);
-      _endProgress(done: true);
-      return images;
+      if (!_disposed && sample < batch.frames.length) {
+        batch.frames[sample].result = result;
+        notifyListeners();
+      }
+      return result;
+    }
+
+    try {
+      var fallback = !stream;
+      if (stream) {
+        final tracker = StreamProgressTracker.fromRequest(body, raw: settings.streamUnprocessed);
+        var current = 0;
+        try {
+          await for (final event in client.generateImageStream(body)) {
+            final i = event.sample;
+            if (i < 0 || i >= batch.frames.length || finals.containsKey(i)) continue;
+            if (event.isFinal) {
+              tracker.finished(i);
+              finals[i] = finish(i, event.image);
+              while (finals.containsKey(current)) {
+                current++;
+              }
+            } else {
+              if (!tracker.intermediate(i, event.step)) continue;
+              batch.frames[i].step = event.image;
+              if (i == current) batch.shown = i;
+            }
+            if (_disposed) continue;
+            final value = tracker.value;
+            final shown = generationProgress;
+            if (value != null && !(shown is StreamingProgress && shown.value == value)) {
+              generationProgress = StreamingProgress(value);
+            }
+            notifyListeners();
+          }
+        } on NaiException catch (e) {
+          if (finals.isNotEmpty) {
+            failed ??= e;
+          } else if (const {404, 405, 415, 501}.contains(e.statusCode)) {
+            parameters.remove('stream');
+            fallback = true;
+          } else {
+            rethrow;
+          }
+        }
+      }
+      if (fallback) {
+        _estimateProgress(parameters);
+        final images = await client.generateImage(body);
+        for (final (i, image) in images.indexed) {
+          finals[i] = finish(i, image);
+        }
+      }
+      if (finals.isEmpty) throw NaiException(tr.noImageReturned);
+      if (failed == null && !_disposed) {
+        _learnGenerationRate(parameters, watch.elapsedMilliseconds);
+        _endProgress(done: true);
+      }
+      final samples = finals.keys.toList()..sort();
+      final images = <Uint8List>[];
+      final indices = <int>[];
+      for (final i in samples) {
+        final bytes = await finals[i]!;
+        if (bytes == null) continue;
+        indices.add(i);
+        images.add(bytes);
+      }
+      if (images.isNotEmpty) {
+        await _addResults(
+          images,
+          params: params,
+          seed: seed,
+          action: action,
+          tool: tool,
+          sizeFromImage: upscaledEnhance,
+          original: original,
+          variationOf: variationOf,
+          samples: indices,
+        );
+      }
+      if (failed != null) throw failed!;
     } catch (_) {
       _endProgress(done: false);
       rethrow;
     }
   }
 
-  Future<List<Uint8List>> _stream(NaiClient client, Map<String, Object?> body) async {
-    final tracker = StreamProgressTracker.fromRequest(body, raw: settings.streamUnprocessed);
-    final finals = <int, Uint8List>{};
-    await for (final event in client.generateImageStream(body)) {
-      if (event.isFinal) {
-        finals[event.sample] = event.image;
-        tracker.finished(event.sample);
-      } else if (!tracker.intermediate(event.sample, event.step)) {
-        // 和官网一样：头几步和乱序到的中间图直接不要。
-        continue;
-      }
-      if (_disposed) continue;
-      final value = tracker.value;
-      final shown = generationProgress;
-      if (value != null && !(shown is StreamingProgress && shown.value == value)) {
-        generationProgress = StreamingProgress(value);
-      }
-      // 同时出好几张时只预览还没出完的第一张。
-      var current = 0;
-      while (finals.containsKey(current) && current != event.sample) {
-        current++;
-      }
-      if (event.sample == current) preview = event.image;
-      notifyListeners();
-    }
-    final keys = finals.keys.toList()..sort();
-    return [for (final k in keys) finals[k]!];
-  }
-
-  /// 开始等图：进度条先来回滑动，等有了进度再按进度走；历史栏放一格占位。
-  /// 和官网一样，流式马上切过去看这批；非流式只有当前没选中图时才马上切，不然停在原来那张。
-  void _beginProgress(Map parameters, {required bool stream}) {
+  void _beginProgress(LiveBatch batch, {required bool stream}) {
     _progressDoneTimer?.cancel();
     _imagesArrived = false;
     generationProgress = null;
-    pendingBatch = true;
-    final (_, width, height) = _progressSize(parameters);
-    pendingWidth = max(1, width);
-    pendingHeight = max(1, height);
-    pendingCount = max(1, (parameters['n_samples'] as num?)?.toInt() ?? 1);
+    live = batch;
     _focusedAtStart = stream || (selected == null && !viewingPins);
     followingGeneration = _focusedAtStart;
     if (_focusedAtStart) viewingPins = false;
@@ -2110,7 +2206,7 @@ class GenerateController extends ChangeNotifier {
     _imagesArrived = done;
     if (!done) _clearPending();
     generationProgress = done ? const DoneProgress() : null;
-    if (done) {
+    if (done && !_disposed) {
       _progressDoneTimer = Timer(const Duration(milliseconds: 400), () {
         if (generationProgress is! DoneProgress) return;
         generationProgress = null;
@@ -2134,7 +2230,7 @@ class GenerateController extends ChangeNotifier {
   }
 
   void _clearPending() {
-    pendingBatch = false;
+    live = null;
     followingGeneration = false;
     _focusedAtStart = false;
   }
@@ -2296,22 +2392,13 @@ class GenerateController extends ChangeNotifier {
     final seed = request.seed ?? randomSeed();
     await _run(GenerationTask.enhance, (client) async {
       final image = await _fitEntry(entry, request.width, request.height);
-      final images = await _generateImages(
+      await _generateImages(
         client,
         request,
         seed: seed,
         image: image,
-        references: true,
         upscaledEnhance: useMax,
-        enhance: true,
-      );
-      await _addResults(
-        images,
-        params: request,
-        seed: seed,
-        action: GenerateAction.img2img,
         tool: 'enhanced',
-        sizeFromImage: useMax,
         original: entry,
       );
     });
@@ -2344,18 +2431,11 @@ class GenerateController extends ChangeNotifier {
     final seed = randomSeed();
     await _run(GenerationTask.variations, (client) async {
       final image = await _fitEntry(entry, request.width, request.height);
-      final images = await _generateImages(
+      await _generateImages(
         client,
         request,
         seed: seed,
         image: image,
-        references: true,
-      );
-      await _addResults(
-        images,
-        params: request,
-        seed: seed,
-        action: GenerateAction.img2img,
         tool: 'variations',
         variationOf: entry,
       );
@@ -2417,7 +2497,6 @@ class GenerateController extends ChangeNotifier {
     final revision = _backgroundRevision;
     task = current;
     error = null;
-    preview = null;
     _imagesArrived = false;
     _clearPending();
     notifyListeners();
@@ -2432,7 +2511,6 @@ class GenerateController extends ChangeNotifier {
     } finally {
       client?.close();
       task = null;
-      preview = null;
       _clearPending();
       if (!_disposed) notifyListeners();
     }
@@ -2446,16 +2524,16 @@ class GenerateController extends ChangeNotifier {
     required int seed,
     GenerateAction action = GenerateAction.generate,
     String? tool,
-    int? width,
-    int? height,
     bool sizeFromImage = false,
     HistoryEntry? original,
     List<String>? variantIds,
     Map<String, Object?>? toolParams,
+    bool? hasParams,
     HistoryEntry? variationOf,
+    List<int>? samples,
   }) async {
     final entries = <HistoryEntry>[];
-    final batch = Object();
+    final batch = live?.id ?? Object();
     // 变体：和官网一样把原图放在这一批最前面。
     if (variationOf != null) {
       entries.add(
@@ -2470,6 +2548,7 @@ class GenerateController extends ChangeNotifier {
           width: variationOf.width,
           height: variationOf.height,
           toolParams: variationOf.toolParams,
+          hasParams: variationOf.hasParams,
           variationOriginal: true,
           time: variationOf.time,
           batch: batch,
@@ -2478,9 +2557,10 @@ class GenerateController extends ChangeNotifier {
     }
     final first = entries.length;
     String? saveError;
-    for (final (i, bytes) in images.indexed) {
+    for (final (position, bytes) in images.indexed) {
+      final i = samples?[position] ?? position;
       final actualSeed = seedFromPng(bytes) ?? seed + i;
-      int? w = width, h = height;
+      int? w, h;
       if (sizeFromImage) {
         try {
           (w, h) = await readImageSize(bytes);
@@ -2526,6 +2606,7 @@ class GenerateController extends ChangeNotifier {
           original: original,
           variant: variantIds != null && i < variantIds.length ? variantIds[i] : null,
           toolParams: toolParams,
+          hasParams: hasParams,
           index: first + i,
           time: time,
           batch: batch,
@@ -2740,6 +2821,7 @@ class GenerateController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _clearPending();
     if (_saveTimer?.isActive ?? false) save();
     _saveTimer?.cancel();
     _tokenTimer?.cancel();

@@ -16,7 +16,11 @@ import 'generate_controller.dart';
 import 'import_flow.dart';
 import 'widgets.dart';
 
-String get _thumbTip => tr.historyShortcuts;
+String _thumbTip(HistoryEntry e, bool director) {
+  if (touchOnly) return '';
+  if (director) return e.reusableTool == null ? '' : tr.historyDirectorShortcut;
+  return e.hasParams ? tr.historyReuseShortcut : '';
+}
 
 Future<bool> _confirm(BuildContext context, String title, String text, String button) async =>
     await showDialog<bool>(
@@ -87,7 +91,7 @@ Future<void> downloadHistoryZip(BuildContext context, GenerateController c) asyn
   }
 }
 
-/// 右侧历史栏（竖排）；窄窗口时放在图片下面（横排）。
+/// 历史栏：桌面竖排或横排，手机整页用方格，矮横屏横排。
 class HistoryPanel extends StatefulWidget {
   const HistoryPanel({
     super.key,
@@ -178,43 +182,73 @@ class _HistoryPanelState extends State<HistoryPanel> {
     final pending = controller.pendingBatch && !widget.directorMode ? 1 : 0;
     final following = pending == 1 && controller.followingGeneration;
     final phone = widget.onSelected != null;
-    final list = ListView.separated(
-      key: phone ? PageStorageKey(('history', widget.directorMode, horizontal)) : null,
-      controller: _scroll,
-      scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
-      padding: const EdgeInsets.all(8),
-      itemCount: history.length + pending,
-      // 新批次插在最前面，让已加载的图和还在解码的图都跟着记录移动。
-      // 变体里的原图和旧记录会共用文件，所以用记录本身区分。
-      findItemIndexCallback: (key) {
-        if (key == const ValueKey('pending')) return pending == 1 ? 0 : null;
-        if (key is! ValueKey<HistoryEntry>) return null;
-        final index = history.indexOf(key.value);
-        return index < 0 ? null : index + pending;
-      },
-      separatorBuilder: (_, _) => const SizedBox(width: 8, height: 8),
-      itemBuilder: (_, i) {
-        if (i < pending) {
-          return _PendingThumb(
-            key: const ValueKey('pending'),
-            controller: controller,
-            selected: following,
-            onSelected: widget.onSelected,
-          );
-        }
-        final e = history[i - pending];
-        return _Thumb(
-          key: ValueKey(e),
+    final grid = phone && !horizontal;
+    final key = phone ? PageStorageKey(('history', widget.directorMode, horizontal)) : null;
+    final count = history.length + pending;
+    const gap = 8.0;
+    const padding = EdgeInsets.all(gap);
+
+    // 新批次插在最前面，让已加载的图和还在解码的图都跟着记录移动。
+    // 变体里的原图和旧记录会共用文件，所以用记录本身区分。
+    int? indexOf(Key key) {
+      if (key == const ValueKey('pending')) return pending == 1 ? 0 : null;
+      if (key is! ValueKey<HistoryEntry>) return null;
+      final index = history.indexOf(key.value);
+      return index < 0 ? null : index + pending;
+    }
+
+    Widget item(BuildContext context, int i) {
+      if (i < pending) {
+        return _PendingThumb(
+          key: const ValueKey('pending'),
           controller: controller,
-          entry: e,
-          selected: !following && e == controller.selected,
-          checked: controller.historySelection.contains(e),
-          directorMode: widget.directorMode,
+          selected: following,
           onSelected: widget.onSelected,
-          onReused: phone ? widget.onReused ?? onCollapse : null,
         );
-      },
-    );
+      }
+      final e = history[i - pending];
+      return _Thumb(
+        key: ValueKey(e),
+        controller: controller,
+        entry: e,
+        tile: grid,
+        selected: !following && e == controller.selected,
+        checked: controller.historySelection.contains(e),
+        directorMode: widget.directorMode,
+        onSelected: widget.onSelected,
+        onReused: phone ? widget.onReused ?? onCollapse : null,
+      );
+    }
+
+    final list = grid
+        ? LayoutBuilder(
+            builder: (context, box) {
+              final width = box.maxWidth - padding.horizontal;
+              return GridView.builder(
+                key: key,
+                controller: _scroll,
+                padding: padding,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: max(3, (width + gap) ~/ 128),
+                  crossAxisSpacing: gap,
+                  mainAxisSpacing: gap,
+                ),
+                itemCount: count,
+                findChildIndexCallback: indexOf,
+                itemBuilder: item,
+              );
+            },
+          )
+        : ListView.separated(
+            key: key,
+            controller: _scroll,
+            scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
+            padding: padding,
+            itemCount: count,
+            findItemIndexCallback: indexOf,
+            separatorBuilder: (_, _) => const SizedBox.square(dimension: gap),
+            itemBuilder: item,
+          );
 
     if (phone) {
       return Material(
@@ -294,7 +328,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
 
     if (horizontal) {
       return DecoratedBox(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: Palette.panel,
           border: Border(top: BorderSide(color: Palette.border, width: 0.8)),
         ),
@@ -302,7 +336,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
       );
     }
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(left: BorderSide(color: Palette.border, width: 0.8)),
       ),
@@ -324,7 +358,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                         child: selecting
                             ? Text(
                                 context.l10n.selectedCount(controller.historySelection.length),
-                                style: const TextStyle(fontSize: 12, color: Palette.accent),
+                                style: TextStyle(fontSize: 12, color: Palette.accent),
                               )
                             : Text(
                                 context.l10n.history,
@@ -333,7 +367,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
                       ),
                     ),
                     if (onCollapse != null)
-                      const Icon(Icons.chevron_right, size: 20, color: Palette.muted),
+                      Icon(Icons.chevron_right, size: 20, color: Palette.muted),
                   ],
                 ),
               ),
@@ -443,7 +477,7 @@ class _PinsButton extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   '${c.activeBoard.pins.length}',
-                  style: const TextStyle(fontSize: 12, color: Palette.muted),
+                  style: TextStyle(fontSize: 12, color: Palette.muted),
                 ),
               ],
             ),
@@ -539,6 +573,7 @@ class _LoadingRingsState extends State<LoadingRings> with SingleTickerProviderSt
 }
 
 class _RingsPainter extends CustomPainter {
+  final theme = Palette.current;
   _RingsPainter(this.spin) : super(repaint: spin);
 
   final Animation<double> spin;
@@ -552,7 +587,7 @@ class _RingsPainter extends CustomPainter {
     double turn(double period, double delay) => _curve.transform(((t - delay) % period) / period);
     final center = size.center(Offset.zero);
     final outer = size.shortestSide / 2;
-    _ring(canvas, center, outer, 4, Colors.white.withValues(alpha: 0.75), turn(0.8, 0));
+    _ring(canvas, center, outer, 4, Palette.text.withValues(alpha: 0.75), turn(0.8, 0));
     _ring(canvas, center, outer - 2, 3, Palette.accent.withValues(alpha: 0.6), turn(0.7, 0.2));
   }
 
@@ -571,19 +606,50 @@ class _RingsPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RingsPainter old) => old.spin != spin;
+  bool shouldRepaint(_RingsPainter old) => old.theme != theme || old.spin != spin;
 }
 
-/// 历史格子里缩略图的解码宽度。
 const historyThumbWidth = 240;
+const _tileWidths = [historyThumbWidth, 384, 576];
 
-/// 历史格子里的图：窄栏里解成 [historyThumbWidth] 宽的缩略图；显示得比这大很多时
-/// （手机上整宽一列）缩略图会糊，直接用原图，和大图区共用同一份解码。
-/// [shownWidth] 是格子在屏幕上的物理像素宽度。
-ImageProvider historyThumbImage(HistoryEntry e, double shownWidth) =>
-    shownWidth > historyThumbWidth * 1.25
-    ? e.image
-    : LocalImageProvider(path: e.file?.path, bytes: e.bytes, width: historyThumbWidth);
+// 方格最宽不到 163，按 3.5 倍屏分档，竖图只算实际占用的宽度。
+ImageProvider historyThumbImage(HistoryEntry e, [double? tilePixels]) {
+  if (tilePixels == null) {
+    return LocalImageProvider(path: e.file?.path, bytes: e.bytes, width: historyThumbWidth);
+  }
+  final width = tilePixels * min(1.0, e.width / e.height);
+  final bucket = _tileWidths.firstWhere((w) => w >= width, orElse: () => _tileWidths.last);
+  return _tileImage(e, bucket);
+}
+
+ImageProvider _tileImage(HistoryEntry e, int width) {
+  final source = e.image;
+  // Windows 本地文件由 CPU 缩放，其他图片直接给引擎指定解码尺寸。
+  if (source is LocalImageProvider) {
+    return LocalImageProvider(path: source.path, width: width, height: _tileWidths.last);
+  }
+  return ResizeImage(source, width: width, height: _tileWidths.last, policy: ResizeImagePolicy.fit);
+}
+
+// 点开历史图时，原图解好前先显示已经加载的方格，不额外请求缩略图。
+Widget? cachedHistoryThumb(HistoryEntry e) {
+  for (final width in _tileWidths.reversed) {
+    final thumb = _tileImage(e, width);
+    // 本地文件和内存图的 obtainKey 都同步返回，ResizeImage 的缓存键包含尺寸。
+    var cached = false;
+    thumb.obtainKey(ImageConfiguration.empty).then((key) {
+      cached = imageCache.statusForKey(key).tracked;
+    });
+    if (cached) {
+      return Image(
+        image: thumb,
+        fit: BoxFit.fill,
+        errorBuilder: (_, _, _) => const SizedBox.expand(),
+      );
+    }
+  }
+  return null;
+}
 
 enum _HistoryAction { reuse, seed, both, tool, select, remove }
 
@@ -592,6 +658,7 @@ class _Thumb extends StatefulWidget {
     super.key,
     required this.controller,
     required this.entry,
+    required this.tile,
     required this.selected,
     this.checked = false,
     this.directorMode = false,
@@ -601,6 +668,7 @@ class _Thumb extends StatefulWidget {
 
   final GenerateController controller;
   final HistoryEntry entry;
+  final bool tile;
   final bool selected;
   final bool directorMode;
 
@@ -645,9 +713,9 @@ class _ThumbState extends State<_Thumb> {
           shrinkWrap: true,
           children: [
             if (widget.directorMode) ...[
-              if (e.toolParams != null)
+              if (e.reusableTool != null)
                 item(context, _HistoryAction.tool, Icons.tune, tr.reuseTool),
-            ] else ...[
+            ] else if (e.hasParams) ...[
               item(context, _HistoryAction.reuse, Icons.tune, tr.reuseWithoutSeed),
               item(context, _HistoryAction.seed, Icons.casino_outlined, tr.reuseSeedOnly),
               item(context, _HistoryAction.both, Icons.restore, tr.reuseWithSeed),
@@ -712,6 +780,10 @@ class _ThumbState extends State<_Thumb> {
       widget.onSelected?.call();
       return;
     }
+    if (!e.hasParams) {
+      showMessage(context, tr.noReusableParameters);
+      return;
+    }
     widget.controller.reuse(e, reuseParams: ctrl, reuseSeed: shift);
     final what = ctrl && shift
         ? tr.parametersAndSeed
@@ -725,6 +797,11 @@ class _ThumbState extends State<_Thumb> {
   Widget build(BuildContext context) {
     final e = widget.entry;
     final c = widget.controller;
+    final removeSize = widget.tile
+        ? 28.0
+        : widget.onSelected == null
+        ? 22.0
+        : 36.0;
 
     Widget badge(Widget child) => DecoratedBox(
       decoration: BoxDecoration(
@@ -736,7 +813,7 @@ class _ThumbState extends State<_Thumb> {
 
     // 手机上长按会弹悬停提示，提示里全是键盘操作，不显示。
     return Tooltip(
-      message: touchOnly ? '' : _thumbTip,
+      message: _thumbTip(e, widget.directorMode),
       waitDuration: const Duration(milliseconds: 900),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -750,7 +827,7 @@ class _ThumbState extends State<_Thumb> {
               ? _actions
               : () => c.toggleHistorySelection(e, range: true),
           child: AspectRatio(
-            aspectRatio: e.width / e.height,
+            aspectRatio: widget.tile ? 1 : e.width / e.height,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -758,22 +835,25 @@ class _ThumbState extends State<_Thumb> {
                   borderRadius: BorderRadius.circular(4),
                   child: LayoutBuilder(
                     builder: (context, box) {
-                      final image = historyThumbImage(
-                        e,
-                        box.maxWidth * MediaQuery.devicePixelRatioOf(context),
-                      );
+                      final width = box.maxWidth * MediaQuery.devicePixelRatioOf(context);
+                      final image = widget.tile
+                          ? historyThumbImage(e, width)
+                          : width > historyThumbWidth * 1.25
+                          ? e.image
+                          : historyThumbImage(e);
                       return Image(
                         key: ValueKey(_retry),
                         image: image,
-                        fit: BoxFit.cover,
-                        frameBuilder: (_, child, frame, _) => frame != null
-                            ? child
-                            : const ColoredBox(
-                                color: Palette.inset,
-                                child: Center(
-                                  child: Icon(Icons.image_outlined, color: Palette.faint),
-                                ),
-                              ),
+                        fit: widget.tile ? BoxFit.contain : BoxFit.cover,
+                        frameBuilder: (_, child, frame, _) {
+                          if (frame != null && !widget.tile) return child;
+                          return ColoredBox(
+                            color: Palette.inset,
+                            child: frame != null
+                                ? child
+                                : Center(child: Icon(Icons.image_outlined, color: Palette.faint)),
+                          );
+                        },
                         errorBuilder: (_, _, _) => ColoredBox(
                           color: Palette.raised,
                           child: Center(
@@ -802,17 +882,21 @@ class _ThumbState extends State<_Thumb> {
                     ),
                   ),
                 ),
-                if (e.variationOriginal)
+                if (e.variationOriginal || e.batchSize > 1)
                   Positioned(
                     left: 4,
                     top: 4,
-                    child: badge(Text(context.l10n.sourceImage, style: TextStyle(fontSize: 11))),
-                  )
-                else if (e.batchSize > 1)
-                  Positioned(
-                    left: 4,
-                    top: 4,
-                    child: badge(Text('×${e.batchSize}', style: const TextStyle(fontSize: 11))),
+                    right: widget.tile ? removeSize + 7 : null,
+                    child: FittedBox(
+                      alignment: Alignment.topLeft,
+                      fit: BoxFit.scaleDown,
+                      child: badge(
+                        Text(
+                          e.variationOriginal ? context.l10n.sourceImage : '×${e.batchSize}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    ),
                   ),
                 if (!e.variationOriginal && (e.action != GenerateAction.generate || e.tool != null))
                   Positioned(
@@ -840,7 +924,7 @@ class _ThumbState extends State<_Thumb> {
                           width: 1.5,
                         ),
                       ),
-                      child: const Align(
+                      child: Align(
                         alignment: Alignment.topRight,
                         child: Padding(
                           padding: EdgeInsets.all(4),
@@ -850,7 +934,7 @@ class _ThumbState extends State<_Thumb> {
                     ),
                   ),
                 if (c.isPinned(e))
-                  const Positioned(
+                  Positioned(
                     right: 4,
                     bottom: 4,
                     child: Icon(Icons.push_pin, size: 14, color: Palette.accent),
@@ -867,8 +951,8 @@ class _ThumbState extends State<_Thumb> {
                       child: InkWell(
                         customBorder: const CircleBorder(),
                         onTap: _remove,
-                        child: Padding(
-                          padding: EdgeInsets.all(widget.onSelected == null ? 3 : 10),
+                        child: SizedBox.square(
+                          dimension: removeSize,
                           child: const Icon(Icons.close, size: 16),
                         ),
                       ),

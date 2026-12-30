@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,10 +13,13 @@ import 'canvas_editor.dart';
 import 'compare_view.dart';
 import 'director_page.dart';
 import 'generate_controller.dart';
+import 'generation_shortcuts.dart';
+import 'history_panel.dart';
 import 'image_tools.dart';
 import 'import_flow.dart';
 import 'inpaint_editor.dart';
 import 'layout/page_layout.dart';
+import 'output_picture.dart';
 import 'pin_board_view.dart';
 import 'position_editor.dart';
 import 'progress_bar.dart';
@@ -67,11 +69,11 @@ class ImageArea extends StatelessWidget {
 
     final entry = controller.selected;
     final error = controller.error;
-    final preview = controller.preview;
+    final live = controller.showingGeneration ? controller.live : null;
     final pins = controller.viewingPins;
     // 官网默认的输出区是一块画布（钉图板和最近几批图都在上面）；开了「简洁输出视图」
     // 或者窗口窄的时候只显示当前这张。
-    final canvas = useOutputCanvas(context, controller);
+    final canvas = !mobileToolbar && useOutputCanvas(context, controller);
 
     // 对比模式（官网没有）：参照图和当前图两格，换图只换当前那格。
     final comparing = controller.comparing;
@@ -82,34 +84,28 @@ class ImageArea extends StatelessWidget {
       main = PinBoardView(controller: controller, feed: true);
     } else if (pins) {
       main = PinBoardView(controller: controller);
-    } else if (controller.showingGeneration) {
-      // 看着生成中的那批：有预览显示预览，还没有就空着（官网这时是一张透明的占位图，不转圈）。
-      if (preview == null) {
-        main = const SizedBox.expand();
-      } else {
-        main = Image.memory(preview, fit: BoxFit.contain, gaplessPlayback: true);
-        // 官网默认把生成中的预览模糊处理（用户设置里可以关掉）。
-        if (!controller.settings.streamUnprocessed) {
-          main = ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12, tileMode: TileMode.decal),
-            child: main,
-          );
-        }
-      }
-    } else if (entry == null) {
-      main =
-          empty ?? const Center(child: Icon(Icons.auto_awesome, size: 56, color: Palette.raised));
+    } else if (entry == null && live == null) {
+      main = empty ?? Center(child: Icon(Icons.auto_awesome, size: 56, color: Palette.raised));
     } else {
-      final shown = controller.showingOriginal ? entry.original ?? entry : entry;
+      final shown = live != null
+          ? null
+          : controller.showingOriginal
+          ? entry?.original ?? entry
+          : entry;
+      final settings = controller.settings;
       main = TouchPreview(
-        key: ObjectKey(shown),
-        fullscreen: (_) => FullscreenImage(
-          controller: controller,
-          entry: shown,
-          buildEntry: (entry) => _EntryImage(entry, settings: controller.settings),
-          child: _EntryImage(shown, settings: controller.settings),
-        ),
-        child: _EntryImage(shown, settings: controller.settings),
+        key: ObjectKey(live?.id ?? entry!.batch),
+        canOpen: shown != null,
+        fullscreen: shown == null
+            ? null
+            : (_) => FullscreenImage(
+                controller: controller,
+                entry: entry,
+                buildEntry: (entry, {required load}) =>
+                    _EntryImage(entry, settings: settings, fill: true, load: load),
+                child: _EntryImage(entry, settings: settings),
+              ),
+        child: _EntryImage(shown, settings: settings, live: live, mobile: mobileToolbar),
       );
     }
     // 官网生成的图和钉图板在同一块可平移的区域里，左右两边各有一条去另一边的窄条。
@@ -135,8 +131,13 @@ class ImageArea extends StatelessWidget {
         final controlsWidth = (width * 0.47).clamp(340.0, 436.0).toDouble();
         Widget? side(String name) {
           final bar = config[name];
-          if (bar == null || (touchOnly && entry == null)) return null;
-          if (bar.hideWithoutImage && entry == null) return null;
+          if (bar == null) return null;
+          if (entry == null && (touchOnly || mobileToolbar || bar.hideWithoutImage)) {
+            if (live == null || landscapePrompt != null) return null;
+            return name == 'left' || name == 'right'
+                ? const SizedBox(width: 56)
+                : SizedBox(height: touchOnly ? 56 : 64);
+          }
           return _ViewerBar(
             controller: controller,
             entry: entry,
@@ -158,6 +159,7 @@ class ImageArea extends StatelessWidget {
           children: [
             ?left,
             Expanded(
+              key: const ValueKey('output'),
               child: Stack(
                 children: [
                   Positioned.fill(
@@ -225,7 +227,7 @@ class ImageArea extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             top ?? const SizedBox(height: 16),
-            Expanded(child: viewport),
+            Expanded(key: const ValueKey('viewport'), child: viewport),
             bottom ?? const SizedBox(height: 16),
           ],
         );
@@ -236,32 +238,70 @@ class ImageArea extends StatelessWidget {
 
 /// 大图：和官网一样，透明的地方按设置垫底（棋盘格或纯色）；关掉「放大显示」时小图按原尺寸显示。
 class _EntryImage extends StatelessWidget {
-  const _EntryImage(this.entry, {required this.settings});
+  const _EntryImage(
+    this.entry, {
+    required this.settings,
+    this.live,
+    this.mobile = false,
+    this.fill = false,
+    this.load = true,
+  });
 
-  final HistoryEntry entry;
+  final HistoryEntry? entry;
+  final LiveBatch? live;
   final AppSettings settings;
+  final bool mobile;
+
+  /// 全屏大图：给的框就是要画的大小（放大以后比原图大）。
+  final bool fill;
+
+  /// 全屏里翻得飞快时先不解原图。没解好之前画历史栏里的缩略图，滑过来不会是空的。
+  final bool load;
+
+  Widget _thumb() =>
+      cachedHistoryThumb(entry!) ??
+      Image(
+        image: historyThumbImage(entry!),
+        fit: BoxFit.fill,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.expand(),
+      );
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final w = entry.width.toDouble(), h = entry.height.toDouble();
+        final live = this.live;
+        final w = (live?.width ?? entry!.width).toDouble();
+        final h = (live?.height ?? entry!.height).toDouble();
         var scale = min(constraints.maxWidth / w, constraints.maxHeight / h);
-        if (!settings.imageScaleUp) scale = min(scale, 1.0);
+        if (!settings.imageScaleUp && !fill) scale = min(scale, 1.0);
         return Center(
           child: SizedBox(
             width: w * scale,
             height: h * scale,
             child: CustomPaint(
-              painter: TransparencyPainter(settings.transparencyBackground),
-              child: Image(
-                image: entry.image,
-                fit: BoxFit.fill,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => Center(
-                  child: Text(context.l10n.imageMissing, style: TextStyle(color: Palette.muted)),
-                ),
-              ),
+              painter: live != null && live.backing == null && !live.current.hasImage
+                  ? null
+                  : TransparencyPainter(settings.transparencyBackground),
+              child: !load
+                  ? _thumb()
+                  : OutputPicture(
+                      settings: settings,
+                      entry: entry,
+                      live: live,
+                      placeholder: fill
+                          ? _thumb
+                          : mobile && entry != null
+                          ? () => cachedHistoryThumb(entry!) ?? const SizedBox.expand()
+                          : null,
+                      errorBuilder: (_, _, _) => Center(
+                        child: Text(
+                          context.l10n.imageMissing,
+                          style: TextStyle(color: Palette.muted),
+                        ),
+                      ),
+                    ),
             ),
           ),
         );
@@ -286,6 +326,7 @@ Map<String, String> get transparencyBackgrounds => {
 
 /// 在图片底下画透明背景。
 class TransparencyPainter extends CustomPainter {
+  final theme = Palette.current;
   TransparencyPainter(this.mode);
 
   final String mode;
@@ -328,7 +369,7 @@ class TransparencyPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(TransparencyPainter old) => old.mode != mode;
+  bool shouldRepaint(TransparencyPainter old) => old.theme != theme || old.mode != mode;
 }
 
 /// 去钉图板 / 回到生成的图的窄条（官网的 go to pin board / go to generation）。
@@ -391,7 +432,7 @@ class _ErrorToast extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.error_outline, size: 18, color: Palette.danger),
+            Icon(Icons.error_outline, size: 18, color: Palette.dangerText),
             const SizedBox(width: 10),
             Flexible(child: SelectableText(text, style: const TextStyle(fontSize: 14))),
             const SizedBox(width: 4),
@@ -661,7 +702,20 @@ class _ViewerBar extends StatelessWidget {
         ),
       ),
       'display.settings' => _DisplaySettings(controller: c, mobile: mobileToolbar),
-      'display.old-compare' => e.original == null ? null : _OldCompare(controller: c, entry: e),
+      'display.old-compare' =>
+        e.original == null
+            ? null
+            : OriginalButton(
+                key: ObjectKey(e),
+                held: c.showingOriginal,
+                onChanged: c.setShowingOriginal,
+                barButton: (icon, tooltip, release) => _BarButton(
+                  icon: icon,
+                  tooltip: tooltip,
+                  active: c.showingOriginal,
+                  onPressed: release,
+                ),
+              ),
       // 钉图旁边多一个「对比」（官网没有）：参照图和当前图分两格看。
       'save.pin' => Flex(
         direction: vertical ? Axis.vertical : Axis.horizontal,
@@ -714,7 +768,7 @@ class _ViewerBar extends StatelessWidget {
             _FavoriteButton(favorites: favorites, path: e.file?.path),
         ],
       ),
-      'save.seed' => _SeedWidget(controller: c, entry: e),
+      'save.seed' => e.hasParams ? _SeedWidget(controller: c, entry: e) : null,
       _ => null,
     };
   }
@@ -755,7 +809,7 @@ class _ViewerBar extends StatelessWidget {
       );
     }
     if (touchOnly) {
-      // 触屏上保留完整的点击区域。费用排在图标下，旧图和自选按钮超宽才横滑。
+      // 触屏上保留完整的点击区域。费用排在图标下，超宽才横滑。
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: LayoutBuilder(
@@ -862,7 +916,7 @@ class _SeedWidget extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(left: 6, right: 6),
                       child: Icon(Icons.spa_outlined, size: 15, color: Palette.muted),
                     ),
@@ -880,48 +934,6 @@ class _SeedWidget extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// 按住看处理之前的图（官网的 Old 按钮，只在增强、放大、导演工具的结果上有）。
-class _OldCompare extends StatelessWidget {
-  const _OldCompare({required this.controller, required this.entry});
-
-  final GenerateController controller;
-  final HistoryEntry entry;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    return Listener(
-      onPointerDown: (_) => c.setShowingOriginal(true),
-      onPointerUp: (_) => c.setShowingOriginal(false),
-      onPointerCancel: (_) => c.setShowingOriginal(false),
-      child: Tooltip(
-        message: context.l10n.holdOriginal(entry.tool ?? context.l10n.processing),
-        child: SizedBox(
-          height: touchOnly ? 44 : 32,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  c.showingOriginal ? Icons.visibility : Icons.history,
-                  size: 16,
-                  color: c.showingOriginal ? Palette.accent : Palette.text,
-                ),
-                // 竖着的工具条太窄，只放图标。
-                if (!_BarButton._vertical(context)) ...[
-                  const SizedBox(width: 5),
-                  Text(context.l10n.original, style: TextStyle(fontSize: 13)),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -977,7 +989,7 @@ class _DisplaySettings extends StatelessWidget {
         icon: mobile ? Icons.visibility_outlined : Icons.settings_outlined,
         tooltip: mobile ? context.l10n.imageDisplaySettings : context.l10n.displaySettings,
         active: menu.isOpen,
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+        onPressed: () => GenerationShortcuts.toggleMenu(context, menu),
       ),
     );
   }
@@ -1044,7 +1056,7 @@ class _OverflowZoneState extends State<_OverflowZone> {
     if (items.isEmpty) return const SizedBox();
     final more = MenuAnchor(
       alignmentOffset: const Offset(0, 4),
-      style: const MenuStyle(
+      style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(Palette.raised),
         padding: WidgetStatePropertyAll(EdgeInsets.all(8)),
       ),
@@ -1071,7 +1083,7 @@ class _OverflowZoneState extends State<_OverflowZone> {
           _BarButton(
             icon: Icons.more_horiz,
             tooltip: context.l10n.more,
-            onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+            onPressed: () => GenerationShortcuts.toggleMenu(context, menu),
           ),
         ],
       ),

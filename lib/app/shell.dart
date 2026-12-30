@@ -15,6 +15,7 @@ import '../core/vibe_store.dart';
 import '../features/gallery/gallery_controller.dart';
 import '../features/gallery/gallery_index.dart';
 import '../features/gallery/gallery_page.dart';
+import '../features/generate/director_page.dart' show openDirectorPage;
 import '../features/generate/generate_controller.dart';
 import '../features/generate/generate_page.dart';
 import '../features/generate/import_flow.dart';
@@ -47,6 +48,7 @@ class AppShell extends StatefulWidget {
     this.galleryStore,
     this.updater,
     this.onLanguageChanged,
+    this.onThemeChanged,
   });
 
   final AppSettings settings;
@@ -60,6 +62,7 @@ class AppShell extends StatefulWidget {
   final GalleryStore? galleryStore;
   final AppUpdater? updater;
   final VoidCallback? onLanguageChanged;
+  final VoidCallback? onThemeChanged;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -356,6 +359,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         active: active,
         onPickImage: _onGalleryPick,
         onOpenGenerate: () => _go(AppPage.generate),
+        // 从导演工具页返回时到生成页，结果就在那里。
+        onOpenDirector: () {
+          _go(AppPage.generate);
+          openDirectorPage(context, _controller, onOpenSettings: _openSettings);
+        },
       ),
       AppPage.settings => SettingsPage(
         settings: widget.settings,
@@ -366,6 +374,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         back: _settingsBack,
         onCheckUpdates: _showUpdate,
         onLanguageChanged: widget.onLanguageChanged,
+        onThemeChanged: widget.onThemeChanged,
       ),
     };
     return Offstage(
@@ -437,10 +446,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           NavRail(page: _page, compact: compact, onSelected: _go),
           Expanded(
             child: CustomPaint(
-              foregroundPainter: const _ContentCornerBorderPainter(
-                radius: 10,
-                color: Palette.border,
-              ),
+              foregroundPainter: _ContentCornerBorderPainter(radius: 10, color: Palette.border),
               child: ClipRRect(
                 borderRadius: const BorderRadius.only(topLeft: Radius.circular(10)),
                 child: ColoredBox(color: Palette.background, child: pages),

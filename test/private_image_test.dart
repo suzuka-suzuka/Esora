@@ -42,17 +42,18 @@ void main() {
   });
 
   test('旧设置默认保护复制分享，另存和 ZIP 可独立选择', () {
-    final settings = AppSettings.fromJson({});
+    final settings = AppSettings.fromJson({'lockGalleryZoom': true});
     expect(settings.privateCopy, isTrue);
     expect(settings.privateExport, isFalse);
-    expect(settings.lockGalleryZoom, isFalse);
+    expect(settings.toJson(), isNot(contains('lockGalleryZoom')));
+    expect(settings.showGalleryInfo, isTrue);
     settings
       ..privateCopy = false
       ..privateExport = true
-      ..lockGalleryZoom = true;
+      ..showGalleryInfo = false;
     final restored = AppSettings.fromJson(settings.toJson());
     expect(restored.privateCopy, isFalse);
     expect(restored.privateExport, isTrue);
-    expect(restored.lockGalleryZoom, isTrue);
+    expect(restored.showGalleryInfo, isFalse);
   });
 }

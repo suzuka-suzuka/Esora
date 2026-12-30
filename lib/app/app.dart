@@ -16,6 +16,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../l10n/language.dart';
 import 'palette.dart';
 import 'shell.dart';
+import 'theme.dart';
 import 'version.dart';
 import 'window_frame.dart';
 
@@ -55,6 +56,7 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _resolveLanguage();
+    _resolveTheme();
   }
 
   @override
@@ -65,11 +67,28 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
       _initialAccount = null;
     }
     _resolveLanguage();
+    _resolveTheme();
   }
 
   @override
   void didChangeLocales(List<Locale>? locales) {
     if (widget.settings.language == AppLanguage.system) setState(_resolveLanguage);
+  }
+
+  void _resolveTheme() {
+    final settings = widget.settings;
+    Palette.current = ThemeStyle(settings.theme, settings.customColors);
+  }
+
+  void _changeTheme() {
+    setState(_resolveTheme);
+    // 保留页面、控制器和路由。常量子树和浮层未必依赖 Theme，也需要用新配色重建。
+    void refresh(Element element) {
+      if (element is StatelessElement || element is StatefulElement) element.markNeedsBuild();
+      element.visitChildren(refresh);
+    }
+
+    context.visitChildElements(refresh);
   }
 
   void _resolveLanguage() {
@@ -97,31 +116,33 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
         ...GlobalMaterialLocalizations.delegates,
       ],
       theme: buildTheme(_language),
+      themeAnimationDuration: Duration.zero,
       shortcuts: appShortcuts,
-      // 手机上让开状态栏、刘海和底部手势条（桌面上这些都是 0）；状态栏图标用浅色。
+      // 手机上让开状态栏、刘海和底部手势条（桌面上这些都是 0）。
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.light,
-          systemStatusBarContrastEnforced: false,
-          statusBarBrightness: Brightness.dark,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: Brightness.light,
-          systemNavigationBarContrastEnforced: false,
-        ),
+        value: systemUiStyle,
         child: WindowFrame(
-          child: ColoredBox(
-            // 透明状态栏下延续顶栏底色，侧边和底部手势区仍用原来的深色。
-            color: Palette.panel,
-            child: SafeArea(
-              left: false,
-              right: false,
-              bottom: false,
-              child: ColoredBox(
-                color: Palette.inset,
-                child: SafeArea(top: false, child: child ?? const SizedBox.shrink()),
+          child: ValueListenableBuilder(
+            valueListenable: viewingGalleryPhoto,
+            builder: (_, viewing, child) => TweenAnimationBuilder<double>(
+              tween: Tween(end: viewing ? 1.0 : 0.0),
+              duration: const Duration(milliseconds: 240),
+              // 只动画大图的进出，切换配色时系统栏和页面同一帧换色。
+              builder: (_, t, child) => ColoredBox(
+                color: Color.lerp(Palette.panel, Palette.background, t)!,
+                child: SafeArea(
+                  left: false,
+                  right: false,
+                  bottom: false,
+                  child: ColoredBox(
+                    color: Color.lerp(Palette.inset, Palette.background, t)!,
+                    child: SafeArea(top: false, child: child!),
+                  ),
+                ),
               ),
+              child: child,
             ),
+            child: child ?? const SizedBox.shrink(),
           ),
         ),
       ),
@@ -144,6 +165,7 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
               imageStore: widget.imageStore,
               vibeCache: widget.vibeCache,
               vibeStore: widget.vibeStore,
+              onThemeChanged: _changeTheme,
               historyStore: widget.historyStore,
               galleryStore: widget.galleryStore,
               onLanguageChanged: () => setState(_resolveLanguage),
@@ -161,12 +183,24 @@ final appShortcuts = <ShortcutActivator, Intent>{
   ),
 };
 
-/// 深色主题，配色照官网：深蓝底、浅金色强调。
+SystemUiOverlayStyle get systemUiStyle {
+  final icons = Palette.current.light ? Brightness.dark : Brightness.light;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: icons,
+    systemStatusBarContrastEnforced: false,
+    statusBarBrightness: Palette.current.light ? Brightness.light : Brightness.dark,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarIconBrightness: icons,
+    systemNavigationBarContrastEnforced: false,
+  );
+}
+
 ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
   final scheme =
       ColorScheme.fromSeed(
-        seedColor: const Color(0xFF5B67B0),
-        brightness: Brightness.dark,
+        seedColor: Palette.current.standard ? const Color(0xFF5B67B0) : Palette.accent,
+        brightness: Palette.current.light ? Brightness.light : Brightness.dark,
       ).copyWith(
         surface: Palette.background,
         onSurface: Palette.text,
@@ -177,16 +211,17 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
         surfaceContainerHigh: Palette.raised,
         surfaceContainerHighest: Palette.hover,
         primary: Palette.accent,
-        onPrimary: Palette.background,
+        onPrimary: Palette.onGold,
         secondaryContainer: Palette.raised,
         onSecondaryContainer: Palette.accent,
         outline: Palette.faint,
         outlineVariant: Palette.border,
-        error: Palette.danger,
+        error: Palette.dangerText,
+        onError: Palette.onDanger,
       );
   const radius4 = BorderRadius.all(Radius.circular(4));
   const radius8 = BorderRadius.all(Radius.circular(8));
-  const fieldBorder = OutlineInputBorder(
+  final fieldBorder = OutlineInputBorder(
     borderRadius: radius4,
     borderSide: BorderSide(color: Palette.border),
   );
@@ -211,24 +246,35 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
       : null;
   return ThemeData(
     colorScheme: scheme,
+    textSelectionTheme: Palette.current.standard
+        ? null
+        : TextSelectionThemeData(
+            cursorColor: Palette.accent,
+            selectionColor: Palette.accent.withValues(alpha: .3),
+            selectionHandleColor: Palette.accent,
+          ),
     scaffoldBackgroundColor: Palette.background,
     canvasColor: Palette.background,
     fontFamily: font,
     fontFamilyFallback: fallbacks,
     visualDensity: VisualDensity.compact,
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
+      systemOverlayStyle: systemUiStyle,
       backgroundColor: Palette.panel,
       scrolledUnderElevation: 0,
       elevation: 0,
     ),
-    dividerTheme: const DividerThemeData(color: Palette.border, thickness: 1, space: 1),
-    dialogTheme: const DialogThemeData(
+    dividerTheme: DividerThemeData(color: Palette.border, thickness: 1, space: 1),
+    dialogTheme: DialogThemeData(
       backgroundColor: Palette.panel,
       shape: RoundedRectangleBorder(
         borderRadius: radius8,
         side: BorderSide(color: Palette.border),
       ),
     ),
+    menuTheme: Palette.current.standard
+        ? null
+        : MenuThemeData(style: MenuStyle(backgroundColor: WidgetStatePropertyAll(Palette.raised))),
     popupMenuTheme: PopupMenuThemeData(
       color: Palette.raised,
       shape: const RoundedRectangleBorder(borderRadius: radius4),
@@ -240,7 +286,7 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
       ),
     ),
     tooltipTheme: TooltipThemeData(
-      decoration: const BoxDecoration(color: Palette.raised, borderRadius: radius4),
+      decoration: BoxDecoration(color: Palette.raised, borderRadius: radius4),
       textStyle: TextStyle(
         color: Palette.text,
         fontSize: 12,
@@ -264,14 +310,14 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
       activeTrackColor: Palette.inset,
       inactiveTrackColor: Palette.inset,
       thumbColor: Palette.hover,
-      overlayColor: const Color(0x14FFFFFF),
+      overlayColor: Palette.text.withAlpha(0x14),
       thumbShape: const BarThumbShape(),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
       trackShape: const RoundedRectSliderTrackShape(),
       showValueIndicator: ShowValueIndicator.never,
       tickMarkShape: SliderTickMarkShape.noTickMark,
     ),
-    inputDecorationTheme: const InputDecorationTheme(
+    inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Palette.inset,
       isDense: true,
@@ -288,13 +334,13 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
       fillColor: WidgetStateProperty.resolveWith(
         (s) => s.contains(WidgetState.selected) ? Palette.accent : Colors.transparent,
       ),
-      checkColor: const WidgetStatePropertyAll(Palette.background),
-      side: const BorderSide(color: Palette.faint, width: 1.5),
+      checkColor: WidgetStatePropertyAll(Palette.onGold),
+      side: BorderSide(color: Palette.faint, width: 1.5),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(3))),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? Palette.background : Palette.faint,
+        (s) => s.contains(WidgetState.selected) ? Palette.onGold : Palette.faint,
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (s) => s.contains(WidgetState.selected) ? Palette.accent : Palette.inset,
@@ -303,7 +349,7 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: Palette.accent,
-        foregroundColor: Palette.background,
+        foregroundColor: Palette.onGold,
         disabledBackgroundColor: Palette.raised,
         textStyle: TextStyle(
           fontWeight: FontWeight.w700,
@@ -316,7 +362,7 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: Palette.text,
-        side: const BorderSide(color: Palette.border),
+        side: BorderSide(color: Palette.border),
         shape: const RoundedRectangleBorder(borderRadius: radius4),
       ),
     ),
@@ -332,12 +378,14 @@ ThemeData buildTheme([AppLanguage language = AppLanguage.simplified]) {
         shape: const RoundedRectangleBorder(borderRadius: radius4),
       ),
     ),
-    scrollbarTheme: const ScrollbarThemeData(
+    scrollbarTheme: ScrollbarThemeData(
       thickness: WidgetStatePropertyAll(6),
-      thumbColor: WidgetStatePropertyAll(Palette.raised),
+      thumbColor: WidgetStatePropertyAll(
+        Palette.current.standard ? Palette.raised : Palette.text.withAlpha(0x45),
+      ),
       radius: Radius.circular(3),
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(
+    progressIndicatorTheme: ProgressIndicatorThemeData(
       color: Palette.accent,
       linearTrackColor: Palette.inset,
     ),
@@ -377,7 +425,7 @@ class BarThumbShape extends SliderComponentShape {
         rect,
         Paint()
           ..style = PaintingStyle.stroke
-          ..color = enabled ? const Color(0x33FFFFFF) : const Color(0x14FFFFFF),
+          ..color = enabled ? Palette.text.withAlpha(0x33) : Palette.text.withAlpha(0x14),
       );
   }
 }

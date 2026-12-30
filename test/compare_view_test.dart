@@ -103,6 +103,27 @@ void main() {
     expect(diffParams(a, entry(1, prompt: 'girl,red hair ,  smile')).same, isTrue);
   });
 
+  test('参数差异：有一张没有参数时只比尺寸和处理', () {
+    HistoryEntry line(int width) => HistoryEntry(
+      params: GenerationParams(prompt: 'cat', steps: 28),
+      seed: 9,
+      batchSize: 1,
+      bytes: Uint8List(0),
+      width: width,
+      height: 1216,
+      tool: 'lineart',
+      action: GenerateAction.img2img,
+    );
+    final diff = diffParams(entry(1), line(1024));
+    expect(diff.tags, isEmpty);
+    expect(
+      {for (final v in diff.values) v.label: (v.from, v.to)},
+      {'尺寸': ('832 × 1216', '1024 × 1216'), '处理': ('无', '线稿')},
+    );
+    final same = diffParams(line(832), line(832));
+    expect((same.same, same.known), (true, false));
+  });
+
   testWidgets('对比模式：左边参照不动，换图只换右边；同步缩放；按住空格看参照；分割线；参数差异；退出', (tester) async {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;
@@ -216,6 +237,26 @@ void main() {
     await tester.pump();
     expect(c.selected, a);
     expect(find.text('参数一样'), findsOneWidget);
+    // 导演工具的结果没有参数，不能说成参数一样。
+    final line = HistoryEntry(
+      params: a.params,
+      seed: 1,
+      batchSize: 1,
+      bytes: pb,
+      width: 832,
+      height: 1216,
+      tool: 'lineart',
+    );
+    final ref = c.compareRef!.id;
+    c.history.add(line);
+    c.select(line);
+    c.compareWithCurrent();
+    await tester.pump();
+    expect(find.text('没有参数可以比较'), findsOneWidget);
+    expect(find.text('参数一样'), findsNothing);
+    c.removeBoardItem(c.compareRef!.id);
+    c.setCompareRef(ref);
+    c.history.remove(line);
     c.select(b);
     await tester.pump();
 

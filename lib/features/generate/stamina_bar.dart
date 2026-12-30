@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/palette.dart';
 import '../../l10n/language.dart';
 
-/// 生成页与手机参数页共用的 Opus 体力条。
+/// 生成页与手机参数页共用的 Opus 额度条。
 class StaminaBar extends StatelessWidget {
   const StaminaBar({super.key, required this.percent, this.purchasedPercent = 0});
 
@@ -38,11 +38,7 @@ class StaminaBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           DefaultTextStyle.merge(
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: Palette.accent,
-            ),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.price),
             child: Wrap(
               alignment: WrapAlignment.center,
               spacing: 12,
@@ -72,7 +68,7 @@ class StaminaBar extends StatelessWidget {
   }
 }
 
-// 官网分别对总宽度、常规体力所占比例和每 100% 的间距做缓动。
+// 官网分别对总宽度、免费额度所占比例和每 100% 的间距做缓动。
 typedef _BarGeometry = ({double fill, double share, double step});
 
 class _BarTween extends Tween<_BarGeometry> {
@@ -87,7 +83,8 @@ class _BarTween extends Tween<_BarGeometry> {
 }
 
 class _StaminaPainter extends CustomPainter {
-  const _StaminaPainter(this.geometry, this.segments);
+  final theme = Palette.current;
+  _StaminaPainter(this.geometry, this.segments);
 
   final _BarGeometry geometry;
   final int segments;
@@ -104,7 +101,7 @@ class _StaminaPainter extends CustomPainter {
     paint.shader = ui.Gradient.linear(
       Offset.zero,
       Offset(width, 0),
-      const [Palette.accent, Palette.extraUsage],
+      [Palette.price, Palette.extraUsage],
       [geometry.share, geometry.share],
     );
     // 兼容异常大的服务端数值，避免绘制大量不足一个像素的分段。
@@ -119,5 +116,6 @@ class _StaminaPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_StaminaPainter old) => geometry != old.geometry || segments != old.segments;
+  bool shouldRepaint(_StaminaPainter old) =>
+      old.theme != theme || geometry != old.geometry || segments != old.segments;
 }

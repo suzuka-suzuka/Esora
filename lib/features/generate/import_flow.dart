@@ -39,8 +39,8 @@ void showMessage(BuildContext context, String text) {
 
 bool isZipFile(String name) => _extension(name) == 'zip';
 
-/// 单图、批量参考图共用手机相册。取消选择时不打开第二个选择器。
-Future<T?> _fromAlbum<T>(
+/// 单图、批量参考图、图库加图共用手机相册。取消选择时不打开第二个选择器。
+Future<T?> pickFromAlbum<T>(
   BuildContext context, {
   required bool multiple,
   required Future<T> Function(List<XFile>) use,
@@ -68,7 +68,7 @@ Future<T?> _fromAlbum<T>(
 
 Future<XFile?> pickImage(BuildContext context) {
   if (!Platform.isAndroid) return openFile(acceptedTypeGroups: [imageGroup]);
-  return _fromAlbum<XFile>(
+  return pickFromAlbum<XFile>(
     context,
     multiple: false,
     use: (files) async {
@@ -76,6 +76,52 @@ Future<XFile?> pickImage(BuildContext context) {
       return XFile.fromData(await file.readAsBytes(), path: file.name);
     },
   );
+}
+
+/// 「导入图片」和图生图的上传，照官网：选一个文件，和拖进窗口一样处理。给了 [path] 就用那张图。
+Future<void> pickImport(
+  BuildContext context,
+  GenerateController c, {
+  String? path,
+  VoidCallback? onBaseReady,
+}) async {
+  final file = path != null
+      ? XFile(path)
+      : Platform.isAndroid
+      ? await pickImage(context)
+      : await openFile(
+          acceptedTypeGroups: [
+            XTypeGroup(
+              label: tr.imageOrVibe,
+              extensions: [...imageExtensions, ...vibeExtensions, 'zip'],
+            ),
+          ],
+        );
+  if (file == null || !context.mounted) return;
+  try {
+    await _handleFile(context, c, file, onBaseReady: onBaseReady);
+  } on FileSystemException catch (e) {
+    if (context.mounted) showMessage(context, tr.cannotLoadImage(e.message));
+  }
+}
+
+/// 一个文件：zip 当精准参考包；Vibe 文件和带 Vibe 的 PNG 当 Vibe 导入；别的图片弹「这张图要怎么用」。
+Future<void> _handleFile(
+  BuildContext context,
+  GenerateController c,
+  XFile file, {
+  VoidCallback? onBaseReady,
+}) async {
+  if (isZipFile(file.name)) {
+    final error = await c.importPreciseZip(await file.readAsBytes());
+    if (error != null && context.mounted) showMessage(context, error);
+    return;
+  }
+  if (isVibeFile(file.name)) return importFilesAsVibes(context, c, [file]);
+  final bytes = await file.readAsBytes();
+  if (!context.mounted) return;
+  if (vibeFileFromPng(bytes) != null) return importFilesAsVibes(context, c, [file]);
+  await showImageImportDialog(context, c, bytes, filename: file.name, onBaseReady: onBaseReady);
 }
 
 /// 官网的「导入多个文件当 Vibe」：图片（带 Vibe 的 PNG 按 Vibe 文件读）、.naiv4vibe、
@@ -121,7 +167,7 @@ Future<void> importFilesAsVibes(
 /// Vibe 的「添加」：可以选图片，也可以选官网导出的 Vibe 文件，一次多个。
 Future<void> pickVibes(BuildContext context, GenerateController c, {bool fromFiles = false}) async {
   if (Platform.isAndroid && !fromFiles) {
-    await _fromAlbum<void>(
+    await pickFromAlbum<void>(
       context,
       multiple: true,
       use: (files) async {
@@ -149,7 +195,7 @@ Future<void> pickPrecise(
   bool fromFiles = false,
 }) async {
   if (Platform.isAndroid && !fromFiles) {
-    await _fromAlbum<void>(
+    await pickFromAlbum<void>(
       context,
       multiple: true,
       use: (files) async {
@@ -194,20 +240,7 @@ Future<void> handleDroppedFiles(
     showMessage(context, tr.dropSupportedFiles);
     return;
   }
-  if (usable.length == 1) {
-    final file = usable.first;
-    if (isZipFile(file.name)) {
-      final error = await c.importPreciseZip(await file.readAsBytes());
-      if (error != null && context.mounted) showMessage(context, error);
-      return;
-    }
-    if (isVibeFile(file.name)) return importFilesAsVibes(context, c, usable);
-    final bytes = await file.readAsBytes();
-    if (!context.mounted) return;
-    if (vibeFileFromPng(bytes) != null) return importFilesAsVibes(context, c, usable);
-    await showImageImportDialog(context, c, bytes, filename: file.name);
-    return;
-  }
+  if (usable.length == 1) return _handleFile(context, c, usable.first);
   if (!askForTarget && (c.vibes.isNotEmpty || usable.any((f) => !isImageFile(f.name)))) {
     return importFilesAsVibes(context, c, usable);
   }
@@ -273,9 +306,17 @@ Future<void> pasteFromClipboard(BuildContext context, GenerateController c) asyn
   await showImageImportDialog(context, c, image, filename: 'pasted.png');
 }
 
+/// 图库里 Ctrl+V 用：剪贴板里复制的文件；没有文件时是截图之类的图片。
+Future<List<XFile>> clipboardFiles() async {
+  final files = await Pasteboard.files();
+  if (files.isNotEmpty) return [for (final f in files) XFile(f)];
+  final image = await Pasteboard.image;
+  return [if (image != null && image.isNotEmpty) XFile.fromData(image, path: 'pasted.png')];
+}
+
 /// 另存一张图（官网的「下载」；我们生成时已经自动存了一份，这里是另存到别处）。
 Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateController c) async {
-  await _saveImageCopy(
+  await saveImageCopy(
     context,
     entry.readBytes,
     source: entry.file,
@@ -284,9 +325,9 @@ Future<void> saveEntryAs(BuildContext context, HistoryEntry entry, GenerateContr
 }
 
 Future<void> saveCleanImage(BuildContext context, String path) =>
-    _saveImageCopy(context, File(path).readAsBytes, source: File(path));
+    saveImageCopy(context, File(path).readAsBytes, source: File(path));
 
-Future<void> _saveImageCopy(
+Future<void> saveImageCopy(
   BuildContext context,
   Future<Uint8List> Function() read, {
   required File? source,
@@ -478,7 +519,7 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
         const SizedBox(width: 4),
         Tooltip(
           message: message,
-          child: const Icon(Icons.help_outline, size: 16, color: Palette.faint),
+          child: Icon(Icons.help_outline, size: 16, color: Palette.faint),
         ),
       ],
     );
@@ -559,7 +600,7 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
                       context.l10n.cannotReproduce(data.notReproducible!),
-                      style: const TextStyle(fontSize: 13, color: Palette.warning),
+                      style: TextStyle(fontSize: 13, color: Palette.warning),
                     ),
                   ),
                 const SizedBox(height: 20),
@@ -660,9 +701,14 @@ bool focusInTextField() {
 }
 
 /// 判断是不是 Ctrl+V（按下）。
-bool isPasteKey(KeyEvent event) =>
+bool isPasteKey(KeyEvent event) => _isCtrl(event, LogicalKeyboardKey.keyV);
+
+/// 判断是不是 Ctrl+C（按下）。
+bool isCopyKey(KeyEvent event) => _isCtrl(event, LogicalKeyboardKey.keyC);
+
+bool _isCtrl(KeyEvent event, LogicalKeyboardKey key) =>
     event is KeyDownEvent &&
-    event.logicalKey == LogicalKeyboardKey.keyV &&
+    event.logicalKey == key &&
     HardwareKeyboard.instance.isControlPressed &&
     !HardwareKeyboard.instance.isShiftPressed &&
     !HardwareKeyboard.instance.isAltPressed;

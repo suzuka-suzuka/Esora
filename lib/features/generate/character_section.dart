@@ -135,7 +135,7 @@ class CharacterSection extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6),
             child: HintText(
               context.l10n.extraCharacters(p.model.label, max),
-              color: Palette.danger,
+              color: Palette.dangerText,
             ),
           ),
         for (final (i, c) in p.characters.indexed)
@@ -221,7 +221,7 @@ class _CharacterCardState extends State<CharacterCard> {
                       alignment: Alignment.centerLeft,
                       child: Text(
                         context.l10n.characterNumber(widget.index + 1),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                           color: Palette.muted,

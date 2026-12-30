@@ -11,6 +11,8 @@ import 'package:esora/features/settings/settings_page.dart';
 import 'package:esora/features/settings/welcome_page.dart';
 import 'package:esora/l10n/language.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/test_stores.dart';
@@ -95,12 +97,61 @@ void main() {
     expect((AppSettings()..apiKeyUnreadable = true).needsWelcome, isFalse);
   });
 
+  void expectSelector(WidgetTester t) {
+    double right = 0;
+    for (final label in ['星绘', tr.officialService, tr.thirdPartyService]) {
+      final choice = find.text(label).hitTestable();
+      expect(choice, findsOneWidget);
+      final rect = t.getRect(choice);
+      expect(rect.left, greaterThanOrEqualTo(right));
+      expect(rect.right, lessThanOrEqualTo(320));
+      right = rect.right;
+    }
+  }
+
+  testWidgets('默认选星绘，填入密钥就能连接内置地址', (t) async {
+    await start(t);
+    expect(fields, findsOneWidget);
+    expect(t.widget<TextField>(key).decoration!.hintText, 'skr_…');
+    expect(find.text(tr.getApiKey), findsNothing);
+    await t.enterText(key, '  skr_test  ');
+    await tap(t, find.text(tr.connectAndContinue));
+    expect(attempts.single.baseUrl, 'https://relay.tenshimomone.com');
+    expect(attempts.single.apiKey, 'skr_test');
+    final saved = await store.load();
+    expect(saved.baseUrl, NaiClient.xinghuiUrl);
+    expect(saved.apiKey, 'skr_test');
+    await unmountImageUi(t);
+  });
+
+  for (final (url, hint) in [
+    ('https://RELAY.tenshimomone.com:8443/custom/', 'skr_…'),
+    ('image.novelai.net/', 'pst-…'),
+    ('https://image.novelai.net.example/path', null),
+  ]) {
+    testWidgets('按已有地址的主机选择服务并保留原地址 $url', (t) async {
+      settings.baseUrl = url;
+      await start(t);
+      expect(t.widget<TextField>(key).decoration!.hintText, hint);
+      expect(find.text(tr.getApiKey), hint == 'pst-…' ? findsOneWidget : findsNothing);
+      expect(find.text(tr.serverUrl), hint == null ? findsOneWidget : findsNothing);
+      if (hint == null) expect(textOf(t, fields.first), url);
+      await t.enterText(key, 'test');
+      await tap(t, find.text(tr.connectAndContinue));
+      expect(attempts.single.baseUrl, url);
+      expect((await store.load()).baseUrl, url);
+      await unmountImageUi(t);
+    });
+  }
+
   testWidgets('官方只填密钥，测试一次后直接带余额进入生成页', (t) async {
     await start(t);
     expect(find.byType(WelcomePage), findsOneWidget);
     expect(find.byType(AppShell), findsNothing);
     expect(fields, findsOneWidget);
     expect(t.widget<TextField>(key).obscureText, isTrue);
+    await tap(t, find.text(tr.officialService));
+    expect(t.widget<TextField>(key).decoration!.hintText, 'pst-…');
     await tap(t, find.text(tr.getApiKey));
     expect(find.text(tr.getApiKeyHint), findsOneWidget);
     await tap(t, find.text(tr.connectAndContinue));
@@ -136,6 +187,7 @@ void main() {
     final controller = t.widget<GeneratePage>(find.byType(GeneratePage)).controller;
     await tap(t, find.text(tr.disconnected));
     expect(find.byType(WelcomePage), findsOneWidget);
+    await tap(t, find.text(tr.officialService));
     await t.enterText(key, 'pst-new');
     await tap(t, find.text(tr.connectAndContinue));
     expect(t.widget<GeneratePage>(find.byType(GeneratePage)).controller, same(controller));
@@ -146,20 +198,27 @@ void main() {
     await unmountImageUi(t);
   });
 
-  testWidgets('两种服务分别保留输入，手机手动代理校验通过后只提交第三方配置', (t) async {
+  testWidgets('三种服务分别保留输入，手机手动代理校验通过后只提交第三方配置', (t) async {
     debugSupportsSystemProxy = false;
     settings.proxyMode = ProxyMode.none;
     await start(t, size: const Size(360, 740));
     expect(find.text(tr.skipForNow).hitTestable(), findsOneWidget);
+    await t.enterText(key, 'skr_xinghui');
+    await tap(t, find.text(tr.officialService));
+    expect(textOf(t, key), isEmpty);
     await t.enterText(key, 'pst-official');
     await tap(t, find.byTooltip(tr.show));
     await tap(t, find.text(tr.thirdPartyService));
     expect(textOf(t, key), isEmpty);
     expect(t.widget<TextField>(key).obscureText, isTrue);
+    expect(t.widget<TextField>(key).decoration!.hintText, isNull);
+    expect(find.text(tr.getApiKey), findsNothing);
     await t.enterText(key, 'third-party');
     await tap(t, find.text(tr.connectAndContinue));
     expect(find.text(tr.missingServer), findsOneWidget);
     await t.enterText(fields.first, '  https://relay.example  ');
+    await tap(t, find.text('星绘'));
+    expect(textOf(t, key), 'skr_xinghui');
     await tap(t, find.text(tr.officialService));
     expect(textOf(t, key), 'pst-official');
     expect(t.widget<TextField>(key).obscureText, isTrue);
@@ -187,6 +246,7 @@ void main() {
   testWidgets('密钥被拒后可改，网络错误允许保存后进入，不会自动保存', (t) async {
     check = () async => throw NaiException('denied', statusCode: 401);
     await start(t);
+    await tap(t, find.text(tr.officialService));
     await t.enterText(key, 'pst-1');
     await tap(t, find.text(tr.connectAndContinue));
     expect(find.text(tr.invalidKey), findsOneWidget);
@@ -209,7 +269,7 @@ void main() {
       final pending = Completer<AccountInfo>();
       check = () => pending.future;
       await start(t);
-      await t.enterText(key, 'pst-old');
+      await t.enterText(key, 'skr_old');
       await t.tap(find.text(tr.connectAndContinue));
       await t.pump();
       expect(find.text(tr.testingConnection), findsOneWidget);
@@ -232,7 +292,7 @@ void main() {
     check = () => pending.future;
     await start(t);
     await tap(t, find.text(tr.disconnected));
-    await t.enterText(key, 'pst-cancel');
+    await t.enterText(key, 'skr_cancel');
     await t.tap(find.text(tr.connectAndContinue));
     await t.pump();
     await t.binding.handlePopRoute();
@@ -260,6 +320,7 @@ void main() {
   testWidgets('四语切换、键盘弹出及窗口变宽保留输入，跳过后记住语言', (t) async {
     await start(t, size: const Size(320, 640));
     expect(find.text(tr.skipForNow).hitTestable(), findsOneWidget);
+    expectSelector(t);
     await t.enterText(key, 'draft');
     t.view.viewInsets = const FakeViewPadding(bottom: 286);
     await t.pumpAndSettle();
@@ -272,6 +333,7 @@ void main() {
       await tap(t, find.byKey(const ValueKey('welcome-language')));
       await tap(t, find.text(lang.nativeName!).last);
       expect(find.text(tr.welcomeTitle), findsOneWidget);
+      expectSelector(t);
       expect(settings.language, lang);
       expect(textOf(t, key), 'draft');
     }
@@ -281,5 +343,125 @@ void main() {
     await tap(t, find.text(tr.skipForNow));
     expect((await store.load()).language, AppLanguage.english);
     await unmountImageUi(t);
+  });
+
+  testWidgets('连接设置独立保存草稿，测试只发送所选服务的密钥，清空当前密钥立刻生效', (t) async {
+    const original = 'https://IMAGE.novelai.net:8443/api/';
+    settings
+      ..baseUrl = original
+      ..apiKey = 'pst-legacy'
+      ..proxyMode = ProxyMode.manual
+      ..proxyAddress = 'localhost:7890';
+    final previous = settings.toJson();
+    final sent = <(String, String?)>[];
+    var changes = 0;
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1200, 800);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SettingsPage(
+            settings: settings,
+            imageStore: UnusedImageStore(),
+            onChanged: () => changes++,
+            clientFactory: (s) => NaiClient(
+              baseUrl: s.baseUrl,
+              apiKey: s.apiKey,
+              httpClient: MockClient((request) async {
+                sent.add((request.url.toString(), request.headers['Authorization']));
+                return http.Response('{}', 200);
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(textOf(t, key), 'pst-legacy');
+    expect(find.text(tr.serverUrl), findsNothing);
+    await tap(t, find.text('星绘'));
+    expect(textOf(t, key), isEmpty);
+    await tap(t, find.text(tr.testConnection));
+    expect(find.text(tr.missingKey), findsOneWidget);
+    await tap(t, find.text(tr.thirdPartyService));
+    expect(textOf(t, fields.first), isEmpty);
+    expect(textOf(t, key), isEmpty);
+    await t.enterText(key, 'third');
+    await tap(t, find.text(tr.testConnection));
+    expect(find.text(tr.missingServer), findsOneWidget);
+    expect(sent, isEmpty);
+    expect(settings.toJson(), previous);
+    expect(changes, 0);
+    await t.enterText(fields.first, ' https://third.example/ ');
+    expect(settings.baseUrl, 'https://third.example/');
+    expect(settings.apiKey, 'third');
+    expect(changes, 1);
+    await tap(t, find.text(tr.testConnection));
+    await tap(t, find.text('星绘'));
+    expect(settings.apiKey, 'third');
+    expect(changes, 1);
+    await t.enterText(key, ' skr_abc ');
+    expect(settings.baseUrl, NaiClient.xinghuiUrl);
+    expect(settings.apiKey, 'skr_abc');
+    await tap(t, find.text(tr.testConnection));
+    await tap(t, find.text(tr.officialService));
+    expect(textOf(t, key), 'pst-legacy');
+    expect(settings.baseUrl, original);
+    await tap(t, find.text(tr.testConnection));
+    expect(sent, [
+      ('https://third.example/user/subscription', 'Bearer third'),
+      ('https://relay.tenshimomone.com/user/subscription', 'Bearer skr_abc'),
+      ('https://image.novelai.net:8443/api/user/subscription', 'Bearer pst-legacy'),
+    ]);
+    await tap(t, find.text(tr.thirdPartyService));
+    expect(textOf(t, fields.first), ' https://third.example/ ');
+    expect(textOf(t, key), 'third');
+    await t.enterText(fields.first, 'https://third.example/new-path');
+    expect(textOf(t, key), 'third');
+    expect(settings.baseUrl, 'https://third.example/new-path');
+    // 改地址时填好的密钥留着。
+    await t.enterText(fields.first, 'https://other.example/');
+    expect(textOf(t, key), 'third');
+    expect(settings.baseUrl, 'https://other.example/');
+    await t.enterText(key, '');
+    expect(settings.apiKey, isEmpty);
+    expect(settings.baseUrl, 'https://other.example/');
+    expect(settings.proxyMode, ProxyMode.manual);
+    expect(settings.proxyAddress, 'localhost:7890');
+    expect(changes, 7);
+  });
+
+  testWidgets('手机连接设置四种语言都放得下，分类显示内置服务名称或第三方主机', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 640);
+    addTearDown(t.view.reset);
+    debugSupportsSystemProxy = false;
+    for (final language in AppLanguage.values.where((l) => l.locale != null)) {
+      setAppLocale(language.locale!);
+      for (final (url, label, hint) in [
+        ('relay.tenshimomone.com/', '星绘', 'skr_…'),
+        ('https://image.novelai.net:8443/', tr.officialService, 'pst-…'),
+        ('third.example/path/', 'third.example', null),
+      ]) {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SettingsPage(
+                key: ValueKey((language, url)),
+                settings: AppSettings(baseUrl: url, apiKey: 'initial'),
+                imageStore: UnusedImageStore(),
+                onChanged: () {},
+              ),
+            ),
+          ),
+        );
+        expect(find.text(label), findsOneWidget);
+        await tap(t, find.text(tr.connection));
+        expectSelector(t);
+        expect(textOf(t, key), 'initial');
+        expect(t.widget<TextField>(key).decoration!.hintText, hint);
+        expect(find.text(tr.serverUrl), hint == null ? findsOneWidget : findsNothing);
+      }
+    }
   });
 }

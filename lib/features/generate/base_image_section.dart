@@ -9,13 +9,6 @@ import 'import_flow.dart';
 import 'inpaint_editor.dart';
 import 'widgets.dart';
 
-/// 选一张本地图片作为基础图。
-Future<bool> pickBaseImage(BuildContext context, GenerateController controller) async {
-  final file = await pickImage(context);
-  if (file == null || !context.mounted) return false;
-  return controller.setBaseImage(await file.readAsBytes());
-}
-
 /// 左栏「参考图」里的图生图卡片。涂了蒙版就变成局部重绘。
 class BaseImageCard extends StatelessWidget {
   const BaseImageCard({super.key, required this.controller, this.onBaseReady, this.mobileActions});
@@ -30,6 +23,8 @@ class BaseImageCard extends StatelessWidget {
     final base = c.baseImage;
     final busy = c.busy;
     VoidCallback? idle(VoidCallback f) => busy ? null : f;
+    // 官网的上传不直接当基础图，先问这张图要怎么用。
+    final upload = idle(() => pickImport(context, c, onBaseReady: onBaseReady));
     VoidCallback? edit(Future<bool> Function() action) => idle(() async {
       if (await action() && context.mounted) onBaseReady?.call();
     });
@@ -46,7 +41,7 @@ class BaseImageCard extends StatelessWidget {
                 SquareButton(
                   icon: Icons.upload_outlined,
                   tooltip: context.l10n.uploadImage,
-                  onPressed: edit(() => pickBaseImage(context, c)),
+                  onPressed: upload,
                 ),
                 if (mobileActions == null)
                   SquareButton(
@@ -96,7 +91,7 @@ class BaseImageCard extends StatelessWidget {
                 icon: Icons.upload_outlined,
                 tooltip: context.l10n.replaceImage,
                 width: 40,
-                onPressed: edit(() => pickBaseImage(context, c)),
+                onPressed: upload,
               ),
               SquareButton(
                 icon: Icons.delete_outline,
@@ -127,7 +122,7 @@ class BaseImageCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       context.l10n.focusedInpaint,
-                      style: const TextStyle(fontSize: 13, color: Palette.muted),
+                      style: TextStyle(fontSize: 13, color: Palette.muted),
                     ),
                   )
                 else

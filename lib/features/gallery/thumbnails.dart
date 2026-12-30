@@ -51,6 +51,14 @@ class ThumbnailCache {
     return null;
   }
 
+  /// 这张图已经解好的最大一档；一档都没有时是空的。
+  int? largest(String path, int modified) {
+    for (final b in buckets.reversed) {
+      if (_images.containsKey(_key(path, modified, b))) return b;
+    }
+    return null;
+  }
+
   /// 排队解码，解好后调 [onReady]（给的是副本，用完要 dispose），读不了调 [onError]。
   /// 不要了就 [ThumbRequest.cancel]，还没轮到的就不解了。
   ThumbRequest load(
@@ -275,7 +283,7 @@ class _ThumbImageState extends State<ThumbImage> {
     return ColoredBox(
       color: Palette.inset,
       child: _failed
-          ? const Center(child: Icon(Icons.broken_image_outlined, color: Palette.faint))
+          ? Center(child: Icon(Icons.broken_image_outlined, color: Palette.faint))
           : null,
     );
   }

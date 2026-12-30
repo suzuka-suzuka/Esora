@@ -211,7 +211,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
   void _save() {
     final problems = validateLayout(_layout);
     if (problems.isNotEmpty) {
-      _toast(tr.layoutSaveError(problems.map((p) => p.message).join(' ')));
+      _toast(tr.layoutSaveError(problems.map((p) => p.message).join('\n')));
       return;
     }
     Navigator.of(context).pop(
@@ -397,9 +397,9 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SizedBox(width: 270, child: _palette()),
-                        const VerticalDivider(width: 1, color: Palette.border),
+                        VerticalDivider(width: 1, color: Palette.border),
                         Expanded(child: _canvas()),
-                        const VerticalDivider(width: 1, color: Palette.border),
+                        VerticalDivider(width: 1, color: Palette.border),
                         SizedBox(width: 310, child: _inspector()),
                       ],
                     ),
@@ -443,7 +443,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
                   ],
                 ),
                 const SizedBox(height: 2),
-                Text(description, style: const TextStyle(fontSize: 12, color: Palette.muted)),
+                Text(description, style: TextStyle(fontSize: 12, color: Palette.muted)),
               ],
             ),
           ),
@@ -490,7 +490,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
                         padding: const EdgeInsets.only(top: 6, bottom: 6),
                         child: Text(
                           cat.label,
-                          style: const TextStyle(fontSize: 13, color: Palette.faint),
+                          style: TextStyle(fontSize: 13, color: Palette.faint),
                         ),
                       ),
                       for (final e in layoutElements.where(
@@ -551,13 +551,13 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
               Container(
                 height: 36,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: Palette.panel,
                   border: Border(bottom: BorderSide(color: Palette.border, width: 0.8)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.visibility_outlined, size: 15, color: Palette.accent),
+                    Icon(Icons.visibility_outlined, size: 15, color: Palette.accent),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -586,7 +586,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
           ),
         ),
         if (wide) ...[
-          const VerticalDivider(width: 1, color: Palette.border),
+          VerticalDivider(width: 1, color: Palette.border),
           SizedBox(width: 310, child: _inspector()),
         ],
       ],
@@ -633,7 +633,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
             alignment: Alignment.center,
             child: Text(
               touchOnly ? tr.holdToRemove : tr.dropToRemove,
-              style: const TextStyle(color: Palette.muted),
+              style: TextStyle(color: Palette.muted),
             ),
           ),
         ),
@@ -644,7 +644,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(flex: 5, child: structure),
-        const Divider(height: 1, color: Palette.border),
+        Divider(height: 1, color: Palette.border),
         Expanded(
           flex: 4,
           child: Column(
@@ -656,7 +656,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
                 color: Palette.panel,
                 child: Row(
                   children: [
-                    const Icon(Icons.visibility_outlined, size: 14, color: Palette.accent),
+                    Icon(Icons.visibility_outlined, size: 14, color: Palette.accent),
                     const SizedBox(width: 6),
                     Text(tr.livePreview, style: TextStyle(fontSize: 12, color: Palette.muted)),
                     const Spacer(),
@@ -745,13 +745,13 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
                   if (c is LayoutPanel)
                     Text(
                       '${c.width.round()}px',
-                      style: const TextStyle(fontSize: 12, color: Palette.muted),
+                      style: TextStyle(fontSize: 12, color: Palette.muted),
                     ),
                 ],
               ),
             ),
           ),
-          const Divider(height: 1, color: Palette.border),
+          Divider(height: 1, color: Palette.border),
           Padding(padding: const EdgeInsets.all(8), child: _list(c.items)),
         ],
       ),
@@ -894,8 +894,8 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
         Expanded(
           child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
         ),
-        if (required) const Icon(Icons.lock_outline, size: 12, color: Palette.faint),
-        const Icon(Icons.drag_indicator, size: 14, color: Palette.faint),
+        if (required) Icon(Icons.lock_outline, size: 12, color: Palette.faint),
+        Icon(Icons.drag_indicator, size: 14, color: Palette.faint),
       ],
     ),
   );
@@ -969,7 +969,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
   List<Widget> _nodeActions(LayoutNode n, {bool unwrap = false}) {
     final parent = _parentOf(n);
     return [
-      const Divider(height: 24, color: Palette.border),
+      Divider(height: 24, color: Palette.border),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -1014,7 +1014,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
               child: Text(tr.unwrap),
             ),
           OutlinedButton(
-            style: OutlinedButton.styleFrom(foregroundColor: Palette.danger),
+            style: OutlinedButton.styleFrom(foregroundColor: Palette.dangerText),
             onPressed: _containsRequired(n) ? null : () => _remove(n),
             child: Text(_containsRequired(n) ? tr.cannotRemoveRequired : tr.remove),
           ),
@@ -1028,7 +1028,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
     final inRow = _parentOf(e) != null && _layout.columns.any((c) => _rowContaining(c.items, e));
     return [
       _heading(info?.name ?? e.id),
-      Text(info?.description ?? '', style: const TextStyle(fontSize: 13, color: Palette.muted)),
+      Text(info?.description ?? '', style: TextStyle(fontSize: 13, color: Palette.muted)),
       const SizedBox(height: 14),
       for (final o in info?.options ?? const <ElementOption>[])
         _choice<String>(
@@ -1167,7 +1167,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
           'rail': tr.narrowBar,
           'icon': tr.cornerIcon,
         }, (v) => p.collapseStyle = v),
-      const Divider(height: 24, color: Palette.border),
+      Divider(height: 24, color: Palette.border),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -1195,7 +1195,7 @@ class _LayoutEditorPageState extends State<LayoutEditorPage> {
             child: Text(tr.addPanelRight),
           ),
           OutlinedButton(
-            style: OutlinedButton.styleFrom(foregroundColor: Palette.danger),
+            style: OutlinedButton.styleFrom(foregroundColor: Palette.dangerText),
             onPressed: p.items.any(_containsRequired)
                 ? null
                 : () => _edit(() {
@@ -1239,7 +1239,7 @@ class _Tag extends StatelessWidget {
     margin: const EdgeInsets.only(left: 4),
     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
     decoration: BoxDecoration(color: Palette.inset, borderRadius: BorderRadius.circular(3)),
-    child: Text(text, style: const TextStyle(fontSize: 11, color: Palette.muted)),
+    child: Text(text, style: TextStyle(fontSize: 11, color: Palette.muted)),
   );
 }
 
@@ -1255,7 +1255,7 @@ class _DragFeedback extends StatelessWidget {
     borderRadius: BorderRadius.circular(6),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Text(label, style: const TextStyle(fontSize: 13, color: Palette.text)),
+      child: Text(label, style: TextStyle(fontSize: 13, color: Palette.text)),
     ),
   );
 }
@@ -1328,7 +1328,7 @@ class _BarsDialogState extends State<_BarsDialog> {
               ),
               const SizedBox(height: 6),
               for (final zone in viewerZones) _zoneRow(side, zone, placed),
-              const Divider(height: 20, color: Palette.border),
+              Divider(height: 20, color: Palette.border),
             ],
           ],
         ),
@@ -1363,10 +1363,7 @@ class _BarsDialogState extends State<_BarsDialog> {
             width: 44,
             child: Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                _zoneNames[zone]!,
-                style: const TextStyle(fontSize: 13, color: Palette.muted),
-              ),
+              child: Text(_zoneNames[zone]!, style: TextStyle(fontSize: 13, color: Palette.muted)),
             ),
           ),
           Expanded(

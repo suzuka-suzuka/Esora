@@ -137,6 +137,7 @@ Map<String, Object?> encodeHistory(List<HistoryEntry> history) {
       'original': ?original,
       'variant': ?e.variantId,
       'toolParams': ?e.toolParams,
+      if (!e.hasParams) 'hasParams': false,
       if (e.variationOriginal) 'variationOriginal': true,
     };
   }
@@ -195,6 +196,7 @@ List<HistoryEntry> decodeHistory(Object? data, {required bool Function(String pa
         original: entry(e['original']),
         variant: e['variant'] as String?,
         toolParams: toolParams is Map ? toolParams.cast<String, Object?>() : null,
+        hasParams: e['hasParams'] == false ? false : null,
         index: e['index'] is int ? e['index'] as int : 0,
         variationOriginal: mirror,
         time: DateTime.tryParse(e['time'] as String? ?? ''),

@@ -7,16 +7,16 @@ import 'palette.dart';
 /// 程序图标（`assets/icon/esora_icon.svg`）的单色版：只留弯月、笔尖和两颗星，不要底块和渐变。
 /// 笔尖的缝、气孔和笔尖跟弯月之间的一道缝是镂空的，放在深色底上能看出层次。
 class EsoraLogo extends StatelessWidget {
-  const EsoraLogo({super.key, this.size = 28, this.color = Palette.text});
+  const EsoraLogo({super.key, this.size = 28, this.color});
 
   final double size;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox.square(
       dimension: size,
-      child: CustomPaint(painter: _EsoraLogoPainter(color)),
+      child: CustomPaint(painter: _EsoraLogoPainter(color ?? Palette.text)),
     );
   }
 }

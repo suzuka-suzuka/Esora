@@ -175,6 +175,9 @@ enum CanvasTool {
     CanvasTool.blur => tr.blur,
     CanvasTool.clone => tr.clone,
   };
+  String get shortcutLabel =>
+      key == _MaskTool.focus.key ? '$label / ${_MaskTool.focus.label}' : label;
+
   final String key;
   final IconData icon;
 
@@ -943,20 +946,9 @@ class _CanvasEditorState extends State<CanvasEditor> {
 
   // ------------------------------------------------------------------ 工具
 
+  /// 笔刷按图片像素算（蒙版按格数），和官网一样：缩放时屏幕上的圈跟着变，
+  /// 涂到图上的范围不变。
   double get _size => _tool == CanvasTool.erase ? _prefs.eraseSize : _prefs.drawSize;
-
-  /// 笔刷在屏幕上的大小不跟着缩放变：设的大小是「适应窗口」时的大小，
-  /// 放大看图时实际涂到的范围按比例变小，缩小时变大。
-  double get _brushPx => max(1.0, _size / _zoom);
-
-  /// 蒙版笔刷实际盖住的格数（同上，按缩放换算）。蒙版 8 像素一格，圆形笔刷小于 3 格
-  /// 就只剩 3×3 的方块，所以放大后最多缩到 3 格（5×5 去掉四角，还是圆的），再放大就跟着变大；
-  /// 自己设得比 3 小时按设的来。方形笔刷没有这个问题，照常缩到 1 格。
-  double get _maskBrushCells {
-    final size = _maskPrefs.brushSize;
-    final floor = _maskPrefs.squareBrush ? 1.0 : min(size, 3.0);
-    return max(floor, size / _zoom);
-  }
 
   void _setSize(double v) {
     final size = v.clamp(1.0, 500.0);
@@ -1040,7 +1032,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
           _mask.stamp(
             cell.dx,
             cell.dy,
-            _maskBrushCells,
+            _maskPrefs.brushSize,
             square: _maskPrefs.squareBrush,
             erase: _maskTool == _MaskTool.erase,
           );
@@ -1076,7 +1068,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
           last.dy,
           cell.dx,
           cell.dy,
-          _maskBrushCells,
+          _maskPrefs.brushSize,
           square: _maskPrefs.squareBrush,
           erase: _maskTool == _MaskTool.erase,
         );
@@ -1170,7 +1162,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
     if (keys.isControlPressed && _tool != CanvasTool.colorPicker) {
       _switchTool(CanvasTool.colorPicker);
     }
-    final size = _brushPx * _pointerPressure(e);
+    final size = _size * _pointerPressure(e);
     switch (_tool) {
       case CanvasTool.draw || CanvasTool.erase:
         setState(() {
@@ -1203,7 +1195,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
           c.drawImage(layer, Offset.zero, Paint());
           c.restore();
         });
-        setState(() => _blur = _BlurStroke(blurred, 0.15 * _brushPx)..points.add(_Pt(p, size)));
+        setState(() => _blur = _BlurStroke(blurred, 0.15 * _size)..points.add(_Pt(p, size)));
       case CanvasTool.clone:
         if (keys.isAltPressed || _pickingCloneSource) {
           setState(() {
@@ -1247,7 +1239,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
     }
     if (_doc == null) return;
     final p = _toCanvas(e.localPosition);
-    final size = _brushPx * _pointerPressure(e);
+    final size = _size * _pointerPressure(e);
     if (_stroke != null) {
       setState(() => _stroke!.points.add(_Pt(p, size)));
     } else if (_blur != null) {
@@ -1998,7 +1990,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
         : Center(
             child: error == null
                 ? const CircularProgressIndicator()
-                : Text(error, style: const TextStyle(color: Palette.danger)),
+                : Text(error, style: TextStyle(color: Palette.dangerText)),
           );
     return PopScope<Object?>(
       canPop: !narrow || !(_hsvOpen || _canUndo || _busy),
@@ -2092,7 +2084,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr.keepEditing)),
             TextButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(tr.discardChanges, style: TextStyle(color: Palette.danger)),
+              child: Text(tr.discardChanges, style: TextStyle(color: Palette.dangerText)),
             ),
           ],
         ),
@@ -2332,7 +2324,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
           selected: _pickingCloneSource,
           onPressed: () => setState(() => _pickingCloneSource = !_pickingCloneSource),
         ),
-        Text(_cloneHint, style: const TextStyle(fontSize: 12, color: Palette.muted)),
+        Text(_cloneHint, style: TextStyle(fontSize: 12, color: Palette.muted)),
       ],
       if (tool == CanvasTool.draw || tool == CanvasTool.fill)
         _ColorSwatchButton(
@@ -2416,7 +2408,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
         ),
         Text(
           touchOnly ? tr.transformHint : tr.transformShortcuts,
-          style: const TextStyle(fontSize: 12, color: Palette.muted),
+          style: TextStyle(fontSize: 12, color: Palette.muted),
         ),
       ],
     ];
@@ -2510,7 +2502,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
                   child: Text(_maskTool.label, style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
                 const SizedBox(width: 6),
-                Text(tr.maskLayer, style: const TextStyle(fontSize: 12, color: Palette.accent)),
+                Text(tr.maskLayer, style: TextStyle(fontSize: 12, color: Palette.accent)),
               ],
             ),
             if (settings.isNotEmpty) ...[const SizedBox(height: 10), ...settings],
@@ -2595,7 +2587,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Text(
                 '${_maskCols * 8} × ${_maskRows * 8}',
-                style: const TextStyle(fontSize: 13, color: Palette.muted),
+                style: TextStyle(fontSize: 13, color: Palette.muted),
               ),
             ),
           ],
@@ -2894,7 +2886,7 @@ class _CanvasEditorState extends State<CanvasEditor> {
                 ),
               ),
             ),
-            const Divider(height: 12, color: Palette.border),
+            Divider(height: 12, color: Palette.border),
           ],
           FlatIconButton(
             icon: Icons.add,
@@ -3167,11 +3159,11 @@ class _CanvasEditorState extends State<CanvasEditor> {
               children: [
                 TextSpan(
                   text: '$w × $h',
-                  style: const TextStyle(fontSize: 14, color: Palette.accent),
+                  style: const TextStyle(fontSize: 14, color: Color(0xfff5f3c2)),
                 ),
                 TextSpan(
                   text: '    ${parts.join('  ')}',
-                  style: TextStyle(fontSize: 12, color: Palette.text.withValues(alpha: 0.7)),
+                  style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.7)),
                 ),
               ],
             ),
@@ -3258,13 +3250,14 @@ class _CanvasPainter extends CustomPainter {
     if (edge != null && s._doc != null) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(s._edgeHandleRect(edge), const Radius.circular(3)),
-        Paint()..color = Palette.accent.withValues(alpha: s._edgeDrag != null ? 0.3 : 0.15),
+        Paint()
+          ..color = const Color(0xfff5f3c2).withValues(alpha: s._edgeDrag != null ? 0.3 : 0.15),
       );
     }
     final r = s._edgePreviewRect;
     if (r == null) return;
     final paint = Paint()
-      ..color = Palette.accent
+      ..color = const Color(0xfff5f3c2)
       ..strokeWidth = 2;
     void dashed(Offset a, Offset b) {
       final len = (b - a).distance;
@@ -3319,7 +3312,7 @@ class _CanvasPainter extends CustomPainter {
     dashed(corners);
     final handles = s._handles(sel);
     final top = s._toScreen(sel.toCanvas(Offset(sel.w / 2, 0)));
-    canvas.drawLine(top, handles.last.$2, Paint()..color = Palette.accent);
+    canvas.drawLine(top, handles.last.$2, Paint()..color = const Color(0xfff5f3c2));
     for (final (h, at) in handles) {
       final fill = Paint()..color = const Color(0xFFFFFFFF);
       final edge = Paint()
@@ -3342,7 +3335,7 @@ class _CanvasPainter extends CustomPainter {
     final origin = s._origin;
     final cw = s._w * s._scale / s._maskCols, ch = s._h * s._scale / s._maskRows;
     final at = s._toMaskCell(hover);
-    final size = s._maskBrushCells;
+    final size = s._maskPrefs.brushSize;
     Offset corner(int x, int y) => origin + Offset(x * cw, y * ch);
     final outline = Path();
     if (s._maskPrefs.squareBrush) {
@@ -3409,13 +3402,13 @@ class _CanvasPainter extends CustomPainter {
       final mark = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5
-        ..color = Palette.accent;
-      canvas.drawCircle(p, s._brushPx * scale / 2, mark);
+        ..color = const Color(0xfff5f3c2);
+      canvas.drawCircle(p, s._size * scale / 2, mark);
       canvas.drawLine(p - const Offset(6, 0), p + const Offset(6, 0), mark);
       canvas.drawLine(p - const Offset(0, 6), p + const Offset(0, 6), mark);
     }
     if (hover == null || s._panning || !s._tool.circleCursor) return;
-    final size = s._brushPx * scale;
+    final size = s._size * scale;
     final square =
         s._prefs.brushTip == BrushTip.square &&
         (s._tool == CanvasTool.draw || s._tool == CanvasTool.erase);
@@ -3636,7 +3629,14 @@ class _ColorSwatchButton extends StatelessWidget {
 
 /// 取色器：饱和度 / 明度方块、色相条、不透明度条和十六进制颜色（官网同样的四样）。
 class ColorPickerPanel extends StatefulWidget {
-  const ColorPickerPanel({super.key, required this.color, required this.onChanged});
+  const ColorPickerPanel({
+    super.key,
+    required this.color,
+    required this.onChanged,
+    this.opaque = false,
+  });
+
+  final bool opaque;
 
   final Color color;
   final ValueChanged<Color> onChanged;
@@ -3651,11 +3651,27 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
 
   static const _width = 200.0;
 
+  @override
+  void didUpdateWidget(ColorPickerPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 主题色可能为了对比度被校正。保留灰色的色相和输入中的十六进制草稿。
+    if (widget.opaque && _hsv.toColor().toARGB32() != widget.color.toARGB32()) {
+      _hsv = HSVColor.fromColor(widget.color);
+      if (!_hexFocus.hasFocus) _hex.text = _hexOf(widget.color);
+    }
+  }
+
+  late final FocusNode _hexFocus = FocusNode()
+    ..addListener(() {
+      if (widget.opaque && !_hexFocus.hasFocus) _hex.text = _hexOf(widget.color);
+    });
+
   static String _hexOf(Color c) =>
       [c.r, c.g, c.b].map((v) => (v * 255).round().toRadixString(16).padLeft(2, '0')).join();
 
   @override
   void dispose() {
+    _hexFocus.dispose();
     _hex.dispose();
     super.dispose();
   }
@@ -3723,28 +3739,31 @@ class _ColorPickerPanelState extends State<ColorPickerPanel> {
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          _Drag(
-            height: touchOnly ? 28 : 14,
-            onDrag: (p) => _set(_hsv.withAlpha(p.dx)),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                CustomPaint(painter: _CheckerPainter(cell: 7)),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: [opaque.withValues(alpha: 0), opaque]),
+          if (!widget.opaque) ...[
+            const SizedBox(height: 8),
+            _Drag(
+              height: touchOnly ? 28 : 14,
+              onDrag: (p) => _set(_hsv.withAlpha(p.dx)),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CustomPaint(painter: _CheckerPainter(cell: 7)),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [opaque.withValues(alpha: 0), opaque]),
+                    ),
                   ),
-                ),
-                _Thumb(x: _hsv.alpha, y: 0.5, color: _hsv.toColor()),
-              ],
+                  _Thumb(x: _hsv.alpha, y: 0.5, color: _hsv.toColor()),
+                ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 8),
           SizedBox(
             height: 32,
             child: TextField(
               controller: _hex,
+              focusNode: _hexFocus,
               style: const TextStyle(fontSize: 13),
               textAlign: TextAlign.center,
               maxLength: 6,
@@ -3989,6 +4008,7 @@ class _ResizeCanvasDialogState extends State<_ResizeCanvasDialog> {
 
 /// 改大小的示意图：原画布（实框）和改完的范围（虚框）。
 class _ResizePreview extends CustomPainter {
+  final theme = Palette.current;
   _ResizePreview(
     this.width,
     this.height, {
@@ -4031,7 +4051,7 @@ class _ResizePreview extends CustomPainter {
     final text = TextPainter(
       text: TextSpan(
         text: changed ? '$width×$height\n→ $nw×$nh' : '$width×$height',
-        style: const TextStyle(fontSize: 10, color: Palette.muted),
+        style: TextStyle(fontSize: 10, color: Palette.muted),
       ),
       textAlign: TextAlign.center,
       textDirection: TextDirection.ltr,
@@ -4041,5 +4061,9 @@ class _ResizePreview extends CustomPainter {
 
   @override
   bool shouldRepaint(_ResizePreview old) =>
-      old.top != top || old.left != left || old.right != right || old.bottom != bottom;
+      old.theme != theme ||
+      old.top != top ||
+      old.left != left ||
+      old.right != right ||
+      old.bottom != bottom;
 }

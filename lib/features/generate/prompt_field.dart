@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout, kPrimaryButton, kTouchSlop;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../../app/palette.dart';
 import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
+import 'generation_shortcuts.dart';
 
 /// 带权重高亮的输入框控制器：`{}` 加强、`[]` 减弱、`1.5::文字::` 数字权重，
 /// `||a|b||` 随机段和 `!macro:名字!` 片段也换个颜色。
@@ -24,11 +26,6 @@ class PromptTextController extends TextEditingController {
   Map<String, Color> chunkColors = const {};
 
   static final _numeric = RegExp(r'(-?\d+(?:\.\d+)?)::');
-  static const _strong = Color(0xFFFFB067);
-  static const _weak = Color(0xFF7FB2FF);
-  static const _negative = Color(0xFFFF6B8B);
-  static const _random = Color(0xFF9BE58F);
-  static const _macro = Color(0xFFD69BFF);
 
   @override
   TextSpan buildTextSpan({
@@ -58,10 +55,16 @@ class PromptTextController extends TextEditingController {
 
     TextStyle weighted(double w) {
       if (w == 1) return base;
-      if (w < 0) return base.copyWith(color: _negative);
+      if (w < 0) return base.copyWith(color: Palette.current.weightNegative);
       final levels = (log(w) / log(1.05)).abs();
       final t = (0.3 + levels * 0.14).clamp(0.3, 1.0);
-      return base.copyWith(color: Color.lerp(baseColor, w > 1 ? _strong : _weak, t));
+      return base.copyWith(
+        color: Color.lerp(
+          baseColor,
+          w > 1 ? Palette.current.weightHigh : Palette.current.weightLow,
+          t,
+        ),
+      );
     }
 
     final text = this.text;
@@ -86,7 +89,7 @@ class PromptTextController extends TextEditingController {
       if (text.startsWith('||', i)) {
         final end = text.indexOf('||', i + 2);
         if (end > 0) {
-          push(text.substring(i, end + 2), base.copyWith(color: _random));
+          push(text.substring(i, end + 2), base.copyWith(color: Palette.current.choice));
           i = end + 2;
           continue;
         }
@@ -98,7 +101,7 @@ class PromptTextController extends TextEditingController {
           push(
             text.substring(i, end + 1),
             color == null
-                ? base.copyWith(color: _macro)
+                ? base.copyWith(color: Palette.current.macro)
                 : base.copyWith(background: Paint()..color = color.withValues(alpha: 0.3)),
           );
           i = end + 1;
@@ -137,7 +140,7 @@ class _Suggestion {
   final String? detail;
 }
 
-/// 提示词输入框：权重高亮、标签补全，打 `@` 列出提示词片段。
+/// 提示词输入框：权重高亮、标签补全，打 `@` 列出提示词片段，双击片段展开成内容。
 class PromptField extends StatefulWidget {
   const PromptField({
     super.key,
@@ -229,11 +232,70 @@ class _PromptFieldState extends State<PromptField> {
     }
   }
 
-  /// 在光标处插一段文字（没有光标时加在最后）。
-  void _insert(String insert) {
+  static final _reference = RegExp(r'!macro:([^!]+)!');
+
+  /// 刚点过的片段引用，过了双击的间隔就不算了。
+  TextRange? _tapped;
+  Timer? _tapTimer;
+
+  /// 这次按下是双击：抬手时展开这个引用。
+  ({TextRange range, Offset position})? _double;
+
+  EditableTextState? get _editable => _focus.context?.findAncestorStateOfType<EditableTextState>();
+
+  /// 指针在哪个片段引用的字上面。只看最近的字位置的话，点行尾的空白也会算进来。
+  TextRange? _referenceAt(Offset position) {
+    final render = _editable?.renderEditable;
+    if (render == null) return null;
+    final local = render.globalToLocal(position);
+    for (final m in _reference.allMatches(widget.controller.text)) {
+      final boxes = render.getBoxesForSelection(
+        TextSelection(baseOffset: m.start, extentOffset: m.end),
+      );
+      if (boxes.any((b) => b.toRect().contains(local))) {
+        return widget.generator.settings.promptChunks.containsKey(m[1]!.trim())
+            ? TextRange(start: m.start, end: m.end)
+            : null;
+      }
+    }
+    return null;
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    final range = widget.enabled && event.buttons == kPrimaryButton
+        ? _referenceAt(event.position)
+        : null;
+    final again = range != null && range == _tapped;
+    _tapTimer?.cancel();
+    _tapped = null;
+    _double = null;
+    if (again) {
+      _double = (range: range, position: event.position);
+    } else if (range != null) {
+      _tapped = range;
+      _tapTimer = Timer(kDoubleTapTimeout, () => _tapped = null);
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    final hit = _double;
+    _double = null;
+    if (hit == null || (event.position - hit.position).distance > kTouchSlop) return;
+    final text = widget.controller.text;
+    // 输入框自己的双击选词先做完，再换文字。
+    Timer.run(() {
+      if (!mounted || widget.controller.text != text) return;
+      _editable?.hideToolbar();
+      _hide();
+      _insert(widget.generator.expandChunkReference(hit.range.textInside(text)), hit.range);
+    });
+  }
+
+  /// 在光标处插一段文字（没有光标时加在最后）；给了 [range] 就换掉那一段。
+  void _insert(String insert, [TextRange? range]) {
     final c = widget.controller;
     final text = c.text;
-    final sel = c.selection;
+    final sel = range ?? c.selection;
     final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
     final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
     final next = text.replaceRange(start, end, insert);
@@ -254,6 +316,7 @@ class _PromptFieldState extends State<PromptField> {
     if (_lastFocused == this) _lastFocused = null;
     widget.controller.removeListener(_onEdit);
     _debounce?.cancel();
+    _tapTimer?.cancel();
     _focus.dispose();
     super.dispose();
   }
@@ -432,29 +495,34 @@ class _PromptFieldState extends State<PromptField> {
     return OverlayPortal.overlayChildLayoutBuilder(
       controller: _portal,
       overlayChildBuilder: _overlay,
-      child: TextField(
-        controller: widget.controller,
-        focusNode: _focus,
-        onTapOutside: touchOnly ? (_) => _focus.unfocus() : null,
-        scrollPadding: EdgeInsets.all(touchOnly ? 48 : 20),
-        enabled: widget.enabled,
-        autofocus: widget.autofocus,
-        minLines: widget.expands ? null : widget.minLines,
-        maxLines: widget.expands ? null : widget.maxLines,
-        expands: widget.expands,
-        textAlignVertical: TextAlignVertical.top,
-        style: const TextStyle(fontSize: 15, height: 1.45),
-        decoration: InputDecoration(
-          filled: false,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          disabledBorder: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(vertical: 2),
-          hintText: widget.hintText,
-          hintMaxLines: 3,
+      child: Listener(
+        onPointerDown: _onPointerDown,
+        onPointerUp: _onPointerUp,
+        child: TextField(
+          contextMenuBuilder: GenerationShortcuts.textMenu,
+          controller: widget.controller,
+          focusNode: _focus,
+          onTapOutside: touchOnly ? (_) => _focus.unfocus() : null,
+          scrollPadding: EdgeInsets.all(touchOnly ? 48 : 20),
+          enabled: widget.enabled,
+          autofocus: widget.autofocus,
+          minLines: widget.expands ? null : widget.minLines,
+          maxLines: widget.expands ? null : widget.maxLines,
+          expands: widget.expands,
+          textAlignVertical: TextAlignVertical.top,
+          style: const TextStyle(fontSize: 15, height: 1.45),
+          decoration: InputDecoration(
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(vertical: 2),
+            hintText: widget.hintText,
+            hintMaxLines: 3,
+          ),
+          onChanged: widget.onChanged,
         ),
-        onChanged: widget.onChanged,
       ),
     );
   }
@@ -527,7 +595,7 @@ class _PromptFieldState extends State<PromptField> {
                               child: Text(
                                 s.detail!,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11, color: Palette.faint),
+                                style: TextStyle(fontSize: 11, color: Palette.faint),
                               ),
                             ),
                           ],

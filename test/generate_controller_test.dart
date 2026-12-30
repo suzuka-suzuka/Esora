@@ -70,6 +70,7 @@ void main() {
     String prompt = '1girl',
     bool stream = false,
     VibeCache? cache,
+    HistoryStore? historyStore,
   }) => GenerateController(
     settings: AppSettings(
       baseUrl: 'relay.example.com',
@@ -79,6 +80,7 @@ void main() {
     ),
     settingsStore: MemorySettingsStore(),
     imageStore: ImageStore(Directory('${temp.path}/images')),
+    historyStore: historyStore,
     clientFactory: (s) => NaiClient(baseUrl: s.baseUrl, apiKey: s.apiKey, httpClient: client),
     vibeCache: cache,
   );
@@ -715,14 +717,14 @@ void main() {
       final c = make(client, stream: true);
       final progress = <GenerationProgress?>[];
       c.addListener(() {
-        if (c.preview != null) progress.add(c.generationProgress);
+        if (c.live?.current.step != null) progress.add(c.generationProgress);
       });
       await c.generate();
       expect(c.error, isNull);
       // 官网的算法：丢掉前 5 步，(13 - 5) / (28 - 5)，四舍五入到百分之一。
       expect((progress.first! as StreamingProgress).value, 0.35);
       expect(c.history.single.seed, 7);
-      expect(c.preview, isNull);
+      expect(c.live, isNull);
       expect(c.awaitingImages, isFalse);
       expect(c.generationProgress, isA<DoneProgress>());
       await finish(c);
@@ -1213,6 +1215,7 @@ void main() {
         expect(requests.last.url.path, '/ai/upscale');
         expect(c.history.first.tool, '放大');
         expect(c.history.first.width, 64);
+        expect(c.history.first.hasParams, isTrue);
 
         expect(await c.sendToDirector(entry), true);
         expect(c.directorInput!.width, 832);
@@ -1235,11 +1238,39 @@ void main() {
         expect((sent['width'], sent['height']), (832, 1216));
         expect(c.history.first.toolParams?['emotion'], 'happy');
 
+        // 放大跟着原图：导演工具的结果、外面拖进来的图都没有参数，生成的图有。
+        final drawn = c.history.first;
+        expect(drawn.original, same(entry));
+        expect(drawn.hasParams, isFalse);
+        await c.upscale(drawn);
+        expect((c.history.first.toolId, c.history.first.hasParams), ('upscale', false));
+        await c.upscaleDirectorInput();
+        expect((c.history.first.toolId, c.history.first.hasParams), ('upscale', true));
+        expect(c.history.first.original, same(entry));
+        await c.useResultAsInput(drawn);
+        await c.upscaleDirectorInput();
+        expect(c.history.first.original, same(drawn));
+        expect(c.history.first.hasParams, isFalse);
+        c.removeDirectorInput(0);
+        await c.addDirectorInput(await solidPng(64, 64), name: 'upload.png');
+        await c.upscaleDirectorInput();
+        expect(c.error, isNull);
+        expect((c.history.first.toolId, c.history.first.hasParams), ('upscale', false));
+        expect(c.history.first.original, isNull);
+        c.removeDirectorInput(0);
+        // 变体批里放的那张原图也一样。
+        await c.variations(drawn);
+        expect(c.history.where((e) => e.variationOriginal).first.hasParams, isFalse);
+        expect(c.history.firstWhere((e) => e.toolId == 'variations').hasParams, isTrue);
+
         // 小图按官网放大到约 1MP 再发。
         await c.addDirectorInput(await solidPng(512, 512), name: 'small.png');
         expect(c.directorUpscaleCost, 1);
         c.setDirectorTool(DirectorTool.lineArt);
         await c.runDirectorTool();
+        expect(c.history.first.toolId, DirectorTool.lineArt.id);
+        expect(c.history.first.original, isNull);
+        expect(c.history.first.hasParams, isFalse);
         sent = body(requests.last);
         expect((sent['width'], sent['height']), (1024, 1024));
         c.removeDirectorInput(0);
@@ -1252,6 +1283,76 @@ void main() {
         expect(c.history.first.variants.length, 3);
         expect(c.history.first.variant, '蒙版');
         expect(c.history.first.tool, '移除背景');
+        await finish(c);
+      });
+    });
+
+    testWidgets('移除背景的三张结果都记住原图，重读历史时只要文件还在就能查看', (tester) async {
+      await tester.runAsync(() async {
+        requests = [];
+        result = _redPng(832, 1216);
+        final store = HistoryStore(File('${temp.path}/history.json'));
+        final c = make(tools(), historyStore: store);
+        await c.generate();
+        final source = c.history.single;
+        expect(await c.sendToDirector(source), isTrue);
+        c.settings
+          ..filenameTemplateEnabled = true
+          ..filenameTemplate = '{type}-{seed}-{index}';
+        result = await solidPng(64, 64);
+        c.setDirectorTool(DirectorTool.removeBackground);
+        await c.runDirectorTool();
+        expect(c.error, isNull);
+        expect(c.selected!.file!.path, endsWith('bg-removal-3-1.png'));
+        expect(c.selected!.variants, hasLength(3));
+        expect(c.selected!.variants.map((e) => e.original), everyElement(same(source)));
+
+        await c.flush();
+        final restored = await store.load();
+        expect(restored, hasLength(4));
+        expect(restored.first.variants.map((e) => e.variantId), ['mask', 'generated', 'blend']);
+        for (final e in restored.take(3)) {
+          expect(e.original, same(restored.last));
+          expect(e.hasParams, isFalse);
+          expect(e.reusableTool, DirectorTool.removeBackground);
+        }
+
+        c.removeFromHistory(source);
+        await finish(c);
+        final remaining = await store.load();
+        expect(remaining, hasLength(3));
+        expect(remaining.map((e) => e.original?.file?.path), everyElement(source.file!.path));
+        await source.file!.delete();
+        final withoutSource = await store.load();
+        expect(withoutSource, hasLength(3));
+        expect(withoutSource.map((e) => e.original), everyElement(isNull));
+        expect(withoutSource.map((e) => e.hasParams), everyElement(isFalse));
+      });
+    });
+
+    testWidgets('像素修整记住送进导演工具的历史图，仍然只能复用工具设置', (tester) async {
+      await tester.runAsync(() async {
+        final c = make(tools());
+        const side = 128;
+        final pixels = Uint8List(side * side * 4);
+        for (var i = 0; i < side * side; i++) {
+          pixels[i * 4] = (i % side ~/ 4 + i ~/ side ~/ 4).isEven ? 255 : 0;
+          pixels[i * 4 + 3] = 255;
+        }
+        final source = HistoryEntry(
+          params: GenerationParams(width: side, height: side),
+          seed: 42,
+          batchSize: 1,
+          bytes: encodePng(pixels, side, side),
+        );
+        c.history.add(source);
+        expect(await c.sendToDirector(source), isTrue);
+        c.setDirectorTool(DirectorTool.pixelSnap);
+        await c.runDirectorTool();
+        expect(c.error, isNull);
+        expect(c.history.first.original, same(source));
+        expect(c.history.first.hasParams, isFalse);
+        expect(c.history.first.reusableTool, DirectorTool.pixelSnap);
         await finish(c);
       });
     });

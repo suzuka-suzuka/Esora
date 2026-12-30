@@ -214,6 +214,48 @@ void main() {
     expect(restored[0].variants.map((e) => e.variant), ['蒙版', '生成', '混合']);
     expect(restored[1].variants, same(restored[0].variants));
     expect(restored[2].toolParams, {'tool': 'bg-removal'});
+    // 以前按中文名记的导演工具结果也认得出来；放大、增强、普通图都有参数。
+    expect(restored.map((e) => e.hasParams), [false, false, false, true, true, true]);
+  });
+
+  test('放大的图有没有参数跟着原图，原图没了也记得；增强导演工具的结果有自己的参数', () {
+    final p = GenerationParams(prompt: 'a');
+    HistoryEntry make(String name, {String? tool, HistoryEntry? original, bool? hasParams}) =>
+        HistoryEntry(
+          params: p,
+          seed: 1,
+          batchSize: 1,
+          tool: tool,
+          file: touch('$name.png'),
+          original: original,
+          hasParams: hasParams,
+        );
+    final photo = make('photo');
+    final line = make('line', tool: 'lineart');
+    final history = [
+      make('up-line', tool: 'upscale', original: line),
+      make(
+        'up-up',
+        tool: 'upscale',
+        original: make('up2', tool: 'upscale', original: line),
+      ),
+      make('up-upload', tool: 'upscale', hasParams: false),
+      make('enhanced-line', tool: 'enhanced', original: line),
+      make('up-photo', tool: 'upscale', original: photo),
+    ];
+    const expected = [false, false, false, true, true];
+    expect(history.map((e) => e.hasParams), expected);
+
+    final json = jsonDecode(jsonEncode(encodeHistory(history))) as Map;
+    final gone = [photo.file!.path, line.file!.path];
+    for (final exists in [(String _) => true, (String path) => !gone.contains(path)]) {
+      expect(decodeHistory(json, exists: exists).map((e) => e.hasParams), expected);
+    }
+    // 这次改之前存的历史没有这个标记，从原图看出来。
+    for (final e in json['entries'] as List) {
+      (e as Map).remove('hasParams');
+    }
+    expect(decodeHistory(json, exists: (_) => true).first.hasParams, isFalse);
   });
 
   test('钉图板关掉再打开还在：钉的图、便签、箭头、几块板和当前那块；文件没了的图连箭头一起去掉', () async {

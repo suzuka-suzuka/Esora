@@ -16,11 +16,15 @@ import '../../core/error_log.dart';
 import '../../core/filename_template.dart';
 import '../../core/image_store.dart';
 import '../../core/settings.dart';
+import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import '../generate/generate_controller.dart' show ClientFactory, defaultClientFactory;
 import '../generate/layout/layout_editor.dart';
 import '../generate/layout/page_layout.dart';
 import '../generate/widgets.dart';
+import 'service_selector.dart';
+import 'shortcuts.dart';
+import 'theme_settings.dart';
 
 /// 设置页的分类。
 enum SettingsSection {
@@ -29,9 +33,12 @@ enum SettingsSection {
   prompt(Icons.edit_note),
   ui(Icons.dashboard_outlined),
   files(Icons.folder_outlined),
+  shortcuts(Icons.keyboard_outlined),
   about(Icons.info_outline);
 
   const SettingsSection(this.icon);
+
+  static Iterable<SettingsSection> get visible => values.where((s) => s != shortcuts || !touchOnly);
 
   String get label => switch (this) {
     SettingsSection.connection => tr.connection,
@@ -39,6 +46,7 @@ enum SettingsSection {
     SettingsSection.prompt => tr.prompt,
     SettingsSection.ui => tr.interface,
     SettingsSection.files => tr.imagesFiles,
+    SettingsSection.shortcuts => tr.shortcuts,
     SettingsSection.about => tr.about,
   };
   final IconData icon;
@@ -64,6 +72,7 @@ class SettingsPage extends StatefulWidget {
     this.onCheckUpdates,
     this.onImageFolderChanged,
     this.onLanguageChanged,
+    this.onThemeChanged,
   });
 
   final AppSettings settings;
@@ -72,6 +81,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onCheckUpdates;
   final Future<void> Function(Directory)? onImageFolderChanged;
   final VoidCallback? onLanguageChanged;
+  final VoidCallback? onThemeChanged;
 
   /// 外壳把返回键先交给这一页（手机上从某一类回到分类列表）。
   final SettingsBack? back;
@@ -84,8 +94,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final _baseUrl = TextEditingController(text: widget.settings.baseUrl);
-  late final _apiKey = TextEditingController(text: widget.settings.apiKey);
+  late final _draft = ConnectionDraft(widget.settings);
   late final _proxy = TextEditingController(text: widget.settings.proxyAddress);
   var _section = SettingsSection.connection;
   bool _testing = false;
@@ -99,8 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_s.language == value) return;
     _set(() {
       _s.language = value;
-      _testMessage = null;
-      _connectionRevision++;
+      _clearTest();
     });
     widget.onLanguageChanged?.call();
   }
@@ -130,8 +138,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     if (widget.back?.onBack == _onBack) widget.back?.onBack = null;
     if (widget.back?.openConnection == _openConnection) widget.back?.openConnection = null;
-    _baseUrl.dispose();
-    _apiKey.dispose();
+    _draft.dispose();
     _proxy.dispose();
     super.dispose();
   }
@@ -168,29 +175,54 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  void _applyConnection([ProxyMode? mode]) {
+  void _clearTest() {
+    _connectionRevision++;
+    _testMessage = null;
+  }
+
+  void _applyConnection() {
+    setState(_clearTest);
+    final url = _draft.url;
+    final key = _draft.key.text.trim();
+    // 只是看看别的服务时不动现在的连接，填齐了才换过去。
+    if (_draft.service != _draft.saved && !_draft.complete) return;
+    _draft.saved = _draft.service;
+    if (_s.baseUrl.trim() == url.trim() && _s.apiKey.trim() == key) return;
+    _s
+      ..baseUrl = url
+      ..apiKey = key;
+    if (key.isNotEmpty) _s.apiKeyUnreadable = false;
+    widget.onChanged();
+  }
+
+  void _applyProxy(ProxyMode mode) {
     _set(() {
+      _clearTest();
       _s
-        ..baseUrl = _baseUrl.text.trim()
-        ..apiKey = _apiKey.text.trim()
+        ..proxyMode = mode
         ..proxyAddress = _proxy.text.trim();
-      if (mode != null) _s.proxyMode = mode;
-      if (_s.apiKey.isNotEmpty) _s.apiKeyUnreadable = false;
-      // 改过连接设置后，之前的测试结果（包括还没返回的）就不再适用。
-      _connectionRevision++;
-      _testMessage = null;
     });
   }
 
   Future<void> _test() async {
-    _applyConnection();
+    final error = _draft.serverError ?? (_draft.key.text.trim().isEmpty ? tr.missingKey : null);
+    if (error != null) {
+      setState(() {
+        _testOk = false;
+        _testMessage = error;
+      });
+      return;
+    }
     final revision = _connectionRevision;
-    setState(() => _testing = true);
+    setState(() {
+      _testing = true;
+      _testMessage = null;
+    });
     NaiClient? client;
     String message;
     var ok = false;
     try {
-      client = widget.clientFactory(_s);
+      client = widget.clientFactory(_draft.connection(_s.proxyMode, _s.proxyAddress));
       final info = await client.account();
       final tier = info.active ? tr.subscriptionTier(info.tierName) : info.tierName;
       message = tr.connected(tier, info.anlas);
@@ -283,7 +315,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: ListView(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   children: [
-                    for (final section in SettingsSection.values)
+                    for (final section in SettingsSection.visible)
                       _PhoneSectionTile(
                         section: section,
                         hint: _sectionHint(section),
@@ -302,9 +334,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 分类列表里写在名字下面的一句（现在的状态）。
   String? _sectionHint(SettingsSection section) => switch (section) {
     SettingsSection.connection =>
-      _s.isConnectionSet
-          ? (Uri.tryParse(_s.baseUrl.trim())?.host ?? _s.baseUrl.trim())
-          : tr.notConfigured,
+      _s.isConnectionSet ? ImageService.connectionLabel(_s.baseUrl) : tr.disconnected,
     SettingsSection.about => tr.version(appVersion),
     _ => null,
   };
@@ -340,6 +370,13 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     ],
     SettingsSection.ui => [
+      ThemeSettings(
+        settings: _s,
+        onChanged: () {
+          widget.onThemeChanged?.call();
+          _set(() {});
+        },
+      ),
       _SettingRow(
         title: context.l10n.appLanguage,
         trailing: NaiDropdown<AppLanguage>(
@@ -433,6 +470,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     ],
+    SettingsSection.shortcuts => [const ShortcutList()],
     SettingsSection.about => [
       _About(
         autoCheck: _s.autoCheckUpdates,
@@ -444,29 +482,36 @@ class _SettingsPageState extends State<SettingsPage> {
 
   List<Widget> _connection() {
     return [
-      _FieldTitle(tr.serverUrl),
-      TextField(
-        controller: _baseUrl,
-        decoration: const InputDecoration(hintText: NaiClient.officialUrl),
-        onChanged: (_) => _applyConnection(),
-      ),
-      const SizedBox(height: 4),
-      HintText(tr.serverUrlHint, color: Palette.faint),
+      ServiceSelector(draft: _draft, onChanged: _applyConnection),
       const SizedBox(height: 18),
+      if (_draft.custom) ...[
+        _FieldTitle(tr.serverUrl),
+        TextField(
+          controller: _draft.server,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          decoration: InputDecoration(hintText: tr.serverUrlHint),
+          onChanged: (_) => _applyConnection(),
+        ),
+        const SizedBox(height: 4),
+        HintText(tr.thirdPartyHint, color: Palette.faint),
+        const SizedBox(height: 18),
+      ],
       _FieldTitle(tr.apiKey),
-      ApiKeyField(controller: _apiKey, onChanged: _applyConnection),
-      const SizedBox(height: 4),
-      if (_s.apiKeyUnreadable)
-        HintText(tr.keyUnreadable, color: Palette.danger)
-      else
-        HintText(tr.apiKeyHint, color: Palette.faint),
-      const SizedBox(height: 18),
-      ProxyFields(
-        mode: _s.proxyMode,
-        baseUrl: _s.baseUrl,
-        address: _proxy,
+      ApiKeyField(
+        key: ValueKey(_draft.service),
+        controller: _draft.key,
+        hint: _draft.service.keyHint,
         onChanged: _applyConnection,
       ),
+      if (_s.apiKeyUnreadable && _draft.service == _draft.saved) ...[
+        const SizedBox(height: 4),
+        HintText(tr.keyUnreadable, color: Palette.dangerText),
+      ],
+      const SizedBox(height: 18),
+      ProxyFields(mode: _s.proxyMode, baseUrl: _draft.url, address: _proxy, onChanged: _applyProxy),
       const SizedBox(height: 20),
       Row(
         children: [
@@ -479,7 +524,10 @@ class _SettingsPageState extends State<SettingsPage> {
             Expanded(
               child: SelectableText(
                 _testMessage!,
-                style: TextStyle(fontSize: 13, color: _testOk ? Palette.accent : Palette.danger),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: _testOk ? Palette.accent : Palette.dangerText,
+                ),
               ),
             ),
         ],
@@ -652,14 +700,14 @@ class _SectionList extends StatelessWidget {
     return Container(
       width: 200,
       padding: const EdgeInsets.fromLTRB(10, 20, 10, 10),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(right: BorderSide(color: Palette.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final s in SettingsSection.values)
+          for (final s in SettingsSection.visible)
             Padding(
               padding: const EdgeInsets.only(bottom: 2),
               child: Material(
@@ -712,7 +760,7 @@ class _PhoneHeader extends StatelessWidget {
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(bottom: BorderSide(color: Palette.border)),
       ),
@@ -756,13 +804,13 @@ class _PhoneSectionTile extends StatelessWidget {
                       hint,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, color: Palette.faint),
+                      style: TextStyle(fontSize: 13, color: Palette.faint),
                     ),
                   ],
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right, size: 22, color: Palette.faint),
+            Icon(Icons.chevron_right, size: 22, color: Palette.faint),
           ],
         ),
       ),
@@ -778,7 +826,7 @@ class _FieldTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
-    child: Text(text, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+    child: Text(text, style: TextStyle(fontSize: 13, color: Palette.muted)),
   );
 }
 
@@ -794,7 +842,7 @@ class _SettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: Palette.border)),
       ),
       child: LayoutBuilder(
@@ -809,7 +857,7 @@ class _SettingRow extends StatelessWidget {
               Text(title, style: const TextStyle(fontSize: 14)),
               if (subtitle != null) ...[
                 const SizedBox(height: 3),
-                Text(subtitle!, style: const TextStyle(fontSize: 12, color: Palette.faint)),
+                Text(subtitle!, style: TextStyle(fontSize: 12, color: Palette.faint)),
               ],
             ],
           );

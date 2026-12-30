@@ -145,7 +145,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 const SizedBox(height: 6),
                 Text(
                   '${update.target.label} · ${_size(update.size)}',
-                  style: const TextStyle(color: Palette.accent),
+                  style: TextStyle(color: Palette.accent),
                 ),
                 if (update.notes.isNotEmpty && !busy && !ready) ...[
                   const SizedBox(height: 14),
@@ -179,7 +179,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
               ],
               if (_error case final message?) ...[
                 const SizedBox(height: 14),
-                Text(message, style: const TextStyle(color: Palette.danger)),
+                Text(message, style: TextStyle(color: Palette.dangerText)),
               ],
               if (!busy) ...[
                 const SizedBox(height: 10),

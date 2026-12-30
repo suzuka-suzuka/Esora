@@ -63,8 +63,7 @@ class StreamProgressTracker {
   bool intermediate(int sample, int step) {
     if (step < _skip) return false;
     final prev = _done[sample];
-    // 官网就是这么比的（拿步数和减过的值比），照抄。
-    if (prev != null && prev != 0 && step <= prev) return false;
+    if (prev != null && step <= prev + _skip) return false;
     _done[sample] = step - _skip;
     return true;
   }

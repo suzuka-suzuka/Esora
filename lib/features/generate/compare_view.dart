@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +10,7 @@ import '../../core/settings.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'image_area.dart' show TransparencyPainter;
+import 'output_picture.dart';
 import 'widgets.dart';
 
 /// 对比模式（官网没有；照 Lightroom 的比较视图、Capture One 的对比图做的）：
@@ -49,14 +49,12 @@ typedef _Placed = ({Rect view, Rect image});
 
 /// 一格里显示的图。
 class _Shown {
-  const _Shown(this.image, this.width, this.height, {this.blur = false});
+  _Shown(this.entry, {this.live});
 
-  final ImageProvider image;
-  final int width;
-  final int height;
-
-  /// 生成中的预览（官网默认模糊）。
-  final bool blur;
+  final HistoryEntry? entry;
+  final LiveBatch? live;
+  int get width => live?.width ?? entry!.width;
+  int get height => live?.height ?? entry!.height;
 }
 
 class _CompareViewState extends State<CompareView> {
@@ -244,22 +242,19 @@ class _CompareViewState extends State<CompareView> {
   Widget _layer(_Shown s, _Placed p) {
     // 放得很大时不做平滑，看得清像素。
     final pixelated = p.image.width / s.width >= 2;
-    Widget image = Image(
-      image: s.image,
-      fit: BoxFit.fill,
-      gaplessPlayback: true,
-      filterQuality: pixelated ? FilterQuality.none : FilterQuality.medium,
-      errorBuilder: (_, _, _) => const ColoredBox(
+    final previous = s.live == null ? null : _c.selected;
+    final image = OutputPicture(
+      key: ObjectKey(s.live?.id ?? s.entry!.batch),
+      settings: _s,
+      entry: s.entry,
+      live: s.live,
+      placeholder: previous == null ? null : () => Image(image: previous.image, fit: BoxFit.fill),
+      quality: pixelated ? FilterQuality.none : FilterQuality.medium,
+      errorBuilder: (_, _, _) => ColoredBox(
         color: Palette.raised,
         child: Center(child: Icon(Icons.broken_image_outlined, color: Palette.faint)),
       ),
     );
-    if (s.blur) {
-      image = ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12, tileMode: TileMode.decal),
-        child: image,
-      );
-    }
     return Positioned.fromRect(
       rect: p.view,
       child: CustomPaint(
@@ -281,7 +276,7 @@ class _CompareViewState extends State<CompareView> {
         color: Palette.panel.withValues(alpha: 0.88),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(text, style: const TextStyle(fontSize: 12, color: Palette.muted)),
+      child: Text(text, style: TextStyle(fontSize: 12, color: Palette.muted)),
     ),
   );
 
@@ -312,7 +307,7 @@ class _CompareViewState extends State<CompareView> {
                 if (shown != null && placed != null)
                   _layer(shown, placed)
                 else
-                  const Positioned.fill(
+                  Positioned.fill(
                     child: Center(child: Icon(Icons.auto_awesome, size: 48, color: Palette.raised)),
                   ),
                 Positioned(
@@ -424,22 +419,16 @@ class _CompareViewState extends State<CompareView> {
     final refPin = c.compareRef;
     if (refPin == null) return const SizedBox();
     final refEntry = refPin.entry;
-    final ref = _Shown(refEntry.image, refEntry.width, refEntry.height);
+    final ref = _Shown(refEntry);
 
-    // 右边：看着生成中的那批并且有预览时看预览，否则看选中的那张（按住「旧图」时看处理前那张）。
+    // 右边：生成中有预览时看预览，否则看选中的那张（按住眼睛时看原图）。
     final entry = c.selected;
-    final previewShown = c.showingGeneration && c.preview != null;
+    final live = c.showingGeneration ? c.live : null;
     _Shown? current;
-    if (previewShown) {
-      current = _Shown(
-        MemoryImage(c.preview!),
-        c.params.width,
-        c.params.height,
-        blur: !_s.streamUnprocessed,
-      );
+    if (live != null && live.current.hasImage) {
+      current = _Shown(null, live: live);
     } else if (entry != null) {
-      final shown = c.showingOriginal ? entry.original ?? entry : entry;
-      current = _Shown(shown.image, shown.width, shown.height);
+      current = _Shown(c.showingOriginal ? entry.original ?? entry : entry);
     }
 
     final Widget panes;
@@ -592,7 +581,7 @@ class _Toolbar extends StatelessWidget {
       child: Row(
         children: [
           if (MediaQuery.sizeOf(context).width > 360) ...[
-            const Icon(Icons.push_pin, size: 16, color: Palette.accent),
+            Icon(Icons.push_pin, size: 16, color: Palette.accent),
             const SizedBox(width: 8),
           ],
           Expanded(
@@ -679,7 +668,7 @@ class _Thumb extends StatelessWidget {
               fit: BoxFit.cover,
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => const ColoredBox(color: Palette.raised),
+              errorBuilder: (_, _, _) => ColoredBox(color: Palette.raised),
             ),
           ),
         ),
@@ -692,7 +681,10 @@ class _Thumb extends StatelessWidget {
 
 /// 两张图参数的不同（参照 → 当前）。
 class ParamDiff {
-  const ParamDiff({required this.tags, required this.values});
+  const ParamDiff({required this.tags, required this.values, this.known = true});
+
+  /// 两张都有参数。有一张没有时只比尺寸和处理。
+  final bool known;
 
   /// 按逗号分开的提示词：哪一栏、参照有当前没有的词、当前多出来的词。
   final List<({String label, List<String> removed, List<String> added})> tags;
@@ -704,8 +696,10 @@ class ParamDiff {
 }
 
 /// 比较两张图的参数：提示词、负面、各角色按逗号分开比哪些词多了少了；其它列出不一样的项。
+/// 有一张没有参数时（[HistoryEntry.hasParams]）只比尺寸和处理。
 ParamDiff diffParams(HistoryEntry ref, HistoryEntry cur) {
   final a = ref.params, b = cur.params;
+  final known = ref.hasParams && cur.hasParams;
   final tags = <({String label, List<String> removed, List<String> added})>[];
   void words(String label, String from, String to) {
     List<String> split(String s) => [
@@ -727,13 +721,15 @@ ParamDiff diffParams(HistoryEntry ref, HistoryEntry cur) {
     }
   }
 
-  words(tr.prompt, a.prompt, b.prompt);
-  words(tr.negativeShort, a.negativePrompt, b.negativePrompt);
-  for (var i = 0; i < max(a.characters.length, b.characters.length); i++) {
-    final ca = i < a.characters.length ? a.characters[i] : null;
-    final cb = i < b.characters.length ? b.characters[i] : null;
-    words(tr.characterNumber(i + 1), ca?.prompt ?? '', cb?.prompt ?? '');
-    words(tr.characterNegative(i + 1), ca?.uc ?? '', cb?.uc ?? '');
+  if (known) {
+    words(tr.prompt, a.prompt, b.prompt);
+    words(tr.negativeShort, a.negativePrompt, b.negativePrompt);
+    for (var i = 0; i < max(a.characters.length, b.characters.length); i++) {
+      final ca = i < a.characters.length ? a.characters[i] : null;
+      final cb = i < b.characters.length ? b.characters[i] : null;
+      words(tr.characterNumber(i + 1), ca?.prompt ?? '', cb?.prompt ?? '');
+      words(tr.characterNegative(i + 1), ca?.uc ?? '', cb?.uc ?? '');
+    }
   }
 
   final values = <({String label, String from, String to})>[];
@@ -742,25 +738,29 @@ ParamDiff diffParams(HistoryEntry ref, HistoryEntry cur) {
     if (x != y) values.add((label: label, from: x, to: y));
   }
 
-  value(tr.model, a.model.label, b.model.label);
-  if (a.model.hasEffort || b.model.hasEffort) value(tr.effort, a.effort.label, b.effort.label);
+  if (known) {
+    value(tr.model, a.model.label, b.model.label);
+    if (a.model.hasEffort || b.model.hasEffort) value(tr.effort, a.effort.label, b.effort.label);
+  }
   value(tr.dimensions, '${ref.width} × ${ref.height}', '${cur.width} × ${cur.height}');
-  value(tr.seed, ref.seed, cur.seed);
-  value(tr.steps, a.steps, b.steps);
-  value(tr.guidance, a.scale, b.scale);
-  value(tr.rescale, a.cfgRescale, b.cfgRescale);
-  value(tr.sampler, a.sampler.label, b.sampler.label);
-  value(tr.noiseSchedule, a.noiseSchedule.label, b.noiseSchedule.label);
-  value(tr.qualityTags, a.quality.label, b.quality.label);
-  value(tr.negativePreset, a.ucPreset.label, b.ucPreset.label);
-  value('Variety+', a.varietyPlus, b.varietyPlus);
-  value(tr.method, ref.action.label, cur.action.label);
-  if (ref.action == GenerateAction.img2img || cur.action == GenerateAction.img2img) {
-    value(tr.strength, a.strength, b.strength);
-    value(tr.noise, a.noise, b.noise);
+  if (known) {
+    value(tr.seed, ref.seed, cur.seed);
+    value(tr.steps, a.steps, b.steps);
+    value(tr.guidance, a.scale, b.scale);
+    value(tr.rescale, a.cfgRescale, b.cfgRescale);
+    value(tr.sampler, a.sampler.label, b.sampler.label);
+    value(tr.noiseSchedule, a.noiseSchedule.label, b.noiseSchedule.label);
+    value(tr.qualityTags, a.quality.label, b.quality.label);
+    value(tr.negativePreset, a.ucPreset.label, b.ucPreset.label);
+    value('Variety+', a.varietyPlus, b.varietyPlus);
+    value(tr.method, ref.action.label, cur.action.label);
+    if (ref.action == GenerateAction.img2img || cur.action == GenerateAction.img2img) {
+      value(tr.strength, a.strength, b.strength);
+      value(tr.noise, a.noise, b.noise);
+    }
   }
   value(tr.processing, ref.tool ?? tr.none, cur.tool ?? tr.none);
-  return ParamDiff(tags: tags, values: values);
+  return ParamDiff(tags: tags, values: values, known: known);
 }
 
 String _show(Object? v) => switch (v) {
@@ -778,13 +778,11 @@ class _DiffPanel extends StatelessWidget {
   /// 右边没有图时为空。
   final ParamDiff? diff;
 
-  static const _added = Color(0xFF8BD8A6);
-
   @override
   Widget build(BuildContext context) {
     final diff = this.diff;
-    const label = TextStyle(fontSize: 12, color: Palette.faint);
-    const text = TextStyle(fontSize: 12.5, color: Palette.text);
+    final label = TextStyle(fontSize: 12, color: Palette.faint);
+    final text = TextStyle(fontSize: 12.5, color: Palette.text);
     // 固定高度：换图时差异多一行少一行，上面两格不跟着变大变小。
     return Container(
       key: const ValueKey('compare-diff'),
@@ -794,7 +792,10 @@ class _DiffPanel extends StatelessWidget {
       child: diff == null
           ? null
           : diff.same
-          ? Text(context.l10n.identicalParameters, style: label)
+          ? Text(
+              diff.known ? context.l10n.identicalParameters : context.l10n.noParametersToCompare,
+              style: label,
+            )
           : SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -809,16 +810,16 @@ class _DiffPanel extends StatelessWidget {
                           for (final w in t.removed)
                             TextSpan(
                               text: '－$w   ',
-                              style: const TextStyle(
-                                color: Palette.danger,
+                              style: TextStyle(
+                                color: Palette.dangerText,
                                 decoration: TextDecoration.lineThrough,
-                                decorationColor: Palette.danger,
+                                decorationColor: Palette.dangerText,
                               ),
                             ),
                           for (final w in t.added)
                             TextSpan(
                               text: '＋$w   ',
-                              style: const TextStyle(color: _added),
+                              style: TextStyle(color: Palette.added),
                             ),
                         ],
                       ),
@@ -835,7 +836,7 @@ class _DiffPanel extends StatelessWidget {
                               children: [
                                 TextSpan(text: '${v.label}  ', style: label),
                                 TextSpan(text: v.from),
-                                const TextSpan(text: ' → ', style: label),
+                                TextSpan(text: ' → ', style: label),
                                 TextSpan(text: v.to),
                               ],
                             ),

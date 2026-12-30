@@ -23,7 +23,7 @@ void main() {
     }
   });
 
-  test('两种体力分别低于 5% 才自动显示，始终显示仍须匹配模型和订阅', () {
+  test('两种额度分别低于 5% 才自动显示，始终显示仍须匹配模型和订阅', () {
     final c = GenerateController(
       settings: AppSettings(),
       settingsStore: MemorySettingsStore(),
@@ -64,7 +64,7 @@ void main() {
     expect(visible(0, 0, active: false), isNull);
   });
 
-  testWidgets('体力条按总量缩放，每 100% 留圆弧缺口，普通与额外体力在同一段内无缝衔接', (t) async {
+  testWidgets('额度条按总量缩放，每 100% 留圆弧缺口，普通与额外额度在同一段内无缝衔接', (t) async {
     final key = GlobalKey();
     Future<void> show(double regular, double extra) async {
       await t.pumpWidget(
@@ -140,13 +140,13 @@ void main() {
     pixel = await snapshot();
     expect(pixel(100, 0), Palette.accent);
     expect(pixel(395, 2), Palette.accent);
-    expect(find.textContaining('额外体力'), findsNothing);
+    expect(find.textContaining('额外额度'), findsNothing);
 
     await show(0, 0);
     await t.pumpAndSettle();
     pixel = await snapshot();
     expect(pixel(2, 2), Palette.background);
-    expect(find.text('Opus 免费生成剩余 0%'), findsOneWidget);
+    expect(find.text('Opus 免费额度 0%'), findsOneWidget);
     expect(find.byType(Text), findsOneWidget);
   });
 }

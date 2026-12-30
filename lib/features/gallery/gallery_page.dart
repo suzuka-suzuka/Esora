@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,7 +17,8 @@ import '../../core/image_store.dart';
 import '../../core/save_location.dart';
 import '../../l10n/language.dart';
 import '../generate/generate_controller.dart';
-import '../generate/import_flow.dart' show showMessage;
+import '../generate/import_flow.dart'
+    show clipboardFiles, focusInTextField, isCopyKey, isPasteKey, pickFromAlbum, showMessage;
 import '../generate/widgets.dart';
 import 'gallery_controller.dart';
 import 'gallery_detail.dart';
@@ -23,16 +27,19 @@ import 'gallery_viewer.dart';
 import 'justified_layout.dart';
 import 'thumbnails.dart';
 
-/// 图库页：左边范围（全部、收藏、日期、文件夹），中间按天分组的缩略图，右边选中那张的参数。
+part 'gallery_grid.dart';
+
+/// 图库页：左边范围（全部、收藏、文件夹、日期），中间按天分组的缩略图，右边选中那张的参数。
 ///
 /// 点一下选中，Ctrl+点加减、Shift+点选一段，双击或回车看大图；← → 换图，Delete 移到回收站，
-/// Ctrl+A 全选，Esc 取消多选。
+/// Ctrl+A 全选，Ctrl+C 复制选中的一张，Esc 取消多选。图片可以直接拖进来、Ctrl+V 粘贴，或者点「添加图片」选。
 class GalleryPage extends StatefulWidget {
   const GalleryPage({
     super.key,
     required this.gallery,
     required this.controller,
     required this.onOpenGenerate,
+    required this.onOpenDirector,
     this.onPickImage,
     this.active = true,
   });
@@ -40,6 +47,7 @@ class GalleryPage extends StatefulWidget {
   final GalleryController gallery;
   final GenerateController controller;
   final VoidCallback onOpenGenerate;
+  final VoidCallback onOpenDirector;
 
   /// 从参考图面板进来时点一下就选图，普通图库仍然打开大图。
   final ValueChanged<String>? onPickImage;
@@ -52,13 +60,11 @@ class GalleryPage extends StatefulWidget {
 class _GalleryPageState extends State<GalleryPage> {
   late final _search = TextEditingController(text: widget.gallery.query);
   final _focus = FocusNode(debugLabel: 'gallery');
-  final _scroll = ScrollController();
+  final _gridKey = GlobalKey<_GalleryGridState>();
 
   /// 自己判断双击（用 onDoubleTap 的话单击要等一会儿才生效）。
   String? _lastTap;
   DateTime _lastTapTime = DateTime(0);
-
-  _GridLayout? _layout;
 
   GalleryController get _g => widget.gallery;
 
@@ -66,27 +72,99 @@ class _GalleryPageState extends State<GalleryPage> {
   void initState() {
     super.initState();
     if (!_g.loaded && !_g.loading) _g.refresh();
+    HardwareKeyboard.instance.addHandler(_onClipboard);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onClipboard);
     _search.dispose();
     _focus.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
+  /// 正拖着文件停在图库上面。
+  bool _dragging = false;
+
+  /// 能不能往图库里加图：在图库页、没开着别的窗口、不是来选参考图的。
+  bool get _canAdd =>
+      mounted &&
+      widget.active &&
+      widget.onPickImage == null &&
+      (ModalRoute.of(context)?.isCurrent ?? true);
+
+  /// 焦点不在搜索框或选中的文字里时，Ctrl+V 把图片加进图库，Ctrl+C 复制选中的那一张。
+  bool _onClipboard(KeyEvent event) {
+    if (!_canAdd || focusInTextField()) return false;
+    if (isCopyKey(event)) {
+      final items = _g.selection;
+      if (items.length != 1) return false;
+      copyGalleryImage(context, widget.controller, items.single);
+      return true;
+    }
+    if (!isPasteKey(event)) return false;
+    _paste();
+    return true;
+  }
+
+  Future<void> _paste() async {
+    final files = await clipboardFiles();
+    if (!mounted) return;
+    if (files.isEmpty) return showMessage(context, tr.noClipboardImage);
+    await _addImages(files);
+  }
+
+  Future<void> _pickImages() async {
+    if (Platform.isAndroid) {
+      await pickFromAlbum<void>(context, multiple: true, use: _addImages);
+      return;
+    }
+    await _addImages(
+      await openFiles(
+        acceptedTypeGroups: [
+          XTypeGroup(label: tr.image, extensions: [...galleryExtensions]),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addImages(List<XFile> files) async {
+    if (files.isEmpty) return;
+    final (:added, :failed) = await _g.addImages(files);
+    if (!mounted) return;
+    showMessage(
+      context,
+      [
+        if (added > 0) tr.galleryImagesAdded(added),
+        if (failed > 0) tr.galleryImagesFailed(failed),
+        if (added + failed == 0) tr.galleryImagesExist,
+      ].join('\n'),
+    );
+    // 等新图排好了再滚过去。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final item = _g.focused;
+      if (mounted && item != null) _gridKey.currentState?.reveal(item);
+    });
+  }
+
   Future<void> _openViewer() async {
-    if (_g.focused == null) return;
+    final item = _g.focused;
+    if (item == null) return;
+    _g.focus(item);
+    // 看大图时翻到哪张，后面的缩略图就跟着滚到哪张，关掉时飞得回去。
+    void follow() => WidgetsBinding.instance.addPostFrameCallback((_) {
+      final item = _g.focused;
+      if (mounted && item != null) _gridKey.currentState?.reveal(item, jump: true);
+    });
+    _g.addListener(follow);
     await openGalleryViewer(
       context,
       gallery: _g,
       controller: widget.controller,
       onOpenGenerate: widget.onOpenGenerate,
+      onOpenDirector: widget.onOpenDirector,
     );
-    // 看大图时翻到了别的图，回来时滚到那张。
-    final item = _g.focused;
-    if (mounted && item != null) _reveal(item);
+    _g.removeListener(follow);
   }
 
   void _startSelection(GalleryItem item) {
@@ -170,76 +248,21 @@ class _GalleryPageState extends State<GalleryPage> {
 
   void _step(int delta) {
     final item = _g.step(delta);
-    if (item != null) _reveal(item);
+    if (item != null) _gridKey.currentState?.reveal(item);
   }
 
   /// ↑ ↓：换到上一行或下一行里横着离得最近的那张。
   void _stepRow(int dir) {
-    final layout = _layout;
+    final grid = _gridKey.currentState;
     final current = _g.focused;
-    final r = current == null ? null : layout?.rowOf[galleryPathKey(current.path)];
-    if (layout == null || current == null || r == null) {
+    if (grid == null || current == null) {
       _step(dir);
       return;
     }
-    final center = (layout.entries[r] as _ThumbRow).centerOf(current);
-    var j = r + dir;
-    while (j >= 0 && j < layout.entries.length && layout.entries[j] is! _ThumbRow) {
-      j += dir;
-    }
-    if (j < 0 || j >= layout.entries.length) return;
-    final item = (layout.entries[j] as _ThumbRow).nearest(center);
+    final item = grid.beside(current, dir);
+    if (item == null) return;
     _g.focus(item);
-    _reveal(item);
-  }
-
-  /// 那张不在视野里时滚过去（在一天的第一行时连日期一起露出来）。
-  void _reveal(GalleryItem item) {
-    final layout = _layout;
-    final r = layout?.rowOf[galleryPathKey(item.path)];
-    if (layout == null || r == null || !_scroll.hasClients) return;
-    final pos = _scroll.position;
-    final top = layout.offsets[r > 0 && layout.entries[r - 1] is _DayHeader ? r - 1 : r];
-    final bottom = layout.offsets[r] + layout.extents[r];
-    double? to;
-    if (top < pos.pixels) {
-      to = top;
-    } else if (bottom > pos.pixels + pos.viewportDimension) {
-      to = bottom - pos.viewportDimension;
-    }
-    if (to == null) return;
-    _scroll.animateTo(
-      to.clamp(pos.minScrollExtent, pos.maxScrollExtent),
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOut,
-    );
-  }
-
-  /// 按现在的宽度和行高排好。只是宽度或行高变了时，保持最上面那行还在最上面。
-  _GridLayout _layoutFor(List<GalleryDay> days, double width, double target) {
-    final old = _layout;
-    if (old != null && identical(old.days, days) && old.width == width && old.target == target) {
-      return old;
-    }
-    final layout = _GridLayout(days, width: width, target: target);
-    if (old != null && identical(old.days, days) && _scroll.hasClients) {
-      final pos = _scroll.position;
-      var from = old.entryAt(pos.pixels);
-      if (from != null) {
-        // 最上面那行露出来不到一半时，看下一行。
-        if (old.offsets[from] + old.extents[from] / 2 < pos.pixels &&
-            from + 1 < old.entries.length) {
-          from++;
-        }
-        // 那行（它最左边那张所在的行）在屏幕上的高度不变。
-        final key = old.keys[from];
-        final to = layout.indexOfKey[key] ?? layout.rowOf[key];
-        if (to != null) {
-          pos.correctPixels(max(0, layout.offsets[to] - (old.offsets[from] - pos.pixels)));
-        }
-      }
-    }
-    return _layout = layout;
+    grid.reveal(item);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -289,7 +312,7 @@ class _GalleryPageState extends State<GalleryPage> {
           final sidebar = !phone && width >= 900;
           final detail = !phone && width >= 640;
           _narrow = !detail;
-          return ColoredBox(
+          final page = ColoredBox(
             color: Palette.background,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -307,6 +330,7 @@ class _GalleryPageState extends State<GalleryPage> {
                           search: _search,
                           compact: !sidebar,
                           onCancelPick: picking ? widget.onOpenGenerate : null,
+                          onAdd: picking ? null : _pickImages,
                         ),
                       Expanded(
                         child: Focus(focusNode: _focus, onKeyEvent: _onKey, child: _grid()),
@@ -321,9 +345,24 @@ class _GalleryPageState extends State<GalleryPage> {
                       gallery: _g,
                       controller: widget.controller,
                       onOpenGenerate: widget.onOpenGenerate,
-                      onOpenViewer: _openViewer,
+                      onOpenDirector: widget.onOpenDirector,
                     ),
                   ),
+              ],
+            ),
+          );
+          return DropTarget(
+            enable: _canAdd,
+            onDragEntered: (_) => setState(() => _dragging = true),
+            onDragExited: (_) => setState(() => _dragging = false),
+            onDragDone: (details) {
+              setState(() => _dragging = false);
+              if (_canAdd) _addImages(details.files);
+            },
+            child: Stack(
+              children: [
+                Positioned.fill(child: page),
+                if (_dragging) const Positioned.fill(child: DropHint()),
               ],
             ),
           );
@@ -343,7 +382,7 @@ class _GalleryPageState extends State<GalleryPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.photo_library_outlined, size: 40, color: Palette.raised),
+              Icon(Icons.photo_library_outlined, size: 40, color: Palette.raised),
               const SizedBox(height: 12),
               Text(tr.emptyGallery, style: TextStyle(color: Palette.muted)),
               const SizedBox(height: 4),
@@ -362,350 +401,13 @@ class _GalleryPageState extends State<GalleryPage> {
         child: Text(tr.noMatches, style: TextStyle(color: Palette.muted)),
       );
     }
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final now = DateTime.now();
-    final multi = _g.hasExplicitSelection;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final layout = _layoutFor(
-          days,
-          max(40, constraints.maxWidth - 2 * _GridLayout.padding),
-          _g.thumbSize.toDouble(),
-        );
-        return Scrollbar(
-          controller: _scroll,
-          child: CustomScrollView(
-            controller: _scroll,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(800),
-            slivers: [
-              SliverVariedExtentList.builder(
-                itemCount: layout.entries.length,
-                itemExtentBuilder: (i, _) => i < layout.extents.length ? layout.extents[i] : null,
-                itemBuilder: (context, i) => switch (layout.entries[i]) {
-                  _DayHeader(:final day, :final count) => _DayTitle(
-                    title: _dayTitle(day, now),
-                    count: count,
-                  ),
-                  final _ThumbRow row => _RowView(
-                    row: row,
-                    bucket: ThumbnailCache.bucketFor(row.height * dpr),
-                    gallery: _g,
-                    multi: multi,
-                    onTap: _tap,
-                    onLongPress: _narrow && widget.onPickImage == null ? _startSelection : null,
-                  ),
-                },
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: 16)),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-String _dayTitle(DateTime day, DateTime now) {
-  final today = DateTime(now.year, now.month, now.day);
-  final diff = today.difference(day).inDays;
-  final date = day.year == now.year
-      ? tr.monthDay(day.month, day.day)
-      : tr.yearMonthDay(day.year, day.month, day.day);
-  if (diff == 0) return tr.todayDate(date);
-  if (diff == 1) return tr.yesterdayDate(date);
-  return date;
-}
-
-sealed class _Entry {}
-
-class _DayHeader extends _Entry {
-  _DayHeader(this.day, this.count);
-
-  final DateTime day;
-  final int count;
-}
-
-class _ThumbRow extends _Entry {
-  _ThumbRow(this.items, this.widths, this.height);
-
-  final List<GalleryItem> items;
-  final List<double> widths;
-  final double height;
-
-  double leftOf(int i) {
-    var x = 0.0;
-    for (var k = 0; k < i; k++) {
-      x += widths[k] + _GridLayout.gap;
-    }
-    return x;
-  }
-
-  double centerOf(GalleryItem item) {
-    final i = items.indexOf(item);
-    return i < 0 ? 0 : leftOf(i) + widths[i] / 2;
-  }
-
-  /// 横着离 [x] 最近的那张。
-  GalleryItem nearest(double x) {
-    var best = 0;
-    var bestDistance = double.infinity;
-    for (var i = 0; i < items.length; i++) {
-      final d = (leftOf(i) + widths[i] / 2 - x).abs();
-      if (d < bestDistance) {
-        best = i;
-        bestDistance = d;
-      }
-    }
-    return items[best];
-  }
-}
-
-/// 中间缩略图的排法：每天一个日期标题，下面是等高的几行（见 [justifyRows]）。
-/// 每一项多高都算好了，滚到某张图、换大小时保持位置都直接算。
-class _GridLayout {
-  _GridLayout(this.days, {required this.width, required this.target}) {
-    for (final day in days) {
-      _add(_DayHeader(day.day, day.items.length), headerExtent, 'day ${day.day}');
-      final rows = justifyRows(
-        [for (final i in day.items) i.aspect],
-        width: width,
-        height: target,
-        gap: gap,
-      );
-      for (final r in rows) {
-        final items = day.items.sublist(r.start, r.end);
-        for (final item in items) {
-          rowOf[galleryPathKey(item.path)] = entries.length;
-        }
-        _add(
-          _ThumbRow(items, r.widths, r.height),
-          r.height + gap,
-          galleryPathKey(items.first.path),
-        );
-      }
-    }
-  }
-
-  static const padding = 16.0;
-  static const gap = 8.0;
-  static const headerExtent = 46.0;
-
-  final List<GalleryDay> days;
-  final double width;
-  final double target;
-
-  final entries = <_Entry>[];
-  final extents = <double>[];
-  final offsets = <double>[];
-
-  /// 每项的标识（日期标题按日期，一行按它第一张图），换排法后靠它找回同一项。
-  final keys = <String>[];
-  final indexOfKey = <String, int>{};
-
-  /// 每张图在第几项。
-  final rowOf = <String, int>{};
-
-  double _end = 0;
-
-  void _add(_Entry entry, double extent, String key) {
-    indexOfKey[key] = entries.length;
-    entries.add(entry);
-    extents.add(extent);
-    offsets.add(_end);
-    keys.add(key);
-    _end += extent;
-  }
-
-  /// 滚动位置 [pixels] 落在第几项。
-  int? entryAt(double pixels) {
-    if (entries.isEmpty) return null;
-    var lo = 0;
-    var hi = entries.length - 1;
-    while (lo < hi) {
-      final mid = (lo + hi + 1) >> 1;
-      if (offsets[mid] <= pixels) {
-        lo = mid;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    return lo;
-  }
-}
-
-class _DayTitle extends StatelessWidget {
-  const _DayTitle({required this.title, required this.count});
-
-  final String title;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(_GridLayout.padding, 0, _GridLayout.padding, 10),
-      child: Align(
-        alignment: Alignment.bottomLeft,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            const SizedBox(width: 10),
-            HintText(context.l10n.imageCount(count), color: Palette.faint),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RowView extends StatelessWidget {
-  const _RowView({
-    required this.row,
-    required this.bucket,
-    required this.gallery,
-    required this.multi,
-    required this.onTap,
-    this.onLongPress,
-  });
-
-  final void Function(GalleryItem item)? onLongPress;
-  final _ThumbRow row;
-  final int bucket;
-  final GalleryController gallery;
-  final bool multi;
-  final void Function(GalleryItem item) onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final children = <Widget>[];
-    var x = 0.0;
-    for (var i = 0; i < row.items.length; i++) {
-      final item = row.items[i];
-      children.add(
-        Positioned(
-          left: x,
-          top: 0,
-          width: row.widths[i],
-          height: row.height,
-          child: _Thumb(
-            key: ValueKey(item.path),
-            item: item,
-            bucket: bucket,
-            selected: (multi || onLongPress == null) && gallery.isSelected(item),
-            multi: multi,
-            favorite: gallery.isFavorite(item),
-            onTap: () => onTap(item),
-            onLongPress: onLongPress == null ? null : () => onLongPress!(item),
-          ),
-        ),
-      );
-      x += row.widths[i] + _GridLayout.gap;
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        _GridLayout.padding,
-        0,
-        _GridLayout.padding,
-        _GridLayout.gap,
-      ),
-      child: Stack(children: children),
-    );
-  }
-}
-
-class _Thumb extends StatelessWidget {
-  const _Thumb({
-    super.key,
-    required this.item,
-    required this.bucket,
-    required this.selected,
-    required this.multi,
-    required this.favorite,
-    required this.onTap,
-    this.onLongPress,
-  });
-
-  final VoidCallback? onLongPress;
-  final GalleryItem item;
-  final int bucket;
-  final bool selected;
-  final bool multi;
-  final bool favorite;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    // 没有参数的（别处来的图）不标，满屏都是反而吵；详情里有写。
-    final marked = item.kind != GalleryKind.generate && item.kind != GalleryKind.none;
-    final radius = BorderRadius.circular(6);
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: item.name,
-      child: GestureDetector(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: ClipRRect(
-            borderRadius: radius,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ThumbImage(path: item.path, modified: item.modified, bucket: bucket),
-                if (multi && selected)
-                  const Positioned(
-                    left: 5,
-                    top: 5,
-                    child: Icon(Icons.check_circle, size: 18, color: Palette.accent),
-                  ),
-                if (favorite)
-                  const Positioned(
-                    right: 5,
-                    top: 5,
-                    child: Icon(Icons.star, size: 16, color: Palette.accent),
-                  ),
-                if (marked)
-                  Positioned(
-                    left: 5,
-                    bottom: 5,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: Palette.background.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        item.kindLabel,
-                        style: const TextStyle(fontSize: 11, color: Palette.muted),
-                      ),
-                    ),
-                  ),
-                // 选中：外圈强调色，里面再描一圈深色，白底的图上也看得清。
-                if (selected)
-                  IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: radius,
-                        border: Border.all(color: Palette.accent, width: 3),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(3),
-                            border: Border.all(color: Palette.background, width: 1.5),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return _GalleryGrid(
+      key: _gridKey,
+      gallery: _g,
+      controller: widget.controller,
+      picking: widget.onPickImage != null,
+      onTap: _tap,
+      onLongPress: _narrow && widget.onPickImage == null ? _startSelection : null,
     );
   }
 }
@@ -717,10 +419,14 @@ class _Toolbar extends StatelessWidget {
     required this.search,
     required this.compact,
     this.onCancelPick,
+    this.onAdd,
   });
 
   final bool compact;
   final VoidCallback? onCancelPick;
+
+  /// 「添加图片」；来选参考图时没有。
+  final VoidCallback? onAdd;
 
   final GalleryController gallery;
   final TextEditingController search;
@@ -733,7 +439,6 @@ class _Toolbar extends StatelessWidget {
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: Palette.panel,
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.85,
         child: ListenableBuilder(
@@ -821,13 +526,7 @@ class _Toolbar extends StatelessWidget {
     ),
   ];
 
-  Widget _sizeSlider() => Slider(
-    value: gallery.thumbSize.toDouble(),
-    min: 96,
-    max: 320,
-    onChanged: (v) => gallery.setThumbSize(v.round(), save: false),
-    onChangeEnd: (v) => gallery.setThumbSize(v.round()),
-  );
+  Widget _sizeSlider() => _SizeSlider(gallery: gallery);
 
   @override
   Widget build(BuildContext context) {
@@ -836,7 +535,7 @@ class _Toolbar extends StatelessWidget {
       padding: compact ? const EdgeInsets.all(6) : const EdgeInsets.fromLTRB(16, 10, 12, 10),
       decoration: BoxDecoration(
         color: touchOnly ? Palette.panel : null,
-        border: const Border(bottom: BorderSide(color: Palette.border)),
+        border: Border(bottom: BorderSide(color: Palette.border)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -871,11 +570,18 @@ class _Toolbar extends StatelessWidget {
           final sizeSlider = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.photo_size_select_large, size: 16, color: Palette.faint),
+              Icon(Icons.photo_size_select_large, size: 16, color: Palette.faint),
               SizedBox(width: 110, child: _sizeSlider()),
             ],
           );
           final actions = [
+            if (onAdd != null)
+              FlatIconButton(
+                icon: Icons.add_photo_alternate_outlined,
+                size: compact ? 44 : 32,
+                tooltip: context.l10n.addImages,
+                onPressed: onAdd,
+              ),
             FlatIconButton(
               icon: g.newestFirst ? Icons.arrow_downward : Icons.arrow_upward,
               size: compact ? 44 : 32,
@@ -909,7 +615,7 @@ class _Toolbar extends StatelessWidget {
                 )
               : AppMenuButton.maybe(context, size: compact ? 44 : 32);
           if (compact) {
-            final active = g.scope.kind != ScopeKind.all || g.model != null || g.kind != null;
+            final active = g.scope != const GalleryScope.all() || g.model != null || g.kind != null;
             return Row(
               children: [
                 ?menu,
@@ -963,7 +669,45 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-/// 左边栏：全部、收藏、按月份和日期、按文件夹。
+class _SizeSlider extends StatefulWidget {
+  const _SizeSlider({required this.gallery});
+
+  final GalleryController gallery;
+
+  @override
+  State<_SizeSlider> createState() => _SizeSliderState();
+}
+
+class _SizeSliderState extends State<_SizeSlider> {
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.gallery;
+    return Listener(
+      onPointerDown: (_) => _dragging = false,
+      onPointerMove: (_) => _dragging = true,
+      child: ValueListenableBuilder(
+        valueListenable: g.thumbnailSize,
+        builder: (_, value, _) => Slider(
+          value: value.size.toDouble(),
+          min: 96,
+          max: 320,
+          onChanged: (v) {
+            // 点击轨道时直接滑到新位置，不先放大再重排。
+            if (_dragging) g.setThumbSize(v.round(), save: false);
+          },
+          onChangeEnd: (v) {
+            _dragging = false;
+            g.setThumbSize(v.round());
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// 左边栏：全部、收藏、文件夹，再按月份和日期。
 class _Sidebar extends StatelessWidget {
   const _Sidebar({required this.gallery, this.header = const []});
 
@@ -983,14 +727,14 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = gallery;
     final scope = g.scope;
-    final openMonth = scope.date == null ? null : DateTime(scope.date!.year, scope.date!.month);
+    final months = g.months;
     String folderName(String path) {
       final parts = path.split(RegExp(r'[\\/]')).where((p) => p.isNotEmpty);
       return parts.isEmpty ? path : parts.last;
     }
 
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(right: BorderSide(color: Palette.border)),
       ),
@@ -1003,7 +747,7 @@ class _Sidebar extends StatelessWidget {
             label: context.l10n.all,
             count: g.total,
             selected: scope.kind == ScopeKind.all,
-            onTap: () => g.scope = const GalleryScope.all(),
+            onTap: () => g.choosePlace(const GalleryScope.all()),
           ),
           _SideItem(
             icon: Icons.star_outline,
@@ -1011,7 +755,7 @@ class _Sidebar extends StatelessWidget {
             count: g.favoriteCount,
             tooltip: g.favoritesPath,
             selected: scope.kind == ScopeKind.favorites,
-            onTap: () => g.scope = const GalleryScope.favorites(),
+            onTap: () => g.choosePlace(const GalleryScope.favorites()),
             trailing: canOpenFolders
                 ? FlatIconButton(
                     icon: Icons.folder_open_outlined,
@@ -1022,39 +766,21 @@ class _Sidebar extends StatelessWidget {
                   )
                 : null,
           ),
-          _SideLabel(context.l10n.date),
-          for (final m in g.months) ...[
-            _SideItem(
-              label: context.l10n.yearMonth(m.month.year, m.month.month),
-              count: m.count,
-              selected: scope.kind == ScopeKind.month && scope.date == m.month,
-              onTap: () => g.scope = GalleryScope.month(m.month),
-            ),
-            if (openMonth == m.month)
-              for (final d in g.daysOf(m.month))
-                _SideItem(
-                  label: context.l10n.monthDay(d.day.month, d.day.day),
-                  count: d.count,
-                  indent: true,
-                  selected: scope.kind == ScopeKind.day && scope.date == d.day,
-                  onTap: () => g.scope = GalleryScope.day(d.day),
-                ),
-          ],
           _SideLabel(context.l10n.folder),
           _SideItem(
             icon: Icons.folder_outlined,
             label: context.l10n.saveFolder,
             tooltip: g.imageStore.root.path,
-            selected: scope == GalleryScope.folder(g.imageStore.root.path),
-            onTap: () => g.scope = GalleryScope.folder(g.imageStore.root.path),
+            selected: scope.samePlace(GalleryScope.folder(g.imageStore.root.path)),
+            onTap: () => g.choosePlace(GalleryScope.folder(g.imageStore.root.path)),
           ),
           for (final f in g.settings.galleryFolders)
             _SideItem(
               icon: Icons.folder_outlined,
               label: folderName(f),
               tooltip: f,
-              selected: scope == GalleryScope.folder(f),
-              onTap: () => g.scope = GalleryScope.folder(f),
+              selected: scope.samePlace(GalleryScope.folder(f)),
+              onTap: () => g.choosePlace(GalleryScope.folder(f)),
               trailing: FlatIconButton(
                 icon: Icons.close,
                 tooltip: context.l10n.removeFolderHint,
@@ -1068,10 +794,28 @@ class _Sidebar extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: () => _addFolder(context),
-                icon: const Icon(Icons.add, size: 18, color: Palette.muted),
+                icon: Icon(Icons.add, size: 18, color: Palette.muted),
                 label: Text(context.l10n.addFolder, style: TextStyle(color: Palette.muted)),
               ),
             ),
+          if (months.isNotEmpty) _SideLabel(context.l10n.date),
+          for (final m in months) ...[
+            _SideItem(
+              label: context.l10n.yearMonth(m.month.year, m.month.month),
+              count: m.count,
+              selected: scope.day == null && scope.month == m.month,
+              onTap: () => g.chooseMonth(m.month),
+            ),
+            if (scope.month == m.month)
+              for (final d in g.daysOf(m.month))
+                _SideItem(
+                  label: context.l10n.monthDay(d.day.month, d.day.day),
+                  count: d.count,
+                  indent: true,
+                  selected: scope.day == d.day,
+                  onTap: () => g.chooseDay(d.day),
+                ),
+          ],
         ],
       ),
     );
@@ -1086,7 +830,7 @@ class _SideLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
-    child: Text(text, style: const TextStyle(fontSize: 12, color: Palette.faint)),
+    child: Text(text, style: TextStyle(fontSize: 12, color: Palette.faint)),
   );
 }
 
@@ -1142,7 +886,7 @@ class _SideItem extends StatelessWidget {
                 ),
               ),
               if (count != null)
-                Text('$count', style: const TextStyle(fontSize: 12, color: Palette.faint)),
+                Text('$count', style: TextStyle(fontSize: 12, color: Palette.faint)),
               ?trailing,
             ],
           ),

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -17,8 +16,6 @@ import '../../core/touch.dart';
 import '../../core/vibe_cache.dart';
 import '../../core/vibe_store.dart';
 
-import 'package:file_selector/file_selector.dart';
-
 import '../../l10n/language.dart';
 import '../settings/settings_page.dart';
 import 'ai_settings.dart';
@@ -26,6 +23,7 @@ import 'base_image_section.dart';
 import 'character_section.dart';
 import 'director_page.dart';
 import 'generate_controller.dart';
+import 'generation_shortcuts.dart';
 import 'history_panel.dart';
 import 'image_area.dart';
 import 'import_flow.dart';
@@ -130,7 +128,7 @@ class _GeneratePageState extends State<GeneratePage> {
 
   bool get _isCurrent => mounted && widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
 
-  /// 焦点不在输入框里时，Ctrl+V 粘贴图片。
+  /// 焦点不在输入框里时，Ctrl+V 粘贴图片，Ctrl+C 复制当前的图。
   bool _onKey(KeyEvent event) {
     // 官网 Ctrl+S 下载当前的图；我们是另存为。
     if (event is KeyDownEvent &&
@@ -141,9 +139,16 @@ class _GeneratePageState extends State<GeneratePage> {
       saveEntryAs(context, _controller.selected!, _controller);
       return true;
     }
-    if (!isPasteKey(event) || !_isCurrent || focusInTextField() || _controller.busy) {
-      return false;
+    if (!_isCurrent || focusInTextField()) return false;
+    // Ctrl+C 复制正在看的这张。看钉图板、生成中的预览和角色位置时，屏幕上不是它。
+    if (isCopyKey(event)) {
+      final c = _controller;
+      final entry = c.selected;
+      if (entry == null || c.viewingPins || c.showingGeneration || c.editingPositions) return false;
+      copyImage(context, c, entry.readBytes);
+      return true;
     }
+    if (!isPasteKey(event) || _controller.busy) return false;
     pasteFromClipboard(context, _controller);
     return true;
   }
@@ -322,8 +327,10 @@ class _GeneratePageState extends State<GeneratePage> {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.enter, control: true): _generate},
+    return GenerationShortcuts(
+      active: widget.active,
+      controller: _controller,
+      onSubmit: _generate,
       child: ListenableBuilder(
         listenable: _controller,
         builder: (context, _) {
@@ -341,7 +348,7 @@ class _GeneratePageState extends State<GeneratePage> {
                       builder: (context, constraints) => _body(constraints.maxWidth),
                     ),
                   ),
-                  if (_dragging) const Positioned.fill(child: _DropHint()),
+                  if (_dragging) const Positioned.fill(child: DropHint()),
                 ],
               ),
             ),
@@ -474,17 +481,17 @@ class AnlasPill extends StatelessWidget {
     } else if (controller.keyRejected) {
       amount = Text(
         context.l10n.invalidKey,
-        style: const TextStyle(fontSize: 13, color: Palette.danger),
+        style: TextStyle(fontSize: 13, color: Palette.dangerText),
       );
     } else if (account == null) {
-      amount = const Text('—', style: TextStyle(fontSize: 15, color: Palette.muted));
+      amount = Text('—', style: TextStyle(fontSize: 15, color: Palette.muted));
     } else {
       amount = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             account.tierName,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.muted),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.muted),
           ),
           const SizedBox(width: 8),
           AnlasAmount('${account.anlas}', color: Palette.text, size: 16),
@@ -496,7 +503,7 @@ class AnlasPill extends StatelessWidget {
       color: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: Palette.border, width: 0.8),
+        side: BorderSide(color: Palette.border, width: 0.8),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -614,18 +621,23 @@ class ModelPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     PopupMenuItem<ImageModel> item(ImageModel m) {
       final selected = m == value;
-      final color = selected ? Palette.accent : Palette.text;
       return PopupMenuItem(
         value: m,
         height: 0,
         padding: EdgeInsets.zero,
-        child: Container(
-          width: double.infinity,
-          color: selected ? Palette.background : null,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Text(
-            m.fullName,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color),
+        child: Builder(
+          builder: (_) => Container(
+            width: double.infinity,
+            color: selected ? Palette.background : null,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(
+              m.fullName,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: selected ? Palette.accent : Palette.text,
+              ),
+            ),
           ),
         ),
       );
@@ -642,7 +654,9 @@ class ModelPicker extends StatelessWidget {
       menuPadding: const EdgeInsets.symmetric(vertical: 8),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(4),
-        side: const BorderSide(color: Color(0x993B406D)),
+        side: BorderSide(
+          color: Palette.current.standard ? const Color(0x993B406D) : Palette.border,
+        ),
       ),
       itemBuilder: (_) => [
         _MenuGroup(context.l10n.newBadge),
@@ -690,7 +704,7 @@ class _MenuGroupState extends State<_MenuGroup> {
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Text(
         widget.title,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Palette.faint),
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Palette.faint),
       ),
     );
   }
@@ -776,10 +790,10 @@ class GenerateButton extends StatelessWidget {
                   child: Text(
                     label,
                     maxLines: 1,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
-                      color: Palette.background,
+                      color: Palette.onGold,
                     ),
                   ),
                 ),
@@ -810,7 +824,7 @@ class GenerateButton extends StatelessWidget {
                             if (batches > 1)
                               Text(
                                 ' ×$batches',
-                                style: const TextStyle(fontSize: 12, color: Palette.muted),
+                                style: TextStyle(fontSize: 12, color: Palette.muted),
                               ),
                           ],
                         ),
@@ -831,71 +845,11 @@ class GenerateButton extends StatelessWidget {
   }
 }
 
-/// 拖文件进窗口时盖在上面的提示。
-class _DropHint extends StatelessWidget {
-  const _DropHint();
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: ColoredBox(
-        color: Palette.background.withValues(alpha: 0.85),
-        child: Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 28),
-            decoration: BoxDecoration(
-              color: Palette.panel,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Palette.accent, width: 1.5),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.file_download_outlined, size: 36, color: Palette.accent),
-                SizedBox(height: 10),
-                Text(
-                  context.l10n.dropToImport,
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 布局元素「导入图片」：导入一张图或它的参数（官网布局 B、D、E 里有）。
 class ImportImageCard extends StatelessWidget {
   const ImportImageCard({super.key, required this.controller});
 
   final GenerateController controller;
-
-  static Future<void> pick(
-    BuildContext context,
-    GenerateController controller, {
-    String? path,
-    VoidCallback? onBaseReady,
-  }) async {
-    final file = path == null ? await pickImage(context) : XFile(path);
-    if (file == null) return;
-    final Uint8List bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } on FileSystemException catch (e) {
-      if (context.mounted) showMessage(context, tr.cannotLoadImage(e.message));
-      return;
-    }
-    if (!context.mounted) return;
-    await showImageImportDialog(
-      context,
-      controller,
-      bytes,
-      filename: file.name,
-      onBaseReady: onBaseReady,
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -923,7 +877,7 @@ class ImportImageCard extends StatelessWidget {
           SquareButton(
             icon: Icons.add,
             tooltip: context.l10n.chooseImage,
-            onPressed: () => pick(context, controller),
+            onPressed: () => pickImport(context, controller),
           ),
         ],
       ),

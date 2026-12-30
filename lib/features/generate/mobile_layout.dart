@@ -14,6 +14,7 @@ import 'generate_controller.dart';
 import 'generate_page.dart';
 import 'history_panel.dart';
 import 'image_area.dart';
+import 'import_flow.dart';
 import 'inpaint_editor.dart';
 import 'touch_preview.dart';
 import 'prompt_box.dart';
@@ -218,7 +219,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
         final sideControls =
             !_sheetOpen &&
             !_c.editingPositions &&
-            _c.selected != null &&
+            (_c.selected != null || _c.showingGeneration) &&
             box.maxWidth >= 600 &&
             height < 380;
         final bottomPrompt = !_sheetOpen && !_c.editingPositions && !sideControls;
@@ -235,7 +236,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
                   landscapePrompt: sideControls ? _collapsedSheetBar() : null,
                   onBaseReady: _showBase,
                   onOpenSettings: widget.onOpenSettings,
-                  empty: _sheetOpen && _c.baseImage == null ? const SizedBox.shrink() : _empty(),
+                  empty: _empty(),
                 ),
               ),
             if (_sheetOpen) ...[
@@ -266,15 +267,15 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
     if (_sheetOpen) _closeSheet();
   }
 
-  Widget _imageActions({bool includeGallery = false}) {
+  Widget _imageActions() {
     final c = _c;
-    final gallery = includeGallery ? AppMenu.of(context)?.pickFromGallery : null;
+    final gallery = AppMenu.of(context)?.pickFromGallery;
     return Wrap(
       alignment: WrapAlignment.center,
       spacing: 8,
       children: [
         TextButton.icon(
-          onPressed: c.busy ? null : () => ImportImageCard.pick(context, c, onBaseReady: _showBase),
+          onPressed: c.busy ? null : () => pickImport(context, c, onBaseReady: _showBase),
           icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
           label: Text(Platform.isAndroid ? tr.phonePhotos : tr.importImage),
         ),
@@ -293,7 +294,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
                 ? null
                 : () => gallery((path) {
                     if (mounted) {
-                      ImportImageCard.pick(context, c, path: path, onBaseReady: _showBase);
+                      pickImport(context, c, path: path, onBaseReady: _showBase);
                     }
                   }),
             icon: const Icon(Icons.photo_library_outlined, size: 18),
@@ -303,73 +304,39 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
     );
   }
 
-  Widget _empty() {
+  Widget? _empty() {
     final c = _c;
     final base = c.baseImage;
-    if (base != null) {
-      return Column(
-        children: [
-          Expanded(
-            child: TouchPreview(
-              key: ObjectKey(base),
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: base.width / base.height,
-                  child: MaskedThumbnail(image: base, prefs: c.settings.maskPrefs),
-                ),
+    if (base == null) return null;
+    return Column(
+      children: [
+        Expanded(
+          child: TouchPreview(
+            key: ObjectKey(base),
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: base.width / base.height,
+                child: MaskedThumbnail(image: base, prefs: c.settings.maskPrefs),
               ),
             ),
           ),
-          Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              TextButton.icon(
-                icon: const Icon(Icons.photo_outlined, size: 18),
-                label: Text(tr.baseSettings),
-                onPressed: () => _openSheet(1),
-              ),
-              TextButton.icon(
-                icon: const Icon(Icons.brush_outlined, size: 18),
-                label: Text(base.hasMask ? tr.editMask : tr.inpaint),
-                onPressed: c.busy ? null : () => openInpaintEditor(context, c),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-    final connected = c.settings.isConnectionSet;
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        ),
+        Wrap(
+          alignment: WrapAlignment.center,
           children: [
-            const Icon(Icons.auto_awesome_outlined, size: 36, color: Palette.faint),
-            const SizedBox(height: 16),
-            if (!connected)
-              OutlinedButton.icon(
-                onPressed: widget.onOpenSettings,
-                icon: const Icon(Icons.link, size: 18),
-                label: Text(tr.connectService),
-              )
-            else if (c.history.isNotEmpty)
-              OutlinedButton.icon(
-                onPressed: () => c.select(c.history.first),
-                icon: const Icon(Icons.history, size: 18),
-                label: Text(tr.recentImages),
-              )
-            else
-              OutlinedButton.icon(
-                onPressed: _openSheet,
-                icon: const Icon(Icons.edit_note, size: 20),
-                label: Text(tr.enterPrompt),
-              ),
-            const SizedBox(height: 8),
-            _imageActions(),
+            TextButton.icon(
+              icon: const Icon(Icons.photo_outlined, size: 18),
+              label: Text(tr.baseSettings),
+              onPressed: () => _openSheet(1),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.brush_outlined, size: 18),
+              label: Text(base.hasMask ? tr.editMask : tr.inpaint),
+              onPressed: c.busy ? null : () => openInpaintEditor(context, c),
+            ),
           ],
         ),
-      ),
+      ],
     );
   }
 
@@ -385,7 +352,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
           TextButton(onPressed: () => Navigator.pop(context), child: Text(tr.cancel)),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(tr.reset, style: TextStyle(color: Palette.danger)),
+            child: Text(tr.reset, style: TextStyle(color: Palette.dangerText)),
           ),
         ],
       ),
@@ -434,7 +401,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(bottom: BorderSide(color: Palette.border, width: 0.8)),
       ),
@@ -477,7 +444,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
       child: Container(
         height: 48,
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: Palette.panel,
           borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
           border: Border(top: BorderSide(color: Palette.border, width: 0.8)),
@@ -508,7 +475,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
                   ),
                 ),
                 const SizedBox(width: 6),
-                const Icon(Icons.keyboard_arrow_up, size: 18, color: Palette.muted),
+                Icon(Icons.keyboard_arrow_up, size: 18, color: Palette.muted),
               ],
             ),
           ],
@@ -550,7 +517,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
 
     return Material(
       color: Palette.panel,
-      shape: const RoundedRectangleBorder(
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
         side: BorderSide(color: Palette.border, width: 0.8),
       ),
@@ -580,7 +547,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
                     width: 36,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Palette.border,
+                      color: Palette.current.standard ? Palette.border : Palette.current.select,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -589,7 +556,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
             ),
           if (maxHeight >= 80)
             Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: Palette.border, width: 0.8)),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -637,11 +604,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
           key: const PageStorageKey('mobile-references'),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
           children: [
-            BaseImageCard(
-              controller: c,
-              onBaseReady: _showBase,
-              mobileActions: _imageActions(includeGallery: true),
-            ),
+            BaseImageCard(controller: c, onBaseReady: _showBase, mobileActions: _imageActions()),
             if (p.model.hasVibes || c.vibes.isNotEmpty) ...[
               const SizedBox(height: 8),
               VibeCard(controller: c),
@@ -672,7 +635,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
           Container(
             height: 52,
             padding: const EdgeInsets.only(left: 16, right: 6),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: Palette.panel,
               border: Border(bottom: BorderSide(color: Palette.border, width: 0.8)),
             ),
@@ -775,7 +738,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
     return Container(
       height: 62,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(top: BorderSide(color: Palette.border, width: 0.8)),
       ),
@@ -866,10 +829,10 @@ class _BottomNavButton extends StatelessWidget {
                       ),
                       child: Text(
                         badge! > 99 ? '99+' : '$badge',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w700,
-                          color: Palette.background,
+                          color: Palette.onGold,
                         ),
                       ),
                     ),

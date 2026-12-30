@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/palette.dart';
 import '../../app/phone_layout.dart';
 import '../../core/image_store.dart';
-import '../../core/local_image.dart';
+import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import '../generate/generate_controller.dart';
 import '../generate/import_flow.dart';
@@ -14,15 +14,14 @@ import '../generate/widgets.dart';
 import 'gallery_controller.dart';
 import 'gallery_index.dart';
 
-/// 图库右边的详情：选中一张时是大图、参数和按钮；多选时是几张一起的操作。
+/// 图库右边的详情：选中一张时是参数和用途；多选时是几张一起的操作。
 class GalleryDetail extends StatelessWidget {
   const GalleryDetail({
     super.key,
     required this.gallery,
     required this.controller,
     required this.onOpenGenerate,
-    this.onOpenViewer,
-    this.showPreview = true,
+    required this.onOpenDirector,
   });
 
   final GalleryController gallery;
@@ -30,34 +29,26 @@ class GalleryDetail extends StatelessWidget {
 
   /// 用作基础图、复用参数这些做完后回生成页。
   final VoidCallback onOpenGenerate;
-
-  /// 点预览图看大图。
-  final VoidCallback? onOpenViewer;
-
-  /// 看大图时详情里不再放预览图。
-  final bool showPreview;
+  final VoidCallback onOpenDirector;
 
   @override
   Widget build(BuildContext context) {
     final selection = gallery.selection;
     final Widget child;
-    if (selection.length > 1) {
+    if (gallery.hasExplicitSelection && selection.isNotEmpty) {
       child = _MultiSelection(gallery: gallery, controller: controller, items: selection);
     } else if (selection.isEmpty) {
-      child = const Center(child: Icon(Icons.photo_outlined, size: 40, color: Palette.raised));
+      child = Center(child: Icon(Icons.photo_outlined, size: 40, color: Palette.raised));
     } else {
-      child = _ItemDetail(
-        key: ValueKey(selection.single.path),
-        gallery: gallery,
+      child = GalleryItemDetail(
         controller: controller,
         item: selection.single,
         onOpenGenerate: onOpenGenerate,
-        onOpenViewer: onOpenViewer,
-        showPreview: showPreview,
+        onOpenDirector: onOpenDirector,
       );
     }
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: Palette.panel,
         border: Border(left: BorderSide(color: Palette.border)),
       ),
@@ -66,230 +57,311 @@ class GalleryDetail extends StatelessWidget {
   }
 }
 
-class _ItemDetail extends StatelessWidget {
-  const _ItemDetail({
+/// 图库里一张图的几种用途：做完就回生成页（导演工具是打开那一页）。
+enum GalleryUse {
+  base(Icons.photo_outlined),
+  vibe(Icons.blur_on),
+  precise(Icons.person_search_outlined),
+  director(Icons.auto_fix_high);
+
+  const GalleryUse(this.icon);
+
+  final IconData icon;
+
+  String get label => switch (this) {
+    base => tr.useAsBase,
+    vibe => tr.vibeTransfer,
+    precise => tr.preciseReference,
+    director => tr.directorTools,
+  };
+}
+
+Future<Uint8List?> _read(BuildContext context, GalleryItem item) async {
+  try {
+    return await File(item.path).readAsBytes();
+  } on FileSystemException catch (e) {
+    if (context.mounted) showMessage(context, tr.readImageFailed(e.message));
+    return null;
+  }
+}
+
+VoidCallback? _onBaseReady(BuildContext context, GenerateController controller) {
+  final window = MediaQuery.sizeOf(context);
+  return usePhoneWorkspace(window, window.width) ? controller.previewBaseImage : null;
+}
+
+Future<void> useGalleryImage(
+  BuildContext context,
+  GenerateController controller,
+  GalleryItem item,
+  GalleryUse use, {
+  required VoidCallback onOpenGenerate,
+  required VoidCallback onOpenDirector,
+}) async {
+  final showBase = _onBaseReady(context, controller);
+  final bytes = await _read(context, item);
+  if (bytes == null) return;
+  final saved = await switch (use) {
+    GalleryUse.base => controller.setBaseImage(bytes),
+    GalleryUse.vibe => controller.addVibeImage(bytes),
+    GalleryUse.precise => controller.addPreciseImage(bytes, filename: item.name),
+    GalleryUse.director => controller.sendFileToDirector(bytes, path: item.path),
+  };
+  if (!saved || !context.mounted) return;
+  if (use == GalleryUse.base) showBase?.call();
+  use == GalleryUse.director ? onOpenDirector() : onOpenGenerate();
+}
+
+Future<void> copyGalleryImage(
+  BuildContext context,
+  GenerateController controller,
+  GalleryItem item,
+) => copyImage(context, controller, () => File(item.path).readAsBytes());
+
+Future<void> saveGalleryImage(
+  BuildContext context,
+  GenerateController controller,
+  GalleryItem item,
+) {
+  final file = File(item.path);
+  final name = item.name;
+  final dot = name.lastIndexOf('.');
+  return saveImageCopy(
+    context,
+    file.readAsBytes,
+    source: file,
+    name: controller.settings.privateExport
+        ? null
+        : dot > 0
+        ? name.substring(0, dot)
+        : name,
+  );
+}
+
+/// 一张图的参数和用途。大图和图库共用，操作留在底部。
+class GalleryItemDetail extends StatefulWidget {
+  const GalleryItemDetail({
     super.key,
-    required this.gallery,
     required this.controller,
     required this.item,
     required this.onOpenGenerate,
-    required this.onOpenViewer,
-    required this.showPreview,
+    required this.onOpenDirector,
+    this.onClose,
+    this.scrollController,
   });
 
-  final GalleryController gallery;
   final GenerateController controller;
   final GalleryItem item;
   final VoidCallback onOpenGenerate;
-  final VoidCallback? onOpenViewer;
-  final bool showPreview;
+  final VoidCallback onOpenDirector;
+  final VoidCallback? onClose;
+  final ScrollController? scrollController;
 
-  Future<Uint8List?> _read(BuildContext context) async {
-    try {
-      return await File(item.path).readAsBytes();
-    } on FileSystemException catch (e) {
-      if (context.mounted) showMessage(context, tr.readImageFailed(e.message));
-      return null;
-    }
-  }
+  @override
+  State<GalleryItemDetail> createState() => _GalleryItemDetailState();
+}
 
-  VoidCallback? _onBaseReady(BuildContext context) {
-    final window = MediaQuery.sizeOf(context);
-    return usePhoneWorkspace(window, window.width) ? controller.previewBaseImage : null;
-  }
+class _GalleryItemDetailState extends State<GalleryItemDetail> {
+  final _localScroll = ScrollController();
+  ScrollController get _scroll => widget.scrollController ?? _localScroll;
 
-  Future<void> _reuse(BuildContext context) async {
-    final bytes = await _read(context);
-    if (bytes == null || !context.mounted) return;
-    if (await showImageImportDialog(
-      context,
-      controller,
-      bytes,
-      filename: item.name,
-      onBaseReady: _onBaseReady(context),
-    )) {
-      onOpenGenerate();
-    }
-  }
-
-  Future<void> _use(BuildContext context, Future<bool> Function(Uint8List bytes) action) async {
-    final bytes = await _read(context);
-    if (bytes == null) return;
-    if (await action(bytes)) onOpenGenerate();
+  @override
+  void didUpdateWidget(GalleryItemDetail old) {
+    super.didUpdateWidget(old);
+    if (old.item.path != widget.item.path && _scroll.hasClients) _scroll.jumpTo(0);
   }
 
   @override
+  void dispose() {
+    _localScroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _reuse(BuildContext context) async {
+    final bytes = await _read(context, widget.item);
+    if (bytes == null || !context.mounted) return;
+    if (await showImageImportDialog(
+      context,
+      widget.controller,
+      bytes,
+      filename: widget.item.name,
+      onBaseReady: _onBaseReady(context, widget.controller),
+    )) {
+      widget.onOpenGenerate();
+    }
+  }
+
+  Widget _use(BuildContext context, GalleryUse use) => Expanded(
+    child: OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+      onPressed: () => useGalleryImage(
+        context,
+        widget.controller,
+        widget.item,
+        use,
+        onOpenGenerate: widget.onOpenGenerate,
+        onOpenDirector: widget.onOpenDirector,
+      ),
+      icon: Icon(use.icon, size: 16),
+      label: FittedBox(fit: BoxFit.scaleDown, child: Text(use.label, maxLines: 1)),
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
-    final favorite = gallery.isFavorite(item);
-    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final GalleryItemDetail(:controller, :item, :onClose) = widget;
+    final viewer = onClose != null;
+    // 手机上看大图：顶栏写不下整个文件名，用途在底栏的「用图」里。
+    final below = viewer && MediaQuery.sizeOf(context).width < 640;
     final settings = [
       if (item.steps case final steps?) context.l10n.stepCount(steps),
       if (item.scale != null) context.l10n.guidanceValue(_number(item.scale!)),
       ?item.sampler,
     ].join(' · ');
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        if (showPreview) ...[
-          MouseRegion(
-            cursor: SystemMouseCursors.zoomIn,
-            child: GestureDetector(
-              onTap: onOpenViewer,
-              // 框按图的比例，最高 300，不留黑边。
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  var w = constraints.maxWidth;
-                  var h = w / item.aspect;
-                  if (h > 300) {
-                    h = 300;
-                    w = h * item.aspect;
-                  }
-                  return Center(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: SizedBox(
-                        width: w,
-                        height: h,
-                        child: Image(
-                          image: LocalImageProvider(
-                            path: item.path,
-                            modified: item.modified,
-                            // 固定按面板最大的尺寸解，拖窗口大小时不用一直重解。
-                            width: (340 * dpr).round(),
-                            height: (300 * dpr).round(),
-                          ),
-                          fit: BoxFit.contain,
-                          gaplessPlayback: true,
-                          errorBuilder: (_, _, _) => const ColoredBox(
-                            color: Palette.inset,
-                            child: Center(
-                              child: Icon(Icons.broken_image_outlined, color: Palette.faint),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
+    final title = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: item.path,
+              child: Text(
+                item.name,
+                maxLines: below ? 3 : 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
             ),
           ),
-          const SizedBox(height: 10),
-        ],
-        Row(
-          children: [
-            Expanded(
-              child: Tooltip(
-                message: item.path,
-                child: Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
+          if (onClose != null)
             FlatIconButton(
-              icon: favorite ? Icons.star : Icons.star_outline,
-              tooltip: favorite ? context.l10n.unfavorite : context.l10n.favorite,
-              color: favorite ? Palette.accent : null,
-              onPressed: () => toggleFavoriteIn(context, gallery, [item]),
+              icon: Icons.close,
+              tooltip: withShortcut(context.l10n.hideParameters, 'I'),
+              onPressed: onClose,
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        _Info(
-          context.l10n.model,
-          item.model?.label ?? (item.hasParams ? context.l10n.legacyModel : '—'),
-        ),
-        if (item.width > 0) _Info(context.l10n.dimensions, '${item.width} × ${item.height}'),
-        if (item.seed != null)
-          _Info(
-            context.l10n.seed,
-            '${item.seed}',
-            trailing: FlatIconButton(
-              icon: Icons.copy,
-              tooltip: context.l10n.copySeed,
-              size: 24,
-              iconSize: 14,
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: '${item.seed}'));
-                showMessage(context, context.l10n.seedCopied);
-              },
-            ),
-          ),
-        if (settings.isNotEmpty) _Info(context.l10n.parameters, settings),
-        _Info(context.l10n.method, item.kindLabel),
-        _Info(context.l10n.time, _time(item.time)),
-        _Info(context.l10n.fileSize, _bytes(item.size)),
-        if (item.prompt.isNotEmpty) _TextBlock(context.l10n.prompt, item.prompt),
-        for (final (i, c) in item.characters.indexed)
-          _TextBlock(context.l10n.characterNumber(i + 1), c),
-        if (item.negative.isNotEmpty) _TextBlock(context.l10n.negativePrompt, item.negative),
-        const SizedBox(height: 14),
-        if (item.hasParams) ...[
-          FilledButton(onPressed: () => _reuse(context), child: Text(context.l10n.reuseParameters)),
-          const SizedBox(height: 8),
         ],
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          spacing: 6,
-          runSpacing: 6,
+      ),
+    );
+    final info = [
+      _Info(
+        context.l10n.model,
+        item.model?.label ?? (item.hasParams ? context.l10n.legacyModel : '—'),
+      ),
+      if (item.width > 0) _Info(context.l10n.dimensions, '${item.width} × ${item.height}'),
+      if (item.seed != null)
+        _Info(
+          context.l10n.seed,
+          '${item.seed}',
+          trailing: FlatIconButton(
+            icon: Icons.copy,
+            tooltip: context.l10n.copySeed,
+            size: 24,
+            iconSize: 14,
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: '${item.seed}'));
+              showMessage(context, context.l10n.seedCopied);
+            },
+          ),
+        ),
+      if (settings.isNotEmpty) _Info(context.l10n.parameters, settings),
+      _Info(context.l10n.method, item.kindLabel),
+      _Info(context.l10n.time, _time(item.time)),
+      _Info(context.l10n.fileSize, _bytes(item.size)),
+      if (item.prompt.isNotEmpty) _TextBlock(context.l10n.prompt, item.prompt),
+      for (final (i, c) in item.characters.indexed)
+        _TextBlock(context.l10n.characterNumber(i + 1), c),
+      if (item.negative.isNotEmpty) _TextBlock(context.l10n.negativePrompt, item.negative),
+    ];
+    final actions = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (item.hasParams) ...[
+            FilledButton(
+              onPressed: () => _reuse(context),
+              child: Text(context.l10n.reuseParameters),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (!below) ...[
+            for (final (a, b) in const [
+              (GalleryUse.base, GalleryUse.vibe),
+              (GalleryUse.precise, GalleryUse.director),
+            ]) ...[
+              Row(children: [_use(context, a), const SizedBox(width: 6), _use(context, b)]),
+              const SizedBox(height: 6),
+            ],
+            const SizedBox(height: 2),
+          ],
+          Wrap(
+            spacing: 4,
+            children: [
+              // 电脑上看大图时底栏有复制；手机底栏那个位置是分享。
+              if (viewer && canShareFiles)
+                TextButton.icon(
+                  onPressed: () => copyGalleryImage(context, controller, item),
+                  icon: const Icon(Icons.copy_outlined, size: 18),
+                  label: Text(context.l10n.copyImage),
+                ),
+              if (canShareFiles) ...[
+                if (!viewer)
+                  TextButton.icon(
+                    onPressed: () => shareImage(context, File(item.path), controller),
+                    icon: const Icon(Icons.share_outlined, size: 18),
+                    label: Text(context.l10n.share),
+                  ),
+              ] else if (canOpenFolders)
+                TextButton.icon(
+                  onPressed: () => revealInExplorer(item.path),
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: Text(context.l10n.revealInFolder),
+                ),
+              TextButton.icon(
+                onPressed: () => saveCleanImage(context, item.path),
+                icon: const Icon(Icons.privacy_tip_outlined, size: 18),
+                label: Text(context.l10n.saveCleanCopy),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 矮窗口或大字号时让操作也能滚动，避免挡住参数。
+        final fixed =
+            !below &&
+            MediaQuery.sizeOf(context).height >= 560 &&
+            constraints.maxHeight >= MediaQuery.textScalerOf(context).scale(400);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final (label, action) in <(String, Future<bool> Function(Uint8List))>[
-              (
-                context.l10n.useAsBase,
-                (bytes) async {
-                  if (!context.mounted) return false;
-                  final show = _onBaseReady(context);
-                  final saved = await controller.setBaseImage(bytes);
-                  if (saved) show?.call();
-                  return saved;
-                },
+            title,
+            Expanded(
+              child: ListView(
+                controller: _scroll,
+                padding: EdgeInsets.zero,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: info),
+                  ),
+                  if (!fixed) actions,
+                ],
               ),
-              (context.l10n.vibeTransfer, controller.addVibeImage),
-              (
-                context.l10n.preciseReference,
-                (b) => controller.addPreciseImage(b, filename: item.name),
-              ),
-            ])
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                onPressed: () => _use(context, action),
-                child: Text(label),
+            ),
+            if (fixed)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: Palette.border)),
+                ),
+                child: actions,
               ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 4,
-          children: [
-            if (canShareFiles)
-              TextButton.icon(
-                onPressed: () => shareImage(context, File(item.path), controller),
-                icon: const Icon(Icons.share_outlined, size: 18),
-                label: Text(context.l10n.share),
-              )
-            else if (canOpenFolders)
-              TextButton.icon(
-                onPressed: () => revealInExplorer(item.path),
-                icon: const Icon(Icons.folder_open_outlined, size: 18),
-                label: Text(context.l10n.revealInFolder),
-              ),
-            TextButton.icon(
-              onPressed: () => saveCleanImage(context, item.path),
-              icon: const Icon(Icons.privacy_tip_outlined, size: 18),
-              label: Text(context.l10n.saveCleanCopy),
-            ),
-            TextButton.icon(
-              onPressed: () => deleteFromGallery(context, gallery, controller, [item]),
-              style: TextButton.styleFrom(foregroundColor: Palette.danger),
-              icon: const Icon(Icons.delete_outline, size: 18),
-              label: Text(context.l10n.moveToTrash),
-            ),
-          ],
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -326,7 +398,7 @@ class _MultiSelection extends StatelessWidget {
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () => deleteFromGallery(context, gallery, controller, items),
-          style: OutlinedButton.styleFrom(foregroundColor: Palette.danger),
+          style: OutlinedButton.styleFrom(foregroundColor: Palette.dangerText),
           icon: const Icon(Icons.delete_outline, size: 18),
           label: Text(context.l10n.moveToTrash),
         ),
@@ -402,14 +474,21 @@ class _Info extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(label, style: const TextStyle(fontSize: 13, color: Palette.faint)),
+            child: Text(label, style: TextStyle(fontSize: 13, color: Palette.faint)),
           ),
           const SizedBox(width: 6),
           Expanded(
             flex: 2,
-            child: SelectableText(value, maxLines: 1, style: const TextStyle(fontSize: 13)),
+            // 按钮放在值这一列里面，有没有按钮，值都从同一处开始。
+            child: Row(
+              children: [
+                Expanded(
+                  child: SelectableText(value, maxLines: 1, style: const TextStyle(fontSize: 13)),
+                ),
+                ?trailing,
+              ],
+            ),
           ),
-          ?trailing,
         ],
       ),
     );
@@ -432,7 +511,7 @@ class _TextBlock extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(title, style: const TextStyle(fontSize: 13, color: Palette.faint)),
+                child: Text(title, style: TextStyle(fontSize: 13, color: Palette.faint)),
               ),
               FlatIconButton(
                 icon: Icons.copy,
@@ -454,7 +533,7 @@ class _TextBlock extends StatelessWidget {
             child: SingleChildScrollView(
               child: SelectableText(
                 text,
-                style: const TextStyle(fontSize: 13, height: 1.5, color: Palette.muted),
+                style: TextStyle(fontSize: 13, height: 1.5, color: Palette.muted),
               ),
             ),
           ),

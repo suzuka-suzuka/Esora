@@ -83,7 +83,7 @@ class _GenerationProgressBarState extends State<GenerationProgressBar>
                 final slide = Curves.easeInOut.transform(_slide.value);
                 return Stack(
                   children: [
-                    const Positioned.fill(child: ColoredBox(color: Palette.raised)),
+                    Positioned.fill(child: ColoredBox(color: Palette.raised)),
                     Positioned(
                       left: 0,
                       top: 0,
@@ -138,7 +138,7 @@ class _Bar extends StatelessWidget {
   const _Bar();
 
   @override
-  Widget build(BuildContext context) => const DecoratedBox(
+  Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
       color: Palette.accent,
       borderRadius: BorderRadius.all(Radius.circular(2)),

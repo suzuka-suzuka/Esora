@@ -289,7 +289,7 @@ class _PositionEditorState extends State<PositionEditor> {
         value: _c.settings.gridColumns,
         onChanged: (v) => _setGuide(() => _c.settings.gridColumns = v),
       ),
-      const Padding(
+      Padding(
         padding: EdgeInsets.symmetric(horizontal: 4),
         child: Text('×', style: TextStyle(color: Palette.muted)),
       ),
@@ -425,7 +425,7 @@ class _Marker extends StatelessWidget {
             shape: BoxShape.circle,
             color: selected ? Palette.accent : Palette.raised,
             border: Border.all(
-              color: overlapping ? Palette.warning : Colors.white.withValues(alpha: 0.85),
+              color: overlapping ? Palette.warning : Palette.text.withValues(alpha: 0.85),
               width: overlapping ? 2 : 1.5,
             ),
             boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 6)],
@@ -435,7 +435,7 @@ class _Marker extends StatelessWidget {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
-              color: selected ? Palette.background : Palette.text,
+              color: selected ? Palette.onGold : Palette.text,
             ),
           ),
         ),
@@ -445,6 +445,7 @@ class _Marker extends StatelessWidget {
 }
 
 class _GuidePainter extends CustomPainter {
+  final theme = Palette.current;
   _GuidePainter(this.verticals, this.horizontals);
 
   _GuidePainter.of((List<double>, List<double>) lines) : this(lines.$1, lines.$2);
@@ -456,7 +457,7 @@ class _GuidePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0x2EFFFFFF)
+      ..color = Palette.text.withAlpha(0x2e)
       ..strokeWidth = 1;
     for (final f in verticals) {
       canvas.drawLine(Offset(size.width * f, 0), Offset(size.width * f, size.height), paint);
@@ -468,7 +469,9 @@ class _GuidePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GuidePainter old) =>
-      old.verticals.join() != verticals.join() || old.horizontals.join() != horizontals.join();
+      old.theme != theme ||
+      old.verticals.join() != verticals.join() ||
+      old.horizontals.join() != horizontals.join();
 }
 
 /// 聚焦重绘的区域外调暗（区域按蒙版格子算）。

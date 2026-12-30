@@ -11,6 +11,7 @@ import '../../core/settings.dart';
 import '../../l10n/language.dart';
 import '../generate/generate_controller.dart' show ClientFactory;
 import '../generate/widgets.dart';
+import 'service_selector.dart';
 import 'settings_page.dart';
 
 /// 连接草稿只在这一页存活。切换服务、验证失败或跳过都不能把草稿写进全局设置。
@@ -35,12 +36,9 @@ class WelcomePage extends StatefulWidget {
 }
 
 class _WelcomePageState extends State<WelcomePage> {
-  late final _server = TextEditingController(text: widget.settings.baseUrl);
-  final _officialKey = TextEditingController();
-  final _customKey = TextEditingController();
+  late final _draft = ConnectionDraft(widget.settings);
   late final _proxy = TextEditingController(text: widget.settings.proxyAddress);
   late ProxyMode _mode = widget.settings.proxyMode;
-  late bool _custom = _server.text.isNotEmpty && _server.text != NaiClient.officialUrl;
   bool _proxyOpen = false;
   bool _helpOpen = false;
   bool _saving = false;
@@ -50,15 +48,10 @@ class _WelcomePageState extends State<WelcomePage> {
   String? _error;
   NaiClient? _checking;
 
-  String get _url => _custom ? _server.text.trim() : NaiClient.officialUrl;
-  TextEditingController get _key => _custom ? _customKey : _officialKey;
-
   @override
   void dispose() {
     _cancelCheck();
-    _server.dispose();
-    _officialKey.dispose();
-    _customKey.dispose();
+    _draft.dispose();
     _proxy.dispose();
     super.dispose();
   }
@@ -81,13 +74,11 @@ class _WelcomePageState extends State<WelcomePage> {
     if (_checking != null || _saving || (offline && !_allowOffline)) return;
     FocusScope.of(context).unfocus();
     _edited();
-    try {
-      NaiClient.parseBaseUrl(_url);
-    } on NaiException catch (e) {
-      setState(() => _serverError = e.message);
+    if (_draft.serverError case final error?) {
+      setState(() => _serverError = error);
       return;
     }
-    if (_key.text.trim().isEmpty) {
+    if (_draft.key.text.trim().isEmpty) {
       setState(() => _keyError = tr.missingKey);
       return;
     }
@@ -102,12 +93,7 @@ class _WelcomePageState extends State<WelcomePage> {
         return;
       }
     }
-    final draft = AppSettings(
-      baseUrl: _url,
-      apiKey: _key.text.trim(),
-      proxyMode: _mode,
-      proxyAddress: _proxy.text.trim(),
-    );
+    final draft = _draft.connection(_mode, _proxy.text.trim());
     if (offline) return _finish(draft: draft);
 
     NaiClient? client;
@@ -278,34 +264,34 @@ class _WelcomePageState extends State<WelcomePage> {
           style: TextStyle(fontSize: wide ? 32 : 26, fontWeight: FontWeight.w700, height: 1.25),
         ),
         const SizedBox(height: 8),
-        Text(tr.welcomeSubtitle, style: const TextStyle(color: Palette.muted, fontSize: 14)),
+        Text(tr.welcomeSubtitle, style: TextStyle(color: Palette.muted, fontSize: 14)),
         SizedBox(height: wide ? 32 : 22),
-        _serviceChoice(),
+        ServiceSelector(draft: _draft, onChanged: _edited),
         const SizedBox(height: 20),
-        if (_custom) ...[
+        if (_draft.custom) ...[
           Text(tr.serverUrl),
           const SizedBox(height: 8),
           TextField(
-            controller: _server,
+            controller: _draft.server,
             autocorrect: false,
             enableSuggestions: false,
             keyboardType: TextInputType.url,
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
-              hintText: 'https://',
+              hintText: tr.serverUrlHint,
               errorText: _serverError,
               errorMaxLines: 3,
             ),
             onChanged: (_) => _edited(),
           ),
           const SizedBox(height: 6),
-          Text(tr.thirdPartyHint, style: const TextStyle(fontSize: 12, color: Palette.muted)),
+          Text(tr.thirdPartyHint, style: TextStyle(fontSize: 12, color: Palette.muted)),
           const SizedBox(height: 16),
         ],
         Row(
           children: [
             Expanded(child: Text(tr.apiKey)),
-            if (!_custom)
+            if (_draft.official)
               Expanded(
                 flex: 2,
                 child: Align(
@@ -322,18 +308,18 @@ class _WelcomePageState extends State<WelcomePage> {
               ),
           ],
         ),
-        if (_custom) const SizedBox(height: 8),
+        if (!_draft.official) const SizedBox(height: 8),
         ApiKeyField(
-          key: ValueKey(_custom),
-          controller: _key,
-          hint: _custom ? null : 'pst-…',
+          key: ValueKey(_draft.service),
+          controller: _draft.key,
+          hint: _draft.service.keyHint,
           error: _keyError,
           onChanged: _edited,
           onSubmitted: _connect,
         ),
-        if (!_custom && _helpOpen) ...[
+        if (_draft.official && _helpOpen) ...[
           const SizedBox(height: 8),
-          Text(tr.getApiKeyHint, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+          Text(tr.getApiKeyHint, style: TextStyle(fontSize: 13, color: Palette.muted)),
         ],
         const SizedBox(height: 12),
         InkWell(
@@ -343,7 +329,7 @@ class _WelcomePageState extends State<WelcomePage> {
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Row(
               children: [
-                const Icon(Icons.tune, size: 17, color: Palette.muted),
+                Icon(Icons.tune, size: 17, color: Palette.muted),
                 const SizedBox(width: 8),
                 Expanded(child: Text(tr.proxySettings)),
                 if (!_proxyOpen)
@@ -351,7 +337,7 @@ class _WelcomePageState extends State<WelcomePage> {
                     child: Text(
                       _mode.label,
                       textAlign: TextAlign.end,
-                      style: const TextStyle(color: Palette.muted, fontSize: 13),
+                      style: TextStyle(color: Palette.muted, fontSize: 13),
                     ),
                   ),
                 const SizedBox(width: 4),
@@ -368,7 +354,7 @@ class _WelcomePageState extends State<WelcomePage> {
           ProxyFields(
             mode: _mode,
             address: _proxy,
-            baseUrl: _url,
+            baseUrl: _draft.url,
             showTitle: false,
             onChanged: (mode) {
               _mode = mode;
@@ -377,7 +363,7 @@ class _WelcomePageState extends State<WelcomePage> {
           ),
         if (_error != null) ...[
           const SizedBox(height: 12),
-          Text(_error!, style: const TextStyle(color: Palette.danger, fontSize: 13)),
+          Text(_error!, style: TextStyle(color: Palette.dangerText, fontSize: 13)),
         ],
         const SizedBox(height: 20),
         FilledButton(
@@ -413,52 +399,9 @@ class _WelcomePageState extends State<WelcomePage> {
         Text(
           tr.setupLater,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, color: Palette.muted),
+          style: TextStyle(fontSize: 12, color: Palette.muted),
         ),
       ],
-    );
-  }
-
-  Widget _serviceChoice() {
-    Widget choice(bool custom, String label) {
-      final selected = _custom == custom;
-      return Expanded(
-        child: Semantics(
-          selected: selected,
-          button: true,
-          child: Material(
-            color: selected ? Palette.hover : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () {
-                if (selected) return;
-                FocusScope.of(context).unfocus();
-                _custom = custom;
-                _edited();
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: selected ? Palette.accent : Palette.muted,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: Palette.inset, borderRadius: BorderRadius.circular(12)),
-      child: Row(children: [choice(false, tr.officialService), choice(true, tr.thirdPartyService)]),
     );
   }
 }
@@ -481,7 +424,7 @@ class _BrandPanel extends StatelessWidget {
           excludeFromSemantics: true,
         ),
         if (compact)
-          const DecoratedBox(
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
@@ -507,11 +450,16 @@ class _BrandPanel extends StatelessWidget {
             left: 36,
             child: Row(
               children: [
-                EsoraLogo(size: 36, color: Palette.accent),
+                EsoraLogo(size: 36, color: Color(0xfff5f3c2)),
                 SizedBox(width: 12),
                 Text(
                   appName,
-                  style: TextStyle(fontSize: 26, letterSpacing: 1, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ],
             ),

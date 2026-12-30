@@ -8,12 +8,18 @@ import 'package:esora/app/shell.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/png_metadata.dart';
 import 'package:esora/core/settings.dart';
+import 'package:esora/core/touch.dart';
 import 'package:esora/features/gallery/gallery_controller.dart';
+import 'package:esora/features/gallery/gallery_detail.dart';
 import 'package:esora/features/gallery/gallery_index.dart';
 import 'package:esora/features/gallery/gallery_page.dart';
+import 'package:esora/features/gallery/thumbnails.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/image_area.dart';
 import 'package:esora/features/settings/settings_page.dart';
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart' show XFile;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -280,12 +286,71 @@ void main() {
       g.kind = null;
       expect(g.models, [ImageModel.v5Full, ImageModel.v45Full]);
 
-      g.scope = GalleryScope.month(DateTime(2026, 12));
+      g.chooseMonth(DateTime(2026, 12));
       expect(names(g.visible), ['d.png', 'c.png', 'b.png']);
-      g.scope = GalleryScope.day(DateTime(2026, 12, 10));
+      g.chooseDay(DateTime(2026, 12, 10));
       expect(names(g.visible), ['c.png', 'b.png']);
-      g.scope = GalleryScope.folder('$root${_sep}d1');
+      g.choosePlace(GalleryScope.folder('$root${_sep}d1'));
       expect(names(g.visible), ['a.png']);
+    });
+
+    test('地点和日期同时筛选：能保留日期就保留，再选一次退回上级', () async {
+      final d2 = GalleryScope.folder('$root${_sep}d2');
+      final month = DateTime(2026, 12);
+      final day = DateTime(2026, 12, 10);
+      await g.toggleFavorite([g.visible.first, g.visible[1]]);
+      g.chooseMonth(month);
+      g.chooseDay(day);
+      g.choosePlace(d2);
+      expect(names(g.visible), ['c.png', 'b.png']);
+      expect(g.scope.day, day);
+      expect(g.months, [(month: month, count: 2)]);
+      expect(g.daysOf(month), [(day: day, count: 2)]);
+
+      g.choosePlace(const GalleryScope.favorites());
+      expect(names(g.visible), ['c.png']);
+      expect(g.months, [(month: month, count: 2)]);
+      expect(g.daysOf(month).map((d) => d.count), [1, 1]);
+      g.choosePlace(const GalleryScope.favorites());
+      expect(g.scope.kind, ScopeKind.all);
+      expect(g.scope.day, day);
+      expect(names(g.visible), ['c.png', 'b.png']);
+
+      g.chooseDay(day);
+      expect(g.scope.day, isNull);
+      expect(g.scope.month, month);
+      g.chooseDay(day);
+      g.chooseMonth(month);
+      expect(g.scope.day, isNull);
+      expect(g.scope.month, month);
+      g.chooseMonth(month);
+      expect(g.scope, const GalleryScope.all());
+      expect(g.visible, hasLength(4));
+
+      g.chooseDay(DateTime(2026, 11, 30));
+      g.choosePlace(d2);
+      expect(g.scope, d2);
+      g.choosePlace(d2);
+      expect(g.scope, const GalleryScope.all());
+      g.chooseMonth(month);
+      g.choosePlace(d2);
+      g.choosePlace(const GalleryScope.all());
+      expect(g.scope, const GalleryScope.all());
+      expect(g.visible, hasLength(4));
+
+      // 还在范围里的接着选中，看不到的不留。
+      final shown = g.visible;
+      g.tap(shown[1]);
+      g.chooseMonth(month);
+      expect(names(g.selection), ['c.png']);
+      g.choosePlace(GalleryScope.folder('$root${_sep}d1'));
+      expect(g.selection, isEmpty);
+      g.choosePlace(const GalleryScope.all());
+      g.tap(shown[1]);
+      g.tap(shown[3], toggle: true);
+      expect(names(g.selection), ['c.png', 'a.png']);
+      g.chooseMonth(month);
+      expect(names(g.selection), ['c.png']);
     });
 
     test('Ctrl 加减、Shift 选一段', () {
@@ -430,6 +495,43 @@ void main() {
       await g.refresh();
       expect(g.total, 4);
     });
+
+    test('直接加图：复制到今天的文件夹并选中，原件不动；重名加序号；已经在图库里的、读不了的不加', () async {
+      final other = '${temp.path}${_sep}downloads';
+      final outside = await _naiPng(
+        '$other${_sep}x.png',
+        prompt: 'fox',
+        seed: 999,
+        time: DateTime(2020, 1, 2),
+      );
+      final gif = File('$other${_sep}y.gif')..writeAsBytesSync([71, 73, 70]);
+      final broken = File('$other${_sep}z.png')..writeAsBytesSync([1, 2, 3]);
+
+      final result = await g.addImages([
+        for (final f in [outside, gif, broken]) XFile(f.path),
+      ]);
+      expect(result, (added: 1, failed: 2));
+      expect(g.total, 5);
+      final added = g.focused!;
+      expect(added.name, 'x.png');
+      expect(added.path, startsWith('$root$_sep'));
+      expect(added.seed, 999);
+      // 算今天加的，不排到原图的日期里去。
+      expect(DateTime.now().difference(added.time).inMinutes, lessThan(5));
+      expect(outside.existsSync(), true);
+
+      expect(await g.addImages([XFile(outside.path)]), (added: 1, failed: 0));
+      expect(g.focused!.name, 'x_2.png');
+
+      // 图库文件夹里的图拖回来：不再存一份，只选中它。
+      expect(await g.addImages([XFile(added.path)]), (added: 0, failed: 0));
+      expect(g.focused, added);
+      expect(g.total, 6);
+
+      // 重新扫一遍还是这些。
+      await g.refresh();
+      expect(g.total, 6);
+    });
   });
 
   group('界面', () {
@@ -473,7 +575,8 @@ void main() {
 
       await tester.tap(rail('设置'));
       await tester.pump();
-      expect(find.text('服务地址'), findsOneWidget);
+      expect(find.text('星绘'), findsOneWidget);
+      expect(find.text('服务地址'), findsNothing);
       await tester.tap(find.text('界面'));
       await tester.pump();
       expect(find.text('页面布局'), findsOneWidget);
@@ -486,7 +589,7 @@ void main() {
       await tester.tap(find.text('生成 1 张图'));
       await tester.pump();
       await tester.pump();
-      expect(find.text('先填好服务地址和密钥'), findsOneWidget);
+      expect(find.text('请先连接绘图服务'), findsOneWidget);
       expect(find.byType(SettingsPage).hitTestable(), findsOneWidget);
       await unmountImageUi(tester);
     });
@@ -508,8 +611,14 @@ void main() {
           ),
         ),
       );
+      await tester.tap(find.text('第三方服务'));
+      await tester.pump();
       await tester.enterText(find.byType(TextField).first, ' https://relay.example.com ');
+      expect(settings.baseUrl, isEmpty);
+      expect(changed, 0);
+      await tester.enterText(find.byType(TextField).last, ' abc ');
       expect(settings.baseUrl, 'https://relay.example.com');
+      expect(settings.apiKey, 'abc');
       expect(changed, 1);
       await tester.tap(find.text('提示词'));
       await tester.pump();
@@ -519,7 +628,7 @@ void main() {
       expect(changed, 2);
       await tester.tap(find.text('界面'));
       await tester.pumpAndSettle();
-      final alwaysShow = find.text('始终显示体力条');
+      final alwaysShow = find.text('始终显示 Opus 额度条');
       await tester.ensureVisible(alwaysShow);
       await tester.tap(alwaysShow);
       await tester.pumpAndSettle();
@@ -624,7 +733,12 @@ void main() {
       await tester.pumpWidget(
         app(
           Scaffold(
-            body: GalleryPage(gallery: g, controller: c, onOpenGenerate: () => opened++),
+            body: GalleryPage(
+              gallery: g,
+              controller: c,
+              onOpenGenerate: () => opened++,
+              onOpenDirector: () {},
+            ),
           ),
         ),
       );
@@ -636,11 +750,28 @@ void main() {
       expect(find.text('cat, night'), findsOneWidget);
       expect(find.text('a.png'), findsOneWidget);
 
+      final dock = find.byType(GalleryItemDetail);
+      expect(find.descendant(of: dock, matching: find.byType(ThumbImage)), findsNothing);
+      for (final label in ['复用参数', '用作基础图', 'Vibe 迁移', '精准参考', '导演工具', '另存无参数副本']) {
+        expect(find.descendant(of: dock, matching: find.text(label)).hitTestable(), findsOneWidget);
+      }
+      for (final label in ['收藏', '复制图片', '另存为', '移到回收站']) {
+        expect(find.byTooltip(label), findsNothing);
+        expect(find.descendant(of: dock, matching: find.text(label)), findsNothing);
+      }
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.byKey(ValueKey(files[0].path))));
+      await tester.pump();
       await tester.tap(find.byTooltip('收藏'));
       await pumpUntilIo(tester, () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
       final copy = File('$root$_sep收藏${_sep}a.png');
       expect(copy.existsSync(), true);
       expect(find.byTooltip('取消收藏'), findsOneWidget);
+
+      await mouse.removePointer();
+      await tester.pump();
+      expect(find.byTooltip('取消收藏'), findsNothing);
 
       await tester.tap(find.text('用作基础图'));
       await pumpUntilIo(tester, () => opened == 1);
@@ -658,6 +789,220 @@ void main() {
       // 删掉后看的是剩下那张。
       expect(find.text('dog, beach'), findsOneWidget);
 
+      await unmountImageUi(tester);
+      g.dispose();
+      c.dispose();
+    });
+
+    testWidgets('图库页：悬停按钮操作指针下的图，筛选时同时保留地点和日期', (tester) async {
+      tester.view.physicalSize = const Size(1400, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(() => debugTouchOnly = null);
+      final root = '${temp.path}${_sep}images';
+      await tester.runAsync(() async {
+        await _naiPng('$root${_sep}a.png', prompt: 'stars, ' * 100, time: DateTime(2025, 12, 1));
+        await _naiPng('$root${_sep}b.png', time: DateTime(2025, 11, 9));
+      });
+      final settings = AppSettings();
+      final images = ImageStore(Directory(root));
+      final c = GenerateController(
+        settings: settings,
+        settingsStore: MemorySettingsStore(),
+        imageStore: images,
+      );
+      final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
+      await tester.pumpWidget(
+        app(
+          Scaffold(
+            body: GalleryPage(
+              gallery: g,
+              controller: c,
+              onOpenGenerate: () {},
+              onOpenDirector: () {},
+            ),
+          ),
+        ),
+      );
+      await pumpUntilIo(tester, () => g.loaded);
+      final chosen = g.visible.first;
+      final other = g.visible.last;
+      await tester.tap(find.byKey(ValueKey(chosen.path)));
+      await tester.pump();
+      final dock = find.byType(GalleryItemDetail);
+      final scroll = find.descendant(of: dock, matching: find.byType(ListView));
+      final reuse = find.text('复用参数');
+      final before = tester.getTopLeft(reuse);
+      final list = tester.widget<ListView>(scroll).controller!;
+      expect(list.position.maxScrollExtent, greaterThan(0));
+      list.jumpTo(list.position.maxScrollExtent);
+      await tester.pump();
+      expect(tester.getTopLeft(reuse), before);
+      tester.view.physicalSize = const Size(1400, 520);
+      await tester.pump();
+      final clean = find.text('另存无参数副本');
+      await tester.ensureVisible(clean);
+      await tester.pump();
+      expect(clean.hitTestable(), findsOneWidget);
+      expect(find.descendant(of: scroll, matching: clean), findsOneWidget);
+      tester.view.physicalSize = const Size(1400, 640);
+      await tester.pump();
+      final target = find.byKey(ValueKey(other.path));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(target));
+      await tester.pump();
+      final actions = find.descendant(of: target, matching: find.byType(Tooltip));
+      expect(tester.widgetList<Tooltip>(actions).map((t) => t.message), [
+        '收藏',
+        '复制图片',
+        '另存为',
+        '移到回收站',
+      ]);
+      await tester.tap(find.byTooltip('收藏'));
+      await pumpUntilIo(tester, () => find.byTooltip('取消收藏').evaluate().isNotEmpty);
+      expect(g.isFavorite(other), isTrue);
+      expect(g.isFavorite(chosen), isFalse);
+      expect(g.selection, [chosen]);
+      await tester.tap(find.byTooltip('移到回收站'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('b.png'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(g.selection, [chosen]);
+
+      g.selectAll();
+      await tester.pump();
+      expect(actions, findsNothing);
+      expect(find.text('已选 2 张'), findsOneWidget);
+      g.clearSelection();
+      await tester.pump();
+      expect(actions, findsNWidgets(4));
+      g.setThumbSize(159);
+      await tester.pumpAndSettle();
+      expect(actions, findsNothing);
+      debugTouchOnly = true;
+      g.setThumbSize(160);
+      await tester.pumpAndSettle();
+      expect(actions, findsNothing);
+      debugTouchOnly = false;
+      await mouse.removePointer();
+      await tester.pump();
+
+      expect(
+        tester.getTopLeft(find.text('文件夹')).dy,
+        lessThan(tester.getTopLeft(find.text('日期')).dy),
+      );
+      Future<void> choose(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pump();
+      }
+
+      await choose('2025 年 12 月');
+      await choose('12 月 1 日');
+      await choose('存图文件夹');
+      expect(g.scope.day, DateTime(2025, 12, 1));
+      expect(g.scope.kind, ScopeKind.folder);
+      await choose('收藏');
+      expect(g.scope.month, isNull);
+      expect(find.text('2025 年 12 月'), findsNothing);
+      expect(g.visible, [other]);
+      await choose('收藏');
+      expect(g.scope, const GalleryScope.all());
+      await choose('2025 年 12 月');
+      await choose('2025 年 12 月');
+      expect(find.text('12 月 1 日'), findsNothing);
+      expect(g.visible, hasLength(2));
+      await unmountImageUi(tester);
+      g.dispose();
+      c.dispose();
+    });
+
+    testWidgets('图库页：拖进来、Ctrl+V 粘贴都加进图库；焦点在搜索框时不接粘贴', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final other = '${temp.path}${_sep}downloads$_sep';
+      final (dropped, copied) = (await tester.runAsync(() async {
+        return (
+          await _naiPng('${other}x.png', prompt: 'fox, snow'),
+          await _naiPng('${other}y.png', prompt: 'owl, forest'),
+        );
+      }))!;
+      var clipboard = [copied.path];
+      const channel = MethodChannel('pasteboard');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'files' ? clipboard : null,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final settings = AppSettings();
+      final images = ImageStore(Directory('${temp.path}${_sep}images'));
+      final c = GenerateController(
+        settings: settings,
+        settingsStore: MemorySettingsStore(),
+        imageStore: images,
+      );
+      final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
+      Widget page({ValueChanged<String>? onPick}) => app(
+        Scaffold(
+          body: GalleryPage(
+            gallery: g,
+            controller: c,
+            onOpenGenerate: () {},
+            onOpenDirector: () {},
+            onPickImage: onPick,
+          ),
+        ),
+      );
+      await tester.pumpWidget(page());
+      await pumpUntilIo(tester, () => g.loaded);
+      expect(find.byTooltip('添加图片'), findsOneWidget);
+
+      DropTarget target() => tester.widget<DropTarget>(find.byType(DropTarget));
+      target().onDragEntered!(
+        DropEventDetails(localPosition: Offset.zero, globalPosition: Offset.zero),
+      );
+      await tester.pump();
+      expect(find.text('松开导入'), findsOneWidget);
+      target().onDragDone!(
+        DropDoneDetails(
+          files: [DropItemFile(dropped.path)],
+          localPosition: Offset.zero,
+          globalPosition: Offset.zero,
+        ),
+      );
+      await pumpUntilIo(tester, () => find.text('已添加 1 张图').evaluate().isNotEmpty);
+      expect(find.text('松开导入'), findsNothing);
+      expect(find.text('fox, snow'), findsOneWidget, reason: '右边显示刚加的那张');
+
+      Future<void> paste() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await paste();
+      await pumpUntilIo(tester, () => g.total == 2);
+      expect(g.focused!.name, 'y.png');
+
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+      expect(g.total, 2);
+
+      // 来选参考图时只能选，不能加。
+      await tester.pumpWidget(page(onPick: (_) {}));
+      await tester.pump();
+      expect(find.byTooltip('添加图片'), findsNothing);
+      expect(target().enable, false);
+
+      await tester.pump(const Duration(seconds: 4));
       await unmountImageUi(tester);
       g.dispose();
       c.dispose();
@@ -683,7 +1028,12 @@ void main() {
       await tester.pumpWidget(
         app(
           Scaffold(
-            body: GalleryPage(gallery: g, controller: c, onOpenGenerate: () {}),
+            body: GalleryPage(
+              gallery: g,
+              controller: c,
+              onOpenGenerate: () {},
+              onOpenDirector: () {},
+            ),
           ),
         ),
       );
@@ -715,7 +1065,7 @@ void main() {
       c.dispose();
     });
 
-    testWidgets('图库页：滚到中间后改缩略图大小，最上面那行还在最上面', (tester) async {
+    testWidgets('图库页：围绕选中图整片缩放，松手重排后再解码，点击轨道直接滑动', (tester) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -726,7 +1076,7 @@ void main() {
             await _plainPng('$root$_sep$i.png', time: DateTime(2026, 12, 1 + i ~/ 30, 8, i % 30)),
         ];
       }))!;
-      final settings = AppSettings()..galleryThumbSize = 96;
+      final settings = AppSettings()..galleryThumbSize = 220;
       final store = MemorySettingsStore();
       final images = ImageStore(Directory(root));
       final c = GenerateController(settings: settings, settingsStore: store, imageStore: images);
@@ -734,7 +1084,12 @@ void main() {
       await tester.pumpWidget(
         app(
           Scaffold(
-            body: GalleryPage(gallery: g, controller: c, onOpenGenerate: () {}),
+            body: GalleryPage(
+              gallery: g,
+              controller: c,
+              onOpenGenerate: () {},
+              onOpenDirector: () {},
+            ),
           ),
         ),
       );
@@ -743,29 +1098,103 @@ void main() {
         of: find.byType(CustomScrollView),
         matching: find.byType(Scrollable),
       );
-      final top = tester.getTopLeft(grid).dy;
-      tester.state<ScrollableState>(grid).position.jumpTo(700);
+      final position = tester.state<ScrollableState>(grid).position;
+      position.jumpTo(1450);
       await tester.pump();
 
-      // 最上面整行露出来的那行最左边的那张。
-      Offset at(File f) => tester.getTopLeft(find.byKey(ValueKey(f.path)));
-      final shown =
-          [
-            for (final f in files)
-              if (find.byKey(ValueKey(f.path)).evaluate().isNotEmpty && at(f).dy >= top) f,
-          ]..sort(
-            (a, b) =>
-                at(a).dy != at(b).dy ? at(a).dy.compareTo(at(b).dy) : at(a).dx.compareTo(at(b).dx),
-          );
-      final anchor = shown.first;
-      final before = at(anchor).dy - top;
+      Finder image(int i) => find.byKey(ValueKey(files[i].path));
+      Rect box(int i) => tester.getRect(image(i));
+      final anchor = image(88);
+      final decoded = find.descendant(of: anchor, matching: find.byType(ThumbImage));
+      int bucket() => tester.widget<ThumbImage>(decoded).bucket;
+      // 未选图时，屏幕中间那一张保持不动。拖动暂停半秒才重新排满。
+      final middle = box(88);
+      expect(g.focused, isNull);
+      g.setThumbSize(240, save: false);
+      await tester.pump();
+      expect((box(88).center - middle.center).distance, lessThan(0.5));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(box(88).height / middle.height, closeTo(240 / 220, 0.001));
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(box(88).center.dy, closeTo(middle.center.dy, 0.5));
+      expect(box(88).height, greaterThan(middle.height * 1.2));
+      g.setThumbSize(220);
+      await tester.pumpAndSettle();
 
-      g.setThumbSize(220, save: false);
+      await tester.tap(anchor);
+      await tester.pumpAndSettle();
+      final element = tester.element(decoded);
+      final before = box(88);
+      final neighbor = box(87);
+      expect(bucket(), 256);
+      expect(find.byType(ThumbImage).evaluate().length, lessThan(80));
+      expect(g.focused!.path, files[88].path);
+
+      g.setThumbSize(260, save: false);
       await tester.pump();
-      expect(at(anchor).dy - top, closeTo(before, 0.5));
-      g.setThumbSize(100, save: false);
+      expect(box(88).center.dy, closeTo(before.center.dy, 0.5));
+      g.setThumbSize(300, save: false);
       await tester.pump();
-      expect(at(anchor).dy - top, closeTo(before, 0.5));
+      final scaled = box(88);
+      expect((scaled.center - before.center).distance, lessThan(0.5));
+      expect(scaled.height / before.height, closeTo(300 / 220, 0.001));
+      expect(
+        (box(87).center - scaled.center).dx,
+        closeTo((neighbor.center - before.center).dx * 300 / 220, 0.5),
+      );
+      expect(box(87).top, closeTo(scaled.top, 0.5));
+      expect(bucket(), 256, reason: '即使画面高度超过 256，拖动时也不重解');
+
+      g.setThumbSize(300);
+      await tester.pump();
+      expect(box(88).height, closeTo(scaled.height, 0.5));
+      await tester.pump(const Duration(milliseconds: 80));
+      final mid = box(88);
+      expect(mid.center.dy, closeTo(before.center.dy, 0.5));
+      expect(mid.height, lessThan(scaled.height));
+      expect(bucket(), 256);
+      await tester.pumpAndSettle();
+      final grown = box(88);
+      expect(grown.center.dy, closeTo(before.center.dy, 0.5));
+      expect(grown.height, lessThan(mid.height));
+      expect(bucket(), 384);
+      expect(tester.element(decoded), same(element), reason: '换行后沿用同一张缩略图');
+      expect(position.pixels, greaterThan(1450));
+
+      final slider = tester.getRect(find.byType(Slider));
+      await tester.tapAt(Offset(slider.left + 27, slider.center.dy));
+      await tester.pump();
+      expect(g.thumbSize, lessThan(200));
+      expect(box(88).height, closeTo(grown.height, 0.5));
+      await tester.pump(const Duration(milliseconds: 70));
+      final shrinking = box(88).height;
+      expect(shrinking, lessThan(grown.height));
+      await tester.pumpAndSettle();
+      expect(box(88).height, lessThan(shrinking));
+      expect(bucket(), 256);
+
+      // 跨过 1.5 倍时提前排满，避免两侧留出大片空白。
+      final small = g.thumbSize;
+      final smallRect = box(88);
+      g.setThumbSize(300, save: false);
+      await tester.pump();
+      expect(box(88).height, closeTo(smallRect.height, 0.5));
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(box(88).height, greaterThan(smallRect.height));
+      expect(bucket(), 256);
+      await tester.pumpAndSettle();
+      expect(box(88).height, closeTo(grown.height, 0.5));
+      g.setThumbSize(small);
+      await tester.pumpAndSettle();
+
+      settings.reducedMotion = true;
+      g.setThumbSize(300);
+      await tester.pump();
+      expect(box(88).height, closeTo(grown.height, 0.5));
+      expect(bucket(), 384);
+      await tester.pumpAndSettle();
+      expect(box(88).height, closeTo(grown.height, 0.5));
 
       await unmountImageUi(tester);
       g.dispose();
@@ -888,25 +1317,25 @@ void main() {
       // 设置：先是分类列表，点进「连接」，返回键回到列表（还在设置页）。
       await drawerTo('应用设置');
       expect(menu(), findsOneWidget, reason: '设置页的分类列表顶栏有菜单按钮');
-      expect(find.text('服务地址'), findsNothing);
+      expect(find.text('星绘'), findsNothing);
       await tester.tap(find.text('连接'));
       await tester.pump();
-      expect(find.text('服务地址'), findsOneWidget);
+      expect(find.text('星绘'), findsOneWidget);
       expect(find.byTooltip('返回'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pump();
-      expect(find.text('服务地址'), findsNothing);
+      expect(find.text('星绘'), findsNothing);
       expect(find.text('图片和文件').hitTestable(), findsOneWidget);
       await tester.tap(find.text('连接'));
       await tester.pump();
-      expect(find.text('服务地址'), findsOneWidget);
+      expect(find.text('星绘'), findsOneWidget);
 
       // 窗口变宽：换回导航栏，还停在设置页。
       tester.view.physicalSize = const Size(1400, 900);
       await tester.pump();
       expect(find.byType(NavRail), findsOneWidget);
       expect(find.byTooltip('菜单'), findsNothing);
-      expect(find.text('服务地址'), findsOneWidget);
+      expect(find.text('星绘'), findsOneWidget);
       await unmountImageUi(tester);
     });
   });

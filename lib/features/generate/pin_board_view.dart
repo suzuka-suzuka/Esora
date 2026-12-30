@@ -1,5 +1,5 @@
 import 'dart:math';
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/palette.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
+import 'generation_shortcuts.dart';
 import 'image_area.dart' show PinsRail, TransparencyPainter;
+import 'output_picture.dart';
 import 'widgets.dart';
 
 /// 官网的钉图板：一块可以平移、缩放的板子，上面放钉住的图、便签和箭头。
@@ -31,6 +33,8 @@ typedef _Guide = ({bool vertical, double pos, double start, double end});
 
 /// 板子的一条边或一个角。
 typedef _Edge = ({int x, int y});
+
+typedef _Slot = (HistoryEntry?, Rect, Object, int);
 
 class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderStateMixin {
   double _scale = 0.4;
@@ -88,7 +92,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   /// 同一批之间和两批之间的间隔（板子坐标，量的官网）。
   static const _imageGap = 66.0;
   static const _batchGap = 373.0;
-  static const _pendingKey = #pending;
+  Object? get _pendingKey => _c.live?.id;
 
   /// 镜头现在对着哪一批（或生成中的那批、钉图板）。
   Object? _focused;
@@ -98,8 +102,8 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   /// 所以双击看全部、点窄条以后不会被拉回来。
   Object? _target;
 
-  /// 上次排版时各批的左上角（板子坐标），见 [_keepFeedInPlace]。
-  Map<Object, Offset>? _lastGroupOrigins;
+  /// 上次排版时各批的范围（板子坐标），见 [_keepFeedInPlace]。
+  Map<Object, Rect>? _lastGroups;
 
   /// 双击空白处「看全部」时镜头框着的东西。
   static const _overviewKey = #overview;
@@ -154,7 +158,10 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
     // 已经在那了（比如看全部时又双击）：不动，也不白跑一遍动画。
     final there = (s - _scale).abs() < 1e-6 && (o - _offset).distance < 0.5;
     if (_placed && there && !_camera.isAnimating) return;
-    if (_c.settings.reducedMotion || !_placed || instant) {
+    if (_c.settings.reducedMotion ||
+        MediaQuery.disableAnimationsOf(context) ||
+        !_placed ||
+        instant) {
       _camera.stop();
       setState(() {
         _scale = s;
@@ -179,18 +186,17 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
 
   /// 输出画布上各张图的位置（板子坐标）：生成中的那批在最上面，每批从左往右排，靠着钉图板，
   /// 最上面那批的底边和板子对齐。
-  ({List<(HistoryEntry?, Rect)> slots, Map<Object, Rect> groups}) _feedLayout() {
+  ({List<_Slot> slots, Map<Object, Rect> groups}) _feedLayout() {
     final rows = <(Object, List<(HistoryEntry?, double, double)>)>[];
-    if (_c.busy) {
-      final p = _c.params;
-      final generating = _c.task == GenerationTask.generate;
-      final sel = _c.selected;
-      final (w, h) = generating || sel == null
-          ? (p.width.toDouble(), p.height.toDouble())
-          : (sel.width.toDouble(), sel.height.toDouble());
+    final live = _c.live;
+    if (live != null) {
       rows.add((
-        _pendingKey,
-        [for (var i = 0; i < (generating ? p.nSamples : 1); i++) (null, w, h)],
+        live.id,
+        [
+          if (live.variationOf case final source?)
+            (source, source.width.toDouble(), source.height.toDouble()),
+          for (final _ in live.frames) (null, live.width.toDouble(), live.height.toDouble()),
+        ],
       ));
     }
     for (final batch in _c.recentBatches()) {
@@ -218,15 +224,20 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
     }
     // 板上的东西可以拖到框外面，从最右边那样东西算起。
     final left = (_boardShown ? _contentBounds().right : _frame.right) + gap.ceilToDouble();
-    final slots = <(HistoryEntry?, Rect)>[];
+    final slots = <_Slot>[];
     final groups = <Object, Rect>{};
     // 最新的一批（生成中的那批）底边和板子默认那块的底边对齐（官网把板子摆在最新一批旁边）。
     var y = sizes.isEmpty ? 0.0 : pinBoardHeight - sizes.first.height;
     for (final (i, (key, items)) in rows.indexed) {
       final Size(:width, :height) = sizes[i];
       var x = left;
-      for (final (e, w, h) in items) {
-        slots.add((e, Rect.fromLTWH(x, y + (height - h) / 2, w, h)));
+      for (final (index, (e, w, h)) in items.indexed) {
+        slots.add((
+          e,
+          Rect.fromLTWH(x, y + (height - h) / 2, w, h),
+          key,
+          key == _pendingKey ? index : e!.index,
+        ));
         x += w + _imageGap;
       }
       groups[key] = Rect.fromLTWH(left, y, width, height);
@@ -239,13 +250,18 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   /// 画面还停在原来那张（官网的 shiftWorldY：按前后都在的第一批挪了多少来挪镜头）。
   /// 钉图板的位置不跟着排版动，所以看着板子时不挪。
   void _keepFeedInPlace(Map<Object, Rect> groups) {
-    final last = _lastGroupOrigins;
-    _lastGroupOrigins = {for (final e in groups.entries) e.key: e.value.topLeft};
+    final last = _lastGroups;
+    _lastGroups = groups;
     if (last == null || !_placed || _focused == #board) return;
+    final scale = _camera.isAnimating ? _toScale : _scale;
+    final offset = _camera.isAnimating ? _toOffset : _offset;
     for (final MapEntry(:key, value: rect) in groups.entries) {
       final before = last[key];
       if (before == null) continue;
-      final shift = rect.topLeft - before;
+      if (_focused == key && before.size != rect.size) _target = null;
+      final seen = (before.topLeft * scale + offset) & (before.size * scale);
+      if (!seen.overlaps(Offset.zero & _size)) continue;
+      final shift = rect.topLeft - before.topLeft;
       if (shift == Offset.zero) return;
       // 屏幕位置 = 板子坐标 × 缩放 + 偏移：图挪了 shift，偏移就反着挪 shift × 缩放。
       _offset -= shift * _scale;
@@ -329,7 +345,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   /// - 在空白处：只缩小看全部，已经在看全部时镜头本来就在那，不动（回去点图、点窄条）。
   /// 便签、板上东西旁边一点、板子的边、缩放柄自己认双击（选字、自动调整），这里不管；
   /// 看全部时它们都点不了，不用让。
-  void _doubleTap(Offset at, List<(HistoryEntry?, Rect)> feed, Map<Object, Rect> groups) {
+  void _doubleTap(Offset at, List<_Slot> feed, Map<Object, Rect> groups) {
     final overview = _overviewing;
     final item = _itemAt(_toWorld(at));
     if (item is PinnedImage) {
@@ -344,7 +360,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
       return;
     }
     if (!overview && (_nearItem(at) || _nearFrameEdge(at))) return;
-    for (final (entry, rect) in feed) {
+    for (final (entry, rect, _, _) in feed) {
       if (_screenRect(rect).contains(at)) return _restoreFeed(entry, groups);
     }
     if (!widget.feed) return setState(_fit);
@@ -356,6 +372,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   /// 先记下要跟的目标再换选中，镜头就不会在重建时再跟一次。
   void _restoreFeed(HistoryEntry? entry, Map<Object, Rect> groups) {
     final key = entry?.batch ?? _pendingKey;
+    if (key == null) return;
     if (entry != null) {
       _target = key;
       _c.select(entry);
@@ -994,7 +1011,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
 
   Widget _canvas(
     PinBoard board, {
-    List<(HistoryEntry?, Rect)> feed = const [],
+    List<_Slot> feed = const [],
     Map<Object, Rect> groups = const {},
   }) {
     final items = [...board.items.where((i) => i is! BoardArrow)]
@@ -1075,7 +1092,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                   ),
                 ),
               ),
-            for (final (entry, rect) in feed) _feedItem(entry, rect),
+            for (final slot in feed) _feedItem(slot),
             if (shown) ..._frameHandles(),
             for (final item in items) _item(item),
             Positioned.fill(
@@ -1144,62 +1161,40 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   }
 
   /// 输出画布上的一张图（[entry] 为空时是还在生成的那张）。点一下选中，鼠标移上去右上角有钉图按钮。
-  Widget _feedItem(HistoryEntry? entry, Rect world) {
+  Widget _feedItem(_Slot slot) {
+    final (entry, world, batch, index) = slot;
     final rect = _screenRect(world);
     final settings = _c.settings;
-    if (entry == null) {
-      final preview = _c.preview;
-      // 还没有预览时空着（官网是透明的占位图，不转圈）；点一下回去看生成中的那批。
-      Widget body = preview == null
-          ? const SizedBox.expand()
-          : Image.memory(preview, fit: BoxFit.fill, gaplessPlayback: true);
-      if (preview != null && !settings.streamUnprocessed) {
-        body = ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12, tileMode: TileMode.decal),
-          child: body,
-        );
-      }
-      return Positioned.fromRect(
-        key: const ValueKey('pending'),
-        rect: rect,
-        child: GestureDetector(
-          onTap: _c.pendingBatch ? _c.followGeneration : null,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Palette.panel,
-              borderRadius: BorderRadius.circular(3),
-              border: Border.all(color: Palette.border),
-            ),
-            child: ClipRRect(borderRadius: BorderRadius.circular(3), child: body),
-          ),
-        ),
-      );
-    }
-    final selected = _c.selected == entry;
+    final live = entry == null ? _c.live : null;
+    final sample = index - (live?.firstIndex ?? 0);
+    final selected = entry != null && _c.selected == entry && !_c.showingGeneration;
     final shown = selected && _c.showingOriginal ? entry.original ?? entry : entry;
-    final pinned = _c.isPinned(entry);
+    final pinned = entry != null && _c.isPinned(entry);
     final key = 'feed:${identityHashCode(entry)}';
-    final hover = _hover == key;
+    final hover = entry != null && _hover == key;
+    final frame = live?.frames[sample];
+    final empty = frame != null && !frame.hasImage && live?.backing == null;
     return Positioned.fromRect(
-      key: ValueKey(key),
+      key: ValueKey((batch, index)),
       rect: rect,
       child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = key),
+        onEnter: entry == null ? null : (_) => setState(() => _hover = key),
         onExit: (_) => setState(() => _hover = _hover == key ? null : _hover),
         child: GestureDetector(
-          onTap: () => _selectFeed(entry),
+          behavior: HitTestBehavior.opaque,
+          onTap: entry == null ? _c.followGeneration : () => _selectFeed(entry),
           child: Stack(
             fit: StackFit.expand,
             clipBehavior: Clip.none,
             children: [
               CustomPaint(
-                painter: TransparencyPainter(settings.transparencyBackground),
-                child: Image(
-                  image: shown.image,
-                  fit: BoxFit.fill,
-                  gaplessPlayback: true,
-                  filterQuality: FilterQuality.medium,
-                  errorBuilder: (_, _, _) => const ColoredBox(
+                painter: empty ? null : TransparencyPainter(settings.transparencyBackground),
+                child: OutputPicture(
+                  settings: settings,
+                  entry: shown,
+                  live: live,
+                  sample: live == null ? null : sample,
+                  errorBuilder: (_, _, _) => ColoredBox(
                     color: Palette.raised,
                     child: Center(child: Icon(Icons.broken_image_outlined, color: Palette.faint)),
                   ),
@@ -1214,7 +1209,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                   ),
                 ),
               // 变体那批最前面的原图（官网标 ORIGINAL）。
-              if (entry.variationOriginal)
+              if (entry != null && (entry.variationOriginal || batch == _pendingKey))
                 Positioned(
                   left: 10,
                   top: 10,
@@ -1234,7 +1229,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
                     ),
                   ),
                 ),
-              if (hover || pinned)
+              if (entry != null && (hover || pinned))
                 Positioned(
                   right: 6,
                   top: 6,
@@ -1267,7 +1262,7 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
           image: p.entry.image,
           fit: BoxFit.fill,
           gaplessPlayback: true,
-          errorBuilder: (_, _, _) => const ColoredBox(
+          errorBuilder: (_, _, _) => ColoredBox(
             color: Palette.raised,
             child: Center(child: Icon(Icons.broken_image_outlined, color: Palette.faint)),
           ),
@@ -1425,7 +1420,7 @@ class _NoteFrame extends StatelessWidget {
       decoration: BoxDecoration(
         color: const Color(0xFF2A2E52),
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: Palette.faint.withValues(alpha: 0.6), width: 0.8),
+        border: Border.all(color: const Color(0x99ffffff), width: 0.8),
         boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 2))],
       ),
       child: const SizedBox.expand(),
@@ -1434,7 +1429,7 @@ class _NoteFrame extends StatelessWidget {
 }
 
 /// 便签的字（板子坐标，跟着板子一起缩放）。
-const _noteStyle = TextStyle(fontSize: 28, height: 1.35, color: Palette.text);
+const _noteStyle = TextStyle(fontSize: 28, height: 1.35, color: Colors.white);
 
 /// 自动调整大小时便签最宽多宽，再长的行折下来。
 const _noteMaxWidth = 800.0;
@@ -1536,9 +1531,10 @@ class _NoteBodyState extends State<_NoteBody> {
                   maxLines: null,
                   expands: true,
                   style: _noteStyle,
+                  cursorColor: Colors.white,
                   decoration: InputDecoration(
                     hintText: context.l10n.note,
-                    hintStyle: TextStyle(fontSize: 28, color: Palette.faint),
+                    hintStyle: const TextStyle(fontSize: 28, color: Color(0x80ffffff)),
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
@@ -1784,7 +1780,7 @@ class _BoardMenu extends StatelessWidget {
       ],
       builder: (context, menu, _) => InkWell(
         borderRadius: BorderRadius.circular(4),
-        onTap: () => menu.isOpen ? menu.close() : menu.open(),
+        onTap: () => GenerationShortcuts.toggleMenu(context, menu),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
@@ -1797,7 +1793,7 @@ class _BoardMenu extends StatelessWidget {
                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
               const SizedBox(width: 4),
-              const Icon(Icons.keyboard_arrow_down, size: 20, color: Palette.muted),
+              Icon(Icons.keyboard_arrow_down, size: 20, color: Palette.muted),
             ],
           ),
         ),
@@ -1808,6 +1804,7 @@ class _BoardMenu extends StatelessWidget {
 
 /// 板子的底色和网格。[hot]：鼠标停在边上或正在拖边，边框变色。
 class _BoardPainter extends CustomPainter {
+  final theme = Palette.current;
   _BoardPainter(this.frame, this.cell, this.origin, {this.hot = false});
 
   final Rect frame;
@@ -1849,7 +1846,11 @@ class _BoardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BoardPainter old) =>
-      old.frame != frame || old.cell != cell || old.origin != origin || old.hot != hot;
+      old.theme != theme ||
+      old.frame != frame ||
+      old.cell != cell ||
+      old.origin != origin ||
+      old.hot != hot;
 }
 
 /// 箭头和对齐参考线。

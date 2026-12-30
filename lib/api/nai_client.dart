@@ -56,13 +56,13 @@ class AccountInfo {
 
   final bool _regularAllowance;
 
-  /// 常规体力耗尽后，仍可用储备电池的额外体力抵扣。
+  /// 免费额度耗尽后，仍可用储备电池的额外额度抵扣。
   bool get v5Allowance => _regularAllowance || purchasedPercent > 0;
 
-  /// 独立于常规体力的额外额度，可叠加到 400%。
+  /// 独立于免费额度的额外额度，可叠加到 400%。
   final double purchasedPercent;
 
-  /// Opus 常规体力剩余百分比。接口明确标记耗尽时按 0 处理，余额未知时为空。
+  /// Opus 免费额度剩余百分比。接口明确标记耗尽时按 0 处理，余额未知时为空。
   final double? usagePercent;
 }
 
@@ -106,6 +106,7 @@ class NaiClient {
 
   static const generateTimeout = Duration(minutes: 5);
   static const accountTimeout = Duration(seconds: 30);
+  static const xinghuiUrl = 'https://relay.tenshimomone.com';
   static const officialUrl = 'https://image.novelai.net';
 
   /// 把用户填的地址整理成根地址；格式不对时抛 [NaiException]。
@@ -124,10 +125,6 @@ class NaiClient {
       path: uri.path.replaceFirst(RegExp(r'/+$'), ''),
     );
   }
-
-  /// 官方把生成和账户分在两个域名；中转用同一个地址。
-  Uri _accountBase() =>
-      baseUri.host == 'image.novelai.net' ? baseUri.replace(host: 'api.novelai.net') : baseUri;
 
   Uri _resolve(Uri base, String path) => base.replace(path: '${base.path}$path');
 
@@ -408,7 +405,7 @@ class NaiClient {
     if (apiKey.trim().isEmpty) throw NaiException(tr.missingKey);
     final response = await _send(
       () => _http.get(
-        _resolve(_accountBase(), '/user/subscription'),
+        _resolve(baseUri, '/user/subscription'),
         headers: {..._auth, 'Accept': 'application/json'},
       ),
       accountTimeout,

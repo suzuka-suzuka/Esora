@@ -5,26 +5,27 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../l10n/language.dart';
+import 'generation_shortcuts.dart';
 import 'token_usage.dart';
 
-/// 官网左栏里的卡片：深色底、细边框、8 像素圆角。
+/// 官网左栏里的卡片：面板底色、细边框、8 像素圆角。
 class NaiCard extends StatelessWidget {
   const NaiCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(12),
-    this.color = Palette.panel,
+    this.color,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: color,
+        color: color ?? Palette.panel,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: Palette.border, width: 0.8),
       ),
@@ -33,7 +34,7 @@ class NaiCard extends StatelessWidget {
   }
 }
 
-/// 对话框里用的深色圆角底。
+/// 对话框里用的圆角底。
 class PanelBox extends StatelessWidget {
   const PanelBox({super.key, required this.child, this.padding = const EdgeInsets.all(8)});
 
@@ -55,7 +56,7 @@ class SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 6),
-      child: Text(text, style: const TextStyle(fontSize: 14, color: Palette.faint)),
+      child: Text(text, style: TextStyle(fontSize: 14, color: Palette.faint)),
     );
   }
 }
@@ -70,7 +71,7 @@ class SquareButton extends StatelessWidget {
     this.width = 44,
     this.height = 40,
     this.iconSize = 18,
-    this.color = Palette.raised,
+    this.color,
     this.selected = false,
   });
 
@@ -80,7 +81,7 @@ class SquareButton extends StatelessWidget {
   final double width;
   final double height;
   final double iconSize;
-  final Color color;
+  final Color? color;
   final bool selected;
 
   @override
@@ -89,7 +90,7 @@ class SquareButton extends StatelessWidget {
     final button = Opacity(
       opacity: enabled ? 1 : 0.4,
       child: Material(
-        color: selected ? Palette.accent : color,
+        color: selected ? Palette.accent : color ?? Palette.raised,
         borderRadius: BorderRadius.circular(4),
         child: InkWell(
           borderRadius: BorderRadius.circular(4),
@@ -97,7 +98,7 @@ class SquareButton extends StatelessWidget {
           child: SizedBox(
             width: width,
             height: height,
-            child: Icon(icon, size: iconSize, color: selected ? Palette.background : Palette.text),
+            child: Icon(icon, size: iconSize, color: selected ? Palette.onGold : Palette.text),
           ),
         ),
       ),
@@ -199,9 +200,11 @@ class NaiDropdown<T> extends StatelessWidget {
             PopupMenuItem(
               value: item,
               height: 36,
-              child: Text(
-                itemLabel(item),
-                style: TextStyle(color: item == value ? Palette.accent : Palette.text),
+              child: Builder(
+                builder: (_) => Text(
+                  itemLabel(item),
+                  style: TextStyle(color: item == value ? Palette.accent : Palette.text),
+                ),
               ),
             ),
         ],
@@ -350,11 +353,13 @@ class ChipDropdown<T> extends StatelessWidget {
             PopupMenuItem(
               value: item,
               height: 34,
-              child: Text(
-                itemLabel(item),
-                style: TextStyle(
-                  fontSize: 13,
-                  color: item == value ? Palette.accent : Palette.text,
+              child: Builder(
+                builder: (_) => Text(
+                  itemLabel(item),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: item == value ? Palette.accent : Palette.text,
+                  ),
                 ),
               ),
             ),
@@ -516,6 +521,7 @@ class _NumberBoxState extends State<NumberBox> {
       width: widget.width,
       height: widget.height,
       child: TextField(
+        contextMenuBuilder: GenerationShortcuts.textMenu,
         controller: _text,
         focusNode: _focus,
         enabled: widget.enabled,
@@ -813,10 +819,10 @@ class HintText extends StatelessWidget {
 
 /// 点数图标后面跟个数，比如生成按钮右边的「26 ✿」。
 class AnlasAmount extends StatelessWidget {
-  const AnlasAmount(this.amount, {super.key, this.color = Palette.accent, this.size = 15});
+  const AnlasAmount(this.amount, {super.key, this.color, this.size = 15});
 
   final String amount;
-  final Color color;
+  final Color? color;
   final double size;
 
   @override
@@ -826,10 +832,14 @@ class AnlasAmount extends StatelessWidget {
       children: [
         Text(
           amount,
-          style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, color: color),
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: FontWeight.w600,
+            color: color ?? Palette.price,
+          ),
         ),
         const SizedBox(width: 3),
-        Icon(Icons.spa, size: size - 3, color: color),
+        Icon(Icons.spa, size: size - 3, color: color ?? Palette.price),
       ],
     );
   }
@@ -895,7 +905,7 @@ class CardHeader extends StatelessWidget {
                         subtitle!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, color: Palette.muted),
+                        style: TextStyle(fontSize: 11.5, color: Palette.muted),
                       ),
                   ],
                 ),
@@ -1071,6 +1081,10 @@ class _UpwardMenuRoute<T> extends PopupRoute<T> {
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondary) {
+    return Builder(builder: (_) => _buildMenu(context, animation));
+  }
+
+  Widget _buildMenu(BuildContext context, Animation<double> animation) {
     final grow = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
     final list = SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1154,4 +1168,39 @@ class _UpwardMenuLayout extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_UpwardMenuLayout old) => old.anchor != anchor || old.gap != gap;
+}
+
+/// 拖文件进窗口时盖在上面的提示。
+class DropHint extends StatelessWidget {
+  const DropHint({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ColoredBox(
+        color: Palette.background.withValues(alpha: 0.85),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 28),
+            decoration: BoxDecoration(
+              color: Palette.panel,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Palette.accent, width: 1.5),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.file_download_outlined, size: 36, color: Palette.accent),
+                SizedBox(height: 10),
+                Text(
+                  context.l10n.dropToImport,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

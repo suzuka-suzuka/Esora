@@ -14,7 +14,7 @@ const windowChannelName = 'esora/window';
 /// 自定义标题栏的高度（逻辑像素）。
 const windowTitleBarHeight = 34.0;
 
-/// 应用级窗口外壳：在 Windows 上把系统原生标题栏换成深色自绘标题栏。
+/// 应用级窗口外壳：在 Windows 上把系统原生标题栏换成自绘标题栏。
 ///
 /// 挂在 `MaterialApp.builder` 外层，这样无论切到图库、设置，还是打开导演工具、
 /// 画布、大图查看器，顶部标题栏都会稳定留在窗口最上方。
@@ -266,7 +266,7 @@ class _CaptionButtonState extends State<_CaptionButton> {
 
     final Color fg;
     if (widget.isClose && (_hovered || _pressed)) {
-      fg = Palette.text;
+      fg = Colors.white;
     } else if (_hovered || _pressed) {
       fg = Palette.text;
     } else {
@@ -293,6 +293,7 @@ class _CaptionButtonState extends State<_CaptionButton> {
           },
           onTapCancel: () => setState(() => _pressed = false),
           child: AnimatedContainer(
+            key: ValueKey(Palette.current),
             duration: const Duration(milliseconds: 90),
             width: 46,
             color: bg,
@@ -369,7 +370,8 @@ class _EsoraTitleIcon extends StatelessWidget {
 }
 
 class _EsoraIconPainter extends CustomPainter {
-  const _EsoraIconPainter({required this.focused});
+  _EsoraIconPainter({required this.focused});
+  final theme = Palette.current;
 
   final bool focused;
 
@@ -378,7 +380,7 @@ class _EsoraIconPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4.5));
 
-    // 深蓝底块 + 细描边
+    // 底块和细描边
     canvas.drawRRect(rrect, Paint()..color = Palette.panel);
     canvas.drawRRect(
       rrect,
@@ -418,5 +420,6 @@ class _EsoraIconPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_EsoraIconPainter oldDelegate) => oldDelegate.focused != focused;
+  bool shouldRepaint(_EsoraIconPainter oldDelegate) =>
+      oldDelegate.theme != theme || oldDelegate.focused != focused;
 }

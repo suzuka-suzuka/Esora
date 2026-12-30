@@ -170,7 +170,7 @@ class MaskPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5
-          ..color = Palette.accent,
+          ..color = const Color(0xfff5f3c2),
       );
       final i = inner;
       if (i != null) {
@@ -179,7 +179,7 @@ class MaskPainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.5
-            ..color = Palette.accent.withValues(alpha: 0.5),
+            ..color = const Color(0xfff5f3c2).withValues(alpha: 0.5),
         );
       }
     }

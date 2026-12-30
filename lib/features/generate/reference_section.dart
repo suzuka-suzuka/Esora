@@ -16,6 +16,7 @@ import '../../core/png_metadata.dart';
 import '../../core/save_location.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
+import 'generation_shortcuts.dart';
 import 'import_flow.dart';
 import 'widgets.dart';
 
@@ -37,7 +38,7 @@ class _Thumb extends StatelessWidget {
             ? Image.memory(bytes!, fit: BoxFit.cover, gaplessPlayback: true)
             : id != null
             ? CustomPaint(painter: _Checker(id!))
-            : const ColoredBox(
+            : ColoredBox(
                 color: Palette.raised,
                 child: Icon(Icons.data_object, size: 18, color: Palette.muted),
               ),
@@ -101,7 +102,7 @@ class _Notice extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: Text(text, style: const TextStyle(fontSize: 12, color: Palette.warning)),
+      child: Text(text, style: TextStyle(fontSize: 12, color: Palette.warning)),
     );
   }
 }
@@ -269,7 +270,7 @@ class VibeCard extends StatelessWidget {
                   builder: (context, menu, _) => FlatIconButton(
                     icon: Icons.more_vert,
                     tooltip: canExport ? context.l10n.exportFile : context.l10n.encodeBeforeExport,
-                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    onPressed: () => GenerationShortcuts.toggleMenu(context, menu),
                   ),
                 ),
               if (Platform.isAndroid)
@@ -312,7 +313,7 @@ class VibeCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   context.l10n.extraVibeCost(max(0, enabled - 4) * 2 * c.params.nSamples),
-                  style: const TextStyle(fontSize: 13, color: Palette.muted),
+                  style: TextStyle(fontSize: 13, color: Palette.muted),
                 ),
               ),
           ],
@@ -438,7 +439,7 @@ class _VibeTile extends StatelessWidget {
               ),
               const Spacer(),
               if (available.isEmpty)
-                const Text('—', style: TextStyle(color: Palette.muted))
+                Text('—', style: TextStyle(color: Palette.muted))
               else
                 NaiDropdown<double>(
                   value: available.contains(v.informationExtracted)

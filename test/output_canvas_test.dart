@@ -55,7 +55,7 @@ void main() {
     await tester.pump();
     expect(find.byWidgetPredicate((w) => w is PinBoardView && w.feed), findsOneWidget);
 
-    final bKey = find.byKey(ValueKey('feed:${identityHashCode(b)}'));
+    final bKey = find.byKey(ValueKey((b.batch, b.index)));
     expect(bKey, findsOneWidget);
     await tester.tap(bKey);
     // 画布本身认双击（看全部），单击要等双击的时间过了才算。
@@ -111,7 +111,7 @@ void main() {
       ),
     );
     await tester.pump();
-    final aKey = find.byKey(ValueKey('feed:${identityHashCode(a)}'));
+    final aKey = find.byKey(ValueKey((a.batch, a.index)));
     final before = tester.getRect(aKey);
 
     // 非流式开始生成：最上面多了生成中的那批（方图），选中的还是原来那张。
@@ -120,11 +120,11 @@ void main() {
       ..height = 1024;
     c
       ..task = GenerationTask.generate
-      ..pendingBatch = true;
+      ..live = LiveBatch(1024, 1024, 1);
     c.settingsChanged();
     await tester.pump();
     await tester.pump();
-    final pending = find.byKey(const ValueKey('pending'));
+    final pending = find.byKey(ValueKey((c.live!.id, 0)));
     expect(pending, findsOneWidget);
     final after = tester.getRect(aKey);
     expect(after.left, closeTo(before.left, 0.5));
@@ -140,7 +140,7 @@ void main() {
 
     c
       ..task = null
-      ..pendingBatch = false;
+      ..live = null;
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
@@ -190,8 +190,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     final view = tester.getRect(find.byWidgetPredicate((w) => w is PinBoardView && w.feed));
-    Rect item(HistoryEntry e) =>
-        tester.getRect(find.byKey(ValueKey('feed:${identityHashCode(e)}')));
+    Rect item(HistoryEntry e) => tester.getRect(find.byKey(ValueKey((e.batch, e.index))));
 
     // 竖图：上下各留 20 的边，几乎占满整个高度，居中。
     expect(item(big).height, moreOrLessEquals(view.height - 40, epsilon: 1));
@@ -244,7 +243,7 @@ void main() {
     await tester.pump();
     final view = tester.getRect(find.byWidgetPredicate((w) => w is PinBoardView && w.feed));
     expect(find.byTooltip('去钉图板'), findsNothing);
-    Rect shownA() => tester.getRect(find.byKey(ValueKey('feed:${identityHashCode(a)}')));
+    Rect shownA() => tester.getRect(find.byKey(ValueKey((a.batch, a.index))));
     final before = shownA();
 
     c.togglePin(b);
@@ -334,7 +333,7 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await tester.pump();
     }
-    await tester.tap(find.byKey(ValueKey('feed:${identityHashCode(a)}')));
+    await tester.tap(find.byKey(ValueKey((a.batch, a.index))));
     await tester.pump(const Duration(milliseconds: 400));
     await undo();
     expect(c.activeBoard.pins, hasLength(1));
@@ -387,7 +386,7 @@ void main() {
 
     await settle();
     final view = tester.getRect(find.byWidgetPredicate((w) => w is PinBoardView && w.feed));
-    Rect shownA() => tester.getRect(find.byKey(ValueKey('feed:${identityHashCode(a)}')));
+    Rect shownA() => tester.getRect(find.byKey(ValueKey((a.batch, a.index))));
     Rect pinRect() => tester.getRect(find.byKey(ValueKey(c.activeBoard.pins.single.id)).first);
     final framed = shownA();
     expect(find.byTooltip('去钉图板'), findsOneWidget);
@@ -477,7 +476,7 @@ void main() {
 
     await settle();
     final view = tester.getRect(find.byWidgetPredicate((w) => w is PinBoardView && w.feed));
-    Rect shownA() => tester.getRect(find.byKey(ValueKey('feed:${identityHashCode(a)}')));
+    Rect shownA() => tester.getRect(find.byKey(ValueKey((a.batch, a.index))));
     Rect pinRect() => tester.getRect(find.byKey(ValueKey(c.activeBoard.pins.single.id)).first);
     Future<void> doubleTapEmpty() async {
       await tester.tapAt(view.bottomCenter - const Offset(0, 10));
@@ -611,7 +610,7 @@ void main() {
 
     await settle();
     final view = tester.getRect(find.byWidgetPredicate((w) => w is PinBoardView && w.feed));
-    Rect shownA() => tester.getRect(find.byKey(ValueKey('feed:${identityHashCode(a)}')));
+    Rect shownA() => tester.getRect(find.byKey(ValueKey((a.batch, a.index))));
     // 板子的标题栏（加便签）、边都不在，双击看全部也只框生成的图、没有去钉图板的窄条。
     expect(find.byTooltip('加便签'), findsNothing);
     expect(find.byKey(const ValueKey('frame-edge:1,0')), findsNothing);

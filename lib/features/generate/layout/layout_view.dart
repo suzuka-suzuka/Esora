@@ -299,7 +299,7 @@ class _LayoutViewState extends State<LayoutView> {
     switch (n) {
       case LayoutElement e:
         if (e.id == 'divider') {
-          return const Padding(
+          return Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Divider(height: 1, color: Palette.border),
           );
@@ -540,7 +540,7 @@ class _LayoutViewState extends State<LayoutView> {
         color: Palette.panel,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: Palette.border, width: 0.8),
+          side: BorderSide(color: Palette.border, width: 0.8),
         ),
         // 有摘要时（里面的数值能直接改）只有点右边的箭头才展开；只有标题时点哪都展开。
         child: InkWell(
@@ -556,7 +556,7 @@ class _LayoutViewState extends State<LayoutView> {
                     Expanded(
                       child: Text(
                         layoutText(g.title),
-                        style: const TextStyle(fontSize: 14, color: Palette.faint),
+                        style: TextStyle(fontSize: 14, color: Palette.faint),
                       ),
                     ),
                   for (final (i, item) in values.indexed)
@@ -568,7 +568,7 @@ class _LayoutViewState extends State<LayoutView> {
                       ),
                     ),
                   if (values.isEmpty)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(right: 4),
                       child: Icon(Icons.chevron_right, size: 18, color: Palette.muted),
                     )
@@ -578,7 +578,7 @@ class _LayoutViewState extends State<LayoutView> {
                       child: InkWell(
                         borderRadius: const BorderRadius.horizontal(right: Radius.circular(8)),
                         onTap: toggle,
-                        child: const SizedBox(
+                        child: SizedBox(
                           width: 22,
                           height: double.infinity,
                           child: Icon(Icons.chevron_right, size: 18, color: Palette.muted),
@@ -603,10 +603,7 @@ class _LayoutViewState extends State<LayoutView> {
           children: [
             Row(
               children: [
-                Text(
-                  layoutText(g.title),
-                  style: const TextStyle(fontSize: 14, color: Palette.faint),
-                ),
+                Text(layoutText(g.title), style: TextStyle(fontSize: 14, color: Palette.faint)),
                 const Spacer(),
                 ?header,
                 FlatIconButton(
@@ -647,7 +644,7 @@ class _LayoutViewState extends State<LayoutView> {
         continue;
       }
       if (n.id == 'divider') {
-        w = const SizedBox(height: 24, child: VerticalDivider(width: 16, color: Palette.border));
+        w = SizedBox(height: 24, child: VerticalDivider(width: 16, color: Palette.border));
       } else {
         w = widget.buildElement(context, n, ElementSlot(inRow: true, onCollapsePanel: onCollapse));
       }
@@ -905,10 +902,7 @@ class _SummaryCell extends StatelessWidget {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
-                    child: Text(
-                      item.label,
-                      style: const TextStyle(fontSize: 13, color: Palette.muted),
-                    ),
+                    child: Text(item.label, style: TextStyle(fontSize: 13, color: Palette.muted)),
                   ),
                 ),
                 if (item.action case final action?) ...[const SizedBox(width: 4), action],

@@ -142,6 +142,21 @@ extension DirectorActions on GenerateController {
     return addDirectorInput(bytes, name: name, source: entry);
   }
 
+  /// 图库送来的图。输入列表里已经有一样的（从图库或历史栏送过），选中那张，不再加一份。
+  Future<bool> sendFileToDirector(Uint8List bytes, {required String path}) async {
+    final index = directorInputs.indexWhere((input) => listEquals(input.bytes, bytes));
+    if (index >= 0) {
+      selectDirectorInput(index);
+      return true;
+    }
+    final file = File(path);
+    HistoryEntry? source;
+    for (final e in history) {
+      if (e.file?.path == path) source = e;
+    }
+    return addDirectorInput(bytes, name: file.uri.pathSegments.last, source: source);
+  }
+
   void selectDirectorInput(int index) {
     if (index < 0 || index >= directorInputs.length || index == directorIndex) return;
     directorIndex = index;
@@ -178,7 +193,7 @@ extension DirectorActions on GenerateController {
     return upscaleCost(input.width, input.height);
   }
 
-  bool get directorRunning => busy || pixelSnapping;
+  bool get directorRunning => hasTransfers || pixelSnapping;
 
   /// 用当前工具处理选中的输入图，结果放进历史栏最前面并选中（官网也是）。
   Future<void> runDirectorTool() async {
@@ -248,8 +263,11 @@ extension DirectorActions on GenerateController {
       seed: source?.seed ?? 0,
       action: source?.action ?? GenerateAction.generate,
       tool: tool?.id ?? 'upscale',
+      original: source,
       sizeFromImage: true,
       variantIds: tool?.variantIds,
+      // 放大外面拖进来的图时，上面的参数只是编辑框里现有的，和图没关系。
+      hasParams: source?.hasParams ?? false,
       toolParams:
           toolParams ?? (tool == null ? null : {'tool': tool.id, ...directorParams.toJson(tool)}),
     );
@@ -303,7 +321,7 @@ extension DirectorActions on GenerateController {
   /// 导演工具页里 Ctrl+点击历史：是工具结果就把当时的工具和设置填回来；不是就提示。
   bool copyToolSettings(HistoryEntry entry) {
     final json = entry.toolParams;
-    final tool = DirectorTool.values.where((t) => t.id == json?['tool']).firstOrNull;
+    final tool = entry.reusableTool;
     if (json == null || tool == null) {
       _tell(tr.noDirectorSettings);
       return false;

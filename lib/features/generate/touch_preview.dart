@@ -1,14 +1,112 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
-import 'widgets.dart';
+import 'photo_pager.dart';
+
+class OriginalButton extends StatefulWidget {
+  const OriginalButton({super.key, required this.held, required this.onChanged, this.barButton});
+
+  final bool held;
+  final ValueChanged<bool> onChanged;
+  final Widget Function(IconData icon, String tooltip, VoidCallback release)? barButton;
+
+  @override
+  State<OriginalButton> createState() => _OriginalButtonState();
+}
+
+class _OriginalButtonState extends State<OriginalButton> {
+  Object? _press;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onInactive: _release);
+  }
+
+  void _hold(Object press) {
+    if (_press != null) return;
+    _press = press;
+    widget.onChanged(true);
+  }
+
+  void _release() {
+    if (_press == null) return;
+    _press = null;
+    widget.onChanged(false);
+  }
+
+  void _endPointer(PointerEvent event) {
+    if (_press == event.pointer) _release();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.space &&
+        key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _hold(key);
+    if (event is KeyUpEvent && _press == key) _release();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    if (_press != null && widget.barButton != null) {
+      // 按住时工具条可能被移除，等这一帧结束后再通知页面。
+      final release = widget.onChanged;
+      WidgetsBinding.instance.addPostFrameCallback((_) => release(false));
+    }
+    _press = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = context.l10n.showOriginal;
+    final tooltip = touchOnly ? '' : label;
+    final icon = widget.held ? Icons.visibility : Icons.visibility_outlined;
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        label: label,
+        child: Focus(
+          canRequestFocus: false,
+          onKeyEvent: _onKey,
+          onFocusChange: (focused) {
+            if (!focused) _release();
+          },
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) => _hold(event.pointer),
+            onPointerUp: _endPointer,
+            onPointerCancel: _endPointer,
+            child:
+                widget.barButton?.call(icon, tooltip, _release) ??
+                IconButton.filledTonal(
+                  tooltip: tooltip,
+                  onPressed: _release,
+                  icon: Icon(icon, color: widget.held ? Palette.accent : null),
+                ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// 生图和导演工具共用。仅缩放图片，不让按钮和切换条跟着移动。
 class TouchPreview extends StatelessWidget {
-  const TouchPreview({super.key, required this.child, this.fullscreen});
+  const TouchPreview({super.key, required this.child, this.fullscreen, this.canOpen = true});
+
+  final bool canOpen;
 
   final WidgetBuilder? fullscreen;
 
@@ -22,67 +120,21 @@ class TouchPreview extends StatelessWidget {
     return Semantics(
       label: context.l10n.fullscreenPreview,
       hint: context.l10n.pinchToZoom,
-      button: true,
+      button: canOpen,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (context) => Dialog.fullscreen(
-            backgroundColor: Palette.background,
-            child: fullscreen?.call(context) ?? FullscreenImage(child: child),
-          ),
-        ),
+        onTap: !canOpen
+            ? null
+            : () => showDialog<void>(
+                context: context,
+                builder: (context) => Dialog.fullscreen(
+                  // 往下拖关掉时能看到后面的页面，底色由里面自己画。
+                  backgroundColor: Colors.transparent,
+                  child: fullscreen?.call(context) ?? FullscreenImage(child: child),
+                ),
+              ),
         child: _zoom(),
       ),
-    );
-  }
-}
-
-/// 切图时按需重建 InteractiveViewer。开关本身不改变当前的缩放和平移。
-class ImageZoom extends StatefulWidget {
-  const ImageZoom({super.key, required this.imageId, required this.locked, required this.child});
-
-  final Object imageId;
-  final bool locked;
-  final Widget child;
-
-  @override
-  State<ImageZoom> createState() => _ImageZoomState();
-}
-
-class _ImageZoomState extends State<ImageZoom> {
-  Key _key = UniqueKey();
-
-  @override
-  void didUpdateWidget(ImageZoom oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.locked && widget.imageId != oldWidget.imageId) _key = UniqueKey();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      InteractiveViewer(key: _key, minScale: 0.5, maxScale: 16, child: widget.child);
-}
-
-class ZoomLockButton extends StatelessWidget {
-  const ZoomLockButton({super.key, required this.controller, required this.onChanged});
-
-  final GenerateController controller;
-  final VoidCallback onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final locked = controller.settings.lockGalleryZoom;
-    return FlatIconButton(
-      icon: locked ? Icons.lock_outline : Icons.lock_open_outlined,
-      tooltip: locked ? context.l10n.unlockZoom : context.l10n.lockZoom,
-      size: touchOnly ? 44 : 32,
-      color: locked ? Palette.accent : null,
-      onPressed: () {
-        controller.settings.lockGalleryZoom = !locked;
-        controller.settingsChanged();
-        onChanged();
-      },
     );
   }
 }
@@ -99,7 +151,7 @@ class FullscreenImage extends StatefulWidget {
   final Widget child;
   final GenerateController? controller;
   final HistoryEntry? entry;
-  final Widget Function(HistoryEntry)? buildEntry;
+  final Widget Function(HistoryEntry, {required bool load})? buildEntry;
 
   @override
   State<FullscreenImage> createState() => _FullscreenImageState();
@@ -109,64 +161,104 @@ class _FullscreenImageState extends State<FullscreenImage> {
   // 本次浏览的顺序固定，后台生成的新图不会挤走用户正在查看的图。
   late final _items = widget.controller?.history.toList() ?? <HistoryEntry>[];
   late int _index = widget.entry == null ? -1 : _items.indexOf(widget.entry!);
+  bool _holding = false;
+  final _pull = ValueNotifier(0.0);
 
-  void _step(int delta) {
-    setState(() => _index += delta);
-    final controller = widget.controller!;
-    if (controller.history.contains(_items[_index])) controller.select(_items[_index]);
+  @override
+  void dispose() {
+    _pull.dispose();
+    super.dispose();
   }
+
+  void _show(int index) {
+    setState(() {
+      _holding = false;
+      _index = index;
+    });
+    final controller = widget.controller!;
+    if (controller.history.contains(_items[index])) controller.select(_items[index]);
+  }
+
+  void _close() => Navigator.pop(context);
 
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final browse = controller != null && _index >= 0 && _items.length > 1;
+    final browse = controller != null && _index >= 0;
     return Stack(
       fit: StackFit.expand,
       children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => Navigator.pop(context),
-          child: browse
-              ? ImageZoom(
-                  imageId: _items[_index],
-                  locked: controller.settings.lockGalleryZoom,
-                  child: widget.buildEntry!(_items[_index]),
-                )
-              : InteractiveViewer(maxScale: 8, child: widget.child),
-        ),
         if (browse)
-          for (final delta in [-1, 1])
-            if (_index + delta >= 0 && _index + delta < _items.length)
-              Positioned(
-                left: delta < 0 ? 8 : null,
-                right: delta > 0 ? 8 : null,
-                top: 0,
-                bottom: 0,
-                child: Center(
-                  child: SquareButton(
-                    icon: delta < 0 ? Icons.chevron_left : Icons.chevron_right,
-                    tooltip: delta < 0 ? context.l10n.previousImage : context.l10n.nextImage,
-                    height: 44,
-                    iconSize: 24,
-                    onPressed: () => _step(delta),
-                  ),
-                ),
-              ),
+          PhotoPager(
+            ids: _items,
+            index: _index,
+            sizeOf: (i) => Size(_items[i].width.toDouble(), _items[i].height.toDouble()),
+            scaleUp: controller.settings.imageScaleUp,
+            doubleTapScale: 2.5,
+            pull: _pull,
+            onPage: _show,
+            onTap: _close,
+            onDismiss: _close,
+            builder: (_, i, {required current, required load}) {
+              final entry = _items[i];
+              final result = widget.buildEntry!(entry, load: load || current);
+              if (entry.original == null) return result;
+              final show = current && _holding;
+              // 保留解好的结果图，松手时不用再等大图或缩略图。
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Offstage(offstage: show, child: result),
+                  if (show) widget.buildEntry!(entry.original!, load: true),
+                ],
+              );
+            },
+          )
+        else
+          ColoredBox(
+            color: Palette.background,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _close,
+              child: InteractiveViewer(maxScale: 8, child: widget.child),
+            ),
+          ),
         Positioned(
           right: 8,
           top: 8,
-          child: Row(
-            children: [
-              if (browse) ...[
-                Text('${_index + 1} / ${_items.length}'),
-                ZoomLockButton(controller: controller, onChanged: () => setState(() {})),
+          child: ValueListenableBuilder(
+            valueListenable: _pull,
+            builder: (_, pull, child) =>
+                Opacity(opacity: (1 - pull * 3).clamp(0.0, 1.0), child: child),
+            child: Row(
+              children: [
+                if (browse && _items.length > 1)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Palette.panel.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      child: Text(
+                        '${_index + 1} / ${_items.length}',
+                        style: TextStyle(color: Palette.text),
+                      ),
+                    ),
+                  ),
+                if (browse && _items[_index].original != null)
+                  OriginalButton(
+                    key: ObjectKey(_items[_index]),
+                    held: _holding,
+                    onChanged: (held) => setState(() => _holding = held),
+                  ),
+                IconButton.filledTonal(
+                  tooltip: context.l10n.closeFullscreen,
+                  onPressed: _close,
+                  icon: const Icon(Icons.close),
+                ),
               ],
-              IconButton.filledTonal(
-                tooltip: context.l10n.closeFullscreen,
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
-              ),
-            ],
+            ),
           ),
         ),
       ],

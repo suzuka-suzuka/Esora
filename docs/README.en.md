@@ -2,7 +2,7 @@
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · English · [日本語](README.ja.md)
 
-Esora is an independent NovelAI image generation client for Windows and Android. Use a NovelAI persistent token or connect to a compatible service. Esora is unaffiliated with NovelAI.
+Esora is an independent NovelAI image generation client for Windows and Android. Connect to 星绘, NovelAI or another compatible service. Esora is unaffiliated with NovelAI.
 
 ## Choose a language
 
@@ -22,15 +22,25 @@ Download one package from [GitHub Releases](https://github.com/suzuka-suzuka/Eso
 
 ## Connect and generate
 
-1. On the welcome screen, choose **NovelAI** and paste the persistent token starting with `pst-` from your NovelAI account settings. Esora fills in the official URL. For a compatible provider, choose **Third-party** and enter its base URL and API key.
-2. Windows follows the system proxy by default. Android uses the current network and does not automatically read the Wi-Fi proxy. To specify a proxy, turn on **Set proxy manually** and enter an HTTP or mixed port such as `127.0.0.1:7890`. SOCKS ports are unsupported.
-3. Choose **Connect and continue** to verify your key and see your balance. Enter a prompt, review the estimated Anlas cost and generate an image.
+The welcome screen selects **星绘** by default on first launch.
 
-**Skip for now** opens the workspace without saving your connection details. Esora remembers that choice. Select **Not connected** to reopen setup or go to **Settings → Connection** to edit your connection.
+- **星绘** — Paste your full key starting with `skr_`. The service URL `https://relay.tenshimomone.com` is built in.
+- **NovelAI** — Paste the full persistent token starting with `pst-` from your NovelAI account settings. Esora uses `https://image.novelai.net` automatically.
+- **Third-party** — Enter the base URL and API key from your provider.
 
-Esora supports V3 through V5, character prompts and positioning, tag suggestions, prompt snippets and live previews. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections and outpainting.
+Windows follows the system proxy by default. Android uses the current network and does not automatically read the Wi-Fi proxy. To specify a proxy, turn on **Set proxy manually** and enter an HTTP or mixed port such as `127.0.0.1:7890`. SOCKS ports are unsupported.
 
-Drop or paste an image on Windows, or choose one from your phone's gallery, to import its generation settings. Use **Gallery** to search by prompt or seed, mark favorites and reuse settings.
+Choose **Connect and continue** to verify your key and see your balance. Enter a prompt, review the estimated Anlas cost and generate an image.
+
+**Skip for now** opens the workspace without saving your connection details. Esora remembers that choice. Select **Not connected** to reopen setup or go to **Settings → Connection** to switch services or test your connection. A new service replaces your current connection only once you fill in its required fields.
+
+On a phone, tap the prompt bar and open **References** to choose **Device photos**, **App gallery** or **New canvas**.
+
+You can generate up to 50 batches per run. With live preview on, each image in a batch updates in place on the output canvas. Finished images stay visible. For Inpaint and Focused Inpaint, only the masked area changes in the preview.
+
+Esora supports V3 through V5, character prompts and positioning, tag suggestions and prompt snippets. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections and outpainting.
+
+Drop or paste an image on Windows, or choose one from your phone's gallery, to import its generation settings. In **Gallery**, filter all images, favorites or a folder by date. You can search by prompt or seed, mark favorites and reuse settings.
 
 ## Files and privacy
 
@@ -40,7 +50,11 @@ Use **Settings → Images and files** to change where new images and favorites g
 
 Copy and Share use a static PNG without metadata or NovelAI generation data in the alpha channel by default. Save As and history ZIPs have a separate option, off by default. The gallery can also save a clean copy. Originals, Vibe files and reference packs keep their data. Sharing originals outside Esora bypasses these settings.
 
-Android can receive one image for import or multiple images as references (up to 16 images and 128 MiB per share). When viewing multiple images in the gallery or mobile fullscreen history, use the lock button to keep zoom and position between images.
+Android can receive one image for import or multiple images as references (up to 16 images and 128 MiB per share).
+
+Images open fitted to the gallery window. Click the image to hide or show the toolbars. Double-click to switch between fit and original size.
+
+In **Settings → Interface**, choose one of 19 NovelAI themes or set your own background, text and accent colors. On Windows, see **Settings → Shortcuts** for the keyboard controls.
 
 Android runs a foreground service during generation and batches. If a request is interrupted, check your balance before trying again. Esora does not automatically resubmit generation requests.
 

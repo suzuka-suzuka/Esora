@@ -14,7 +14,7 @@ class CostEstimate {
 
   final int anlas;
 
-  /// 第一张图用 V5 体力抵扣（Opus 或中转会员 Key）。
+  /// 第一张图用 V5 额度抵扣（Opus 或中转会员 Key）。
   final bool usesStamina;
 
   /// 单张超过 [maxAnlasPerImage] 点。官网这时显示「生成时间太长」，不让生成。
@@ -54,7 +54,7 @@ CostEstimate? estimateCost(
   if (account == null) return null;
   final v5 = _pricedAsV5(p, action);
   final area = p.width * p.height;
-  // V5 首张抵扣可以使用常规体力或额外体力。
+  // V5 首张抵扣可以使用免费额度或额外额度。
   final allowance = !v5 || account.v5Allowance;
   final free = _opus(account) && allowance && area <= 1048576 && p.effectiveSteps <= 28;
 
@@ -88,7 +88,7 @@ CostEstimate? estimateCost(
 }
 
 /// 放大的点数：按原图面积分档，1MP 以内 1 点，最多 4 点。
-/// 和官网、中转一致，Opus 也照扣、不用体力。超过像素上限时返回 null。
+/// 和官网、中转一致，Opus 也照扣、不用额度。超过像素上限时返回 null。
 int? upscaleCost(int width, int height) {
   final area = width * height;
   if (area <= 0 || area > maxPixels) return null;

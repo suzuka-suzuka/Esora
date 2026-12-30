@@ -10,6 +10,7 @@ import 'package:esora/features/generate/canvas_editor.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
 import 'package:esora/features/generate/history_panel.dart';
+import 'package:esora/features/generate/image_area.dart';
 import 'package:esora/features/generate/position_editor.dart';
 import 'package:esora/features/generate/prompt_box.dart';
 import 'package:esora/features/generate/widgets.dart';
@@ -191,6 +192,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('空白输出区在宽屏、窄屏和手机上都只有星星', (tester) async {
+    await pumpPage(tester, const Size(1400, 900));
+    final output = find.byType(ImageArea);
+    for (final size in const [Size(1400, 900), Size(1000, 800), Size(400, 800), Size(800, 360)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final icons = find.descendant(of: output, matching: find.byType(Icon));
+      expect(tester.widget<Icon>(icons).icon, Icons.auto_awesome, reason: '$size');
+      expect(find.descendant(of: output, matching: find.byType(Text)), findsNothing);
+    }
+  });
+
   testWidgets('手机宽度：底部参数/生成/历史，可拉起提示词/参考图/片段面板，参数整页展开', (tester) async {
     await pumpPage(tester, const Size(400, 800));
     expect(find.text('生成 1 张图'), findsOneWidget);
@@ -244,20 +257,20 @@ void main() {
     expect(find.text('500'), findsOneWidget);
     // 单张免费时提示额度来源，不显示图片序号。
     expect(find.text('0'), findsOneWidget);
-    expect(find.byTooltip('使用 Opus 免费生成额度'), findsOneWidget);
+    expect(find.byTooltip('使用 Opus 免费额度'), findsOneWidget);
     expect(find.byType(StaminaBar), findsNothing);
     final c = tester.widget<GenerateButton>(find.byType(GenerateButton)).controller;
     c.settings.alwaysShowOpusUsageBar = true;
     c.settingsChanged();
     await tester.pumpAndSettle();
-    expect(find.text('Opus 免费生成剩余 73%'), findsOneWidget);
-    expect(find.text('额外体力 300%'), findsOneWidget);
+    expect(find.text('Opus 免费额度 73%'), findsOneWidget);
+    expect(find.text('额外额度 300%'), findsOneWidget);
 
     c.update((p) => p.nSamples = 2);
     await tester.pumpAndSettle();
     expect(c.cost!.anlas, greaterThan(0));
     expect(find.byTooltip('预计消耗点数'), findsOneWidget);
-    expect(find.byTooltip('使用 Opus 免费生成额度'), findsNothing);
+    expect(find.byTooltip('使用 Opus 免费额度'), findsNothing);
 
     c.settings.batchCount = 3;
     c.update((p) => p.nSamples = 1);
@@ -322,7 +335,7 @@ void main() {
     await pumpPage(tester, const Size(1400, 900));
     await tester.tap(find.text('生成 1 张图'));
     await tester.pumpAndSettle();
-    expect(find.text('先填好服务地址和密钥'), findsOneWidget);
+    expect(find.text('请先连接绘图服务'), findsOneWidget);
     expect(find.widgetWithText(AppBar, '设置'), findsOneWidget);
   });
 
@@ -419,6 +432,41 @@ void main() {
     expect(find.text('共 12 批'), findsOneWidget);
     expect(find.text('生成 4 张 × 12 批'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('旧设置和输入的批次数最多 50，到上限禁用加号，冷却上限仍为 3600 秒', (tester) async {
+    final old = AppSettings.fromJson({'batchCount': 999, 'batchCooldown': 9999});
+    expect((old.batchCount, old.batchCooldown), (50, 3600));
+    expect(AppSettings.fromJson({'batchCount': 3.8}).batchCount, 3);
+    expect(AppSettings.fromJson({'batchCount': 1e20}).batchCount, 50);
+
+    final settings = await pumpPage(tester, const Size(1400, 900));
+    await tester.ensureVisible(find.byType(ImageCountSetting));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('换成生成批次'));
+    await tester.pumpAndSettle();
+    final count = find.byKey(const ValueKey('batch-count'));
+    final plus = find.byTooltip('多一批');
+    final button = find.ancestor(of: plus, matching: find.byType(FlatIconButton));
+    Future<void> enter(String value) async {
+      await tester.enterText(count, value);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    await enter('49');
+    expect(tester.widget<FlatIconButton>(button).onPressed, isNotNull);
+    await tester.tap(plus);
+    await tester.pumpAndSettle();
+    expect(settings.batchCount, 50);
+    expect(tester.widget<FlatIconButton>(button).onPressed, isNull);
+    await tester.tap(find.byTooltip('少一批'));
+    await tester.pumpAndSettle();
+    expect(settings.batchCount, 49);
+    await enter('99999999999999999999');
+    expect(settings.batchCount, 50);
+    expect(find.descendant(of: count, matching: find.text('50')), findsOneWidget);
+    expect(tester.widget<FlatIconButton>(button).onPressed, isNull);
   });
 
   testWidgets('在图上摆角色位置：点哪放哪，V4.5 吸附到 5×5 格子', (tester) async {

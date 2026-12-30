@@ -15,6 +15,7 @@ import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
 import 'generate_page.dart' show AnlasPill;
+import 'generation_shortcuts.dart';
 import 'history_panel.dart';
 import 'image_area.dart' show TransparencyPainter;
 import 'import_flow.dart';
@@ -163,39 +164,44 @@ class _DirectorPageState extends State<DirectorPage> {
     final window = MediaQuery.sizeOf(context);
     final wide = window.width >= 1000;
     final phone = usePhoneWorkspace(window, window.width) || (touchOnly && !wide);
-    return ListenableBuilder(
-      listenable: _c,
-      builder: (context, _) {
-        _syncPrompts();
-        if (phone) return _phone();
-        return Scaffold(
-          backgroundColor: Palette.background,
-          body: DropTarget(
-            enable: _isCurrent,
-            onDragEntered: (_) => setState(() => _dragging = true),
-            onDragExited: (_) => setState(() => _dragging = false),
-            onDragDone: _onDrop,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: _main(wide)),
-                      if (wide)
-                        SizedBox(
-                          width: 140,
-                          child: HistoryPanel(controller: _c, directorMode: true),
-                        ),
-                    ],
+    return GenerationShortcuts(
+      controller: _c,
+      director: true,
+      onSubmit: _runTool,
+      child: ListenableBuilder(
+        listenable: _c,
+        builder: (context, _) {
+          _syncPrompts();
+          if (phone) return _phone();
+          return Scaffold(
+            backgroundColor: Palette.background,
+            body: DropTarget(
+              enable: _isCurrent,
+              onDragEntered: (_) => setState(() => _dragging = true),
+              onDragExited: (_) => setState(() => _dragging = false),
+              onDragDone: _onDrop,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: _main(wide)),
+                        if (wide)
+                          SizedBox(
+                            width: 140,
+                            child: HistoryPanel(controller: _c, directorMode: true),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                if (_dragging) const Positioned.fill(child: _DropHint()),
-              ],
+                  if (_dragging) const Positioned.fill(child: _DropHint()),
+                ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -224,7 +230,7 @@ class _DirectorPageState extends State<DirectorPage> {
           ),
         ),
         DecoratedBox(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: Palette.panel,
             border: Border(top: BorderSide(color: Palette.border, width: 0.8)),
           ),
@@ -253,7 +259,7 @@ class _DirectorPageState extends State<DirectorPage> {
                     },
                   ),
                 ),
-              _ToolBar(controller: _c, topBorder: settings != null),
+              _ToolBar(controller: _c, topBorder: settings != null, onRun: _runTool),
             ],
           ),
         ),
@@ -268,6 +274,7 @@ class _DirectorPageState extends State<DirectorPage> {
   }
 
   void _runTool() {
+    if (_c.directorInput == null || _c.directorRunning) return;
     FocusScope.of(context).unfocus();
     if (_historyOpen) _toggleHistory();
     if (!_c.settings.isConnectionSet && _c.directorTool != DirectorTool.pixelSnap) {
@@ -400,7 +407,7 @@ class _DirectorPageState extends State<DirectorPage> {
         final preview = !hasInput && !showResult
             ? _UploadTarget(onUpload: _upload)
             : showResult
-            ? _OutputPanel(controller: c)
+            ? _OutputPanel(controller: c, mobile: true)
             : _InputPanel(controller: c);
         final inputs = !hasInput && !showResult
             ? null
@@ -581,7 +588,7 @@ class _DirectorPageState extends State<DirectorPage> {
                             TextSpan(text: tr.emotionStrength, style: title),
                             TextSpan(
                               text: emotionStrengths[p.emotionDefry],
-                              style: const TextStyle(fontSize: 14, color: Palette.muted),
+                              style: TextStyle(fontSize: 14, color: Palette.muted),
                             ),
                           ],
                         ),
@@ -743,7 +750,7 @@ class _DirectorPageState extends State<DirectorPage> {
                   TextSpan(text: tr.emotionStrength, style: title),
                   TextSpan(
                     text: emotionStrengths[p.emotionDefry],
-                    style: const TextStyle(fontSize: 14, color: Palette.muted),
+                    style: TextStyle(fontSize: 14, color: Palette.muted),
                   ),
                 ],
               ),
@@ -982,6 +989,7 @@ class _ImageFrame extends StatelessWidget {
     required this.image,
     required this.width,
     required this.height,
+    this.frameBuilder,
     this.pixelated = false,
     this.variants,
     this.actions = const [],
@@ -990,6 +998,7 @@ class _ImageFrame extends StatelessWidget {
   });
 
   final ImageProvider? image;
+  final ImageFrameBuilder? frameBuilder;
   final int width;
   final int height;
   final bool pixelated;
@@ -1031,7 +1040,7 @@ class _ImageFrame extends StatelessWidget {
                     child: Padding(
                       padding: EdgeInsets.all(padding),
                       child: image == null
-                          ? const Center(
+                          ? Center(
                               child: FittedBox(
                                 child: Icon(Icons.image, size: 72, color: Palette.raised),
                               ),
@@ -1045,6 +1054,7 @@ class _ImageFrame extends StatelessWidget {
                                     painter: TransparencyPainter('checker'),
                                     child: Image(
                                       image: image!,
+                                      frameBuilder: frameBuilder,
                                       fit: BoxFit.fill,
                                       gaplessPlayback: true,
                                       filterQuality: pixelated
@@ -1114,9 +1124,10 @@ class _InputPanel extends StatelessWidget {
 /// 右边的大图：选中的历史图（工具结果会自动选中），上面是「蒙版 / 生成 / 混合」，
 /// 右下角「当成输入」、复制、下载，左下角尺寸。
 class _OutputPanel extends StatelessWidget {
-  const _OutputPanel({required this.controller});
+  const _OutputPanel({required this.controller, this.mobile = false});
 
   final GenerateController controller;
+  final bool mobile;
 
   @override
   Widget build(BuildContext context) {
@@ -1126,6 +1137,9 @@ class _OutputPanel extends StatelessWidget {
     final error = c.error;
     return _ImageFrame(
       image: e?.image,
+      frameBuilder: mobile && e != null
+          ? (_, child, frame, _) => frame == null ? cachedHistoryThumb(e) ?? child : child
+          : null,
       width: e?.width ?? 1,
       height: e?.height ?? 1,
       pixelated: e?.toolId == DirectorTool.pixelSnap.id,
@@ -1179,7 +1193,7 @@ class _OutputPanel extends StatelessWidget {
                       c.pixelSnapping
                           ? context.l10n.snappingPixels
                           : '${c.busyLabel ?? context.l10n.processingNow}…',
-                      style: const TextStyle(color: Palette.muted),
+                      style: TextStyle(color: Palette.muted),
                     ),
                   ],
                 ),
@@ -1203,7 +1217,7 @@ class _OutputPanel extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.error_outline, size: 18, color: Palette.danger),
+                    Icon(Icons.error_outline, size: 18, color: Palette.dangerText),
                     const SizedBox(width: 8),
                     Flexible(child: SelectableText(error, style: const TextStyle(fontSize: 14))),
                     FlatIconButton(
@@ -1310,7 +1324,7 @@ class _ToggleBlock extends StatelessWidget {
         children: [
           CheckRow(label: label, value: on, onChanged: onChanged),
           const SizedBox(height: 4),
-          Text(on ? onText : offText, style: const TextStyle(fontSize: 13, color: Palette.muted)),
+          Text(on ? onText : offText, style: TextStyle(fontSize: 13, color: Palette.muted)),
         ],
       ),
     );
@@ -1319,10 +1333,11 @@ class _ToggleBlock extends StatelessWidget {
 
 /// 底部工具栏：七个工具，右边「转换」按钮带点数。
 class _ToolBar extends StatelessWidget {
-  const _ToolBar({required this.controller, required this.topBorder});
+  const _ToolBar({required this.controller, required this.topBorder, required this.onRun});
 
   final GenerateController controller;
   final bool topBorder;
+  final VoidCallback onRun;
 
   static IconData _icon(DirectorTool t) => switch (t) {
     DirectorTool.removeBackground => Icons.person_remove_outlined,
@@ -1342,7 +1357,7 @@ class _ToolBar extends StatelessWidget {
       height: 66,
       padding: const EdgeInsets.fromLTRB(16, 12, 20, 12),
       decoration: BoxDecoration(
-        border: topBorder ? const Border(top: BorderSide(color: Palette.border, width: 0.8)) : null,
+        border: topBorder ? Border(top: BorderSide(color: Palette.border, width: 0.8)) : null,
       ),
       child: Row(
         children: [
@@ -1397,7 +1412,7 @@ class _ToolBar extends StatelessWidget {
           const SizedBox(width: 16),
           SizedBox(
             width: 192,
-            child: _TransformButton(controller: c, onRun: c.runDirectorTool),
+            child: _TransformButton(controller: c, onRun: onRun),
           ),
         ],
       ),
@@ -1441,7 +1456,7 @@ class _TransformButton extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
-                          color: Palette.background,
+                          color: Palette.onGold,
                         ),
                       ),
                     ),

@@ -33,13 +33,10 @@ class _CostLine extends StatelessWidget {
       spacing: 8,
       runSpacing: 4,
       children: [
-        Text(
-          context.l10n.estimatedCost,
-          style: const TextStyle(fontSize: 14, color: Palette.muted),
-        ),
+        Text(context.l10n.estimatedCost, style: TextStyle(fontSize: 14, color: Palette.muted)),
         Text(
           text,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.accent),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.accent),
         ),
       ],
     );
@@ -205,10 +202,7 @@ class _EnhanceDialogState extends State<_EnhanceDialog> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Text(
-                  context.l10n.dimensions,
-                  style: const TextStyle(fontSize: 14, color: Palette.muted),
-                ),
+                Text(context.l10n.dimensions, style: TextStyle(fontSize: 14, color: Palette.muted)),
                 Text('${e.width} × ${e.height} → $sizeText', style: const TextStyle(fontSize: 14)),
               ],
             ),
