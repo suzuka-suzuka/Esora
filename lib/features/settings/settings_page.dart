@@ -480,7 +480,28 @@ class _SettingsPageState extends State<SettingsPage> {
     ],
   };
 
+  // 用当前语言最长的文案定宽，切换代理模式或测试状态时两行都不跳动。
+  Size _connectionControlSize() {
+    final labels = [
+      for (final mode in ProxyMode.values) mode.label,
+      tr.testConnection,
+      tr.testingConnection,
+    ];
+    final width = TextPainter.computeWidth(
+      text: TextSpan(
+        text: labels.join('\n'),
+        style: Theme.of(context).textTheme.bodyMedium!
+            .copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    // 为下拉箭头和两侧内边距留出空间。
+    return Size(width.ceilToDouble() + 40, 38);
+  }
+
   List<Widget> _connection() {
+    final controlSize = supportsProxySettings ? _connectionControlSize() : null;
     return [
       ServiceSelector(draft: _draft, onChanged: _applyConnection),
       const SizedBox(height: 18),
@@ -510,21 +531,25 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 4),
         HintText(tr.keyUnreadable, color: Palette.dangerText),
       ],
-      if (supportsProxySettings) ...[
+      if (controlSize != null) ...[
         const SizedBox(height: 18),
         ProxyFields(
           mode: _s.proxyMode,
           baseUrl: _draft.url,
           address: _proxy,
           onChanged: _applyProxy,
+          dropdownSize: controlSize,
         ),
       ],
       const SizedBox(height: 20),
       Row(
         children: [
-          OutlinedButton(
-            onPressed: _testing ? null : _test,
-            child: Text(_testing ? tr.testingConnection : tr.testConnection),
+          SizedBox.fromSize(
+            size: controlSize,
+            child: OutlinedButton(
+              onPressed: _testing ? null : _test,
+              child: Text(_testing ? tr.testingConnection : tr.testConnection),
+            ),
           ),
           const SizedBox(width: 14),
           if (_testMessage != null)
@@ -552,6 +577,7 @@ class ProxyFields extends StatelessWidget {
     required this.address,
     required this.onChanged,
     this.showTitle = true,
+    this.dropdownSize,
   });
 
   final ProxyMode mode;
@@ -559,6 +585,7 @@ class ProxyFields extends StatelessWidget {
   final TextEditingController address;
   final ValueChanged<ProxyMode> onChanged;
   final bool showTitle;
+  final Size? dropdownSize;
 
   @override
   Widget build(BuildContext context) =>
@@ -589,12 +616,16 @@ class ProxyFields extends StatelessWidget {
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          NaiDropdown<ProxyMode>(
-            value: mode,
-            items: ProxyMode.values,
-            itemLabel: (m) => m.label,
-            height: 38,
-            onSelected: onChanged,
+          SizedBox(
+            width: dropdownSize?.width,
+            child: NaiDropdown<ProxyMode>(
+              value: mode,
+              items: ProxyMode.values,
+              itemLabel: (m) => m.label,
+              height: dropdownSize?.height ?? 38,
+              expand: dropdownSize != null,
+              onSelected: onChanged,
+            ),
           ),
           if (mode == ProxyMode.manual) ...[
             const SizedBox(width: 10),

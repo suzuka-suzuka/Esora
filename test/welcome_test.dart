@@ -458,6 +458,53 @@ void main() {
     expect(changes, 7);
   });
 
+  testWidgets('连接设置切换代理和测试连接时，两个控件始终对齐且尺寸不变', (t) async {
+    debugSupportsProxySettings = true;
+    t.view.devicePixelRatio = 1.25;
+    t.view.physicalSize = const Size(1500, 1000);
+    addTearDown(t.view.reset);
+    settings
+      ..baseUrl = NaiClient.xinghuiUrl
+      ..apiKey = 'test';
+    final result = Completer<AccountInfo>();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: SettingsPage(
+            settings: settings,
+            imageStore: UnusedImageStore(),
+            onChanged: () {},
+            clientFactory: (_) => _Client(() => result.future),
+          ),
+        ),
+      ),
+    );
+    final dropdown = find.byType(PopupMenuButton<ProxyMode>);
+    final initial = t.getRect(dropdown);
+    void expectAligned(String label) {
+      // 按钮外层还有点击热区，这里量实际画出边框的 Material。
+      final button = find.widgetWithText(OutlinedButton, label);
+      final border = t.getRect(find.descendant(of: button, matching: find.byType(Material)));
+      expect(t.getRect(dropdown), initial);
+      expect(border.left, initial.left);
+      expect(border.size, initial.size);
+    }
+
+    expectAligned(tr.testConnection);
+    for (final mode in [ProxyMode.manual, ProxyMode.none]) {
+      await tap(t, dropdown);
+      await tap(t, find.text(mode.label).last);
+      expect(settings.proxyMode, mode);
+      expectAligned(tr.testConnection);
+    }
+    await tap(t, find.text(tr.testConnection));
+    expectAligned(tr.testingConnection);
+    result.complete(info);
+    await t.pumpAndSettle();
+    expectAligned(tr.testConnection);
+  });
+
   testWidgets('手机连接设置四种语言都放得下，分类显示内置服务名称或第三方主机', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(320, 640);
