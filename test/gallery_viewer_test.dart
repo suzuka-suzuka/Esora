@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:esora/app/app.dart';
 import 'package:esora/app/palette.dart';
+import 'package:esora/app/status_bar.dart';
 import 'package:esora/app/theme.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/png_metadata.dart';
@@ -23,6 +24,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
+import 'support/status_bar.dart';
 import 'support/test_stores.dart';
 import 'support/widget_io.dart';
 
@@ -52,10 +54,12 @@ void main() {
     bool withParams = false,
     bool jpeg = false,
     double top = 0,
+    double statusBar = 0,
   }) async {
     debugTouchOnly = debugAndroidFiles = touch;
     t.view
       ..physicalSize = touch ? const Size(360, 740) : const Size(1400, 900)
+      ..padding = FakeViewPadding(top: statusBar)
       ..devicePixelRatio = 1;
     addTearDown(t.view.reset);
     const channel = MethodChannel('pasteboard');
@@ -109,14 +113,17 @@ void main() {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (_, child) => Padding(
           padding: EdgeInsets.only(top: top),
-          child: child,
+          child: StatusBarSpace(child: child!),
         ),
-        home: Scaffold(
-          body: GalleryPage(
-            gallery: g,
-            controller: c,
-            onOpenGenerate: () => generate++,
-            onOpenDirector: () => director++,
+        home: StatusBarSpace.page(
+          color: Palette.panel,
+          child: Scaffold(
+            body: GalleryPage(
+              gallery: g,
+              controller: c,
+              onOpenGenerate: () => generate++,
+              onOpenDirector: () => director++,
+            ),
           ),
         ),
       ),
@@ -369,6 +376,68 @@ void main() {
     // 状态栏下面高 700，参数从它的 45% 处开始。
     expect(t.getRect(details), rectMoreOrLessEquals(const Rect.fromLTWH(0, 355, 360, 385)));
     expect(t.getBottomLeft(photo(0)).dy, closeTo(355, 0.001));
+    await finish(t);
+  });
+
+  testWidgets('手机看大图：全程藏起状态栏，图占满屏幕，关掉才放回来，后面的图库不动', (t) async {
+    await start(t, touch: true, statusBar: 40, sizes: [(60, 200)]);
+    final hidden = mockStatusBar(t);
+    final page = find.byType(GalleryPage);
+    const behind = Rect.fromLTWH(0, 40, 360, 700);
+    expect(t.getRect(page), behind);
+    final small = t.getRect(thumb(0));
+
+    await t.tap(thumb(0));
+    await t.pump();
+    expect(hidden, [true]);
+    // 刚打开和系统报告状态栏没了以后，后面的图库都在原处。
+    expect(t.getRect(page), behind);
+    await settle(t);
+    expect(t.getRect(page), behind);
+    expect(t.getRect(pager), const Rect.fromLTWH(0, 0, 360, 740));
+    expect(t.getRect(photo(0)), rectMoreOrLessEquals(const Rect.fromLTWH(69, 0, 222, 740)));
+    expect(
+      t.getTopLeft(inViewer(find.byIcon(Icons.arrow_back))).dy,
+      greaterThanOrEqualTo(46),
+      reason: '按钮让开摄像头',
+    );
+
+    await swipe(t, const Offset(0, -120));
+    expect(t.getTopLeft(details).dy, closeTo(333, 0.001));
+    expect(t.getBottomLeft(photo(0)).dy, closeTo(333, 0.001));
+    await t.tapAt(const Offset(180, 200));
+    await settle(t);
+    expect(details, findsNothing);
+    expect(hidden, [true], reason: '开合参数不碰状态栏');
+
+    // 横过来参数在右边，标题也让开上面。
+    t.view.physicalSize = const Size(740, 360);
+    t.view.padding = const FakeViewPadding(top: 24);
+    await settle(t);
+    await t.tap(find.byTooltip('显示参数'));
+    await settle(t);
+    expect(t.getRect(details), const Rect.fromLTWH(400, 24, 340, 336));
+    t.view.physicalSize = const Size(360, 740);
+    t.view.padding = FakeViewPadding.zero;
+    await settle(t);
+    await t.tapAt(const Offset(180, 200));
+    await settle(t);
+    expect(hidden, [true]);
+
+    // 往下拖关掉，退场动画走的时候状态栏已经回来，图落回缩略图上。
+    final drag = await t.startGesture(t.getCenter(pager));
+    for (var i = 0; i < 10; i++) {
+      await drag.moveBy(const Offset(0, 20));
+    }
+    await drag.up();
+    await t.pump();
+    await t.pump();
+    expect(viewer, findsOneWidget);
+    expect(hidden, [true, false]);
+    await settle(t);
+    expect(viewer, findsNothing);
+    expect(t.getRect(page), behind);
+    expect(t.getRect(thumb(0)), small);
     await finish(t);
   });
 

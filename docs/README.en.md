@@ -44,7 +44,7 @@ Drop or paste an image on Windows, or choose one from your phone's gallery, to i
 
 ## Files and privacy
 
-Esora saves the original PNG returned by the service, including embedded generation parameters. On Windows, images are grouped by date under `Documents\Esora\images\`. Settings, history and logs are under `%APPDATA%\Esora\Esora\`. On Android, generated images go to `Pictures/Esora/` and exported files go to Downloads. Access to photos may be needed to find images from a previous installation.
+Esora saves the original PNG returned by the service, including embedded generation parameters. On Windows, images are saved under `Documents\Esora\images\`. Settings, history and logs are under `%APPDATA%\Esora\Esora\`. On Android, generated images go to `Pictures/Esora/` and exported files go to Downloads. Access to photos may be needed to find images from a previous installation.
 
 Use **Settings → Images and files** to change where new images and favorites go. On Android, choose a subfolder of `Pictures` or `DCIM` in internal storage. Older files stay in place and remain in the gallery.
 

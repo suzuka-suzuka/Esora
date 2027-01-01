@@ -26,6 +26,3 @@ abstract final class Palette {
   static Color get onDanger => current.standard ? background : current.onDanger;
   static Color get added => current.standard ? const Color(0xff8bd8a6) : current.added;
 }
-
-/// 看大图时系统栏和图片底色一致。
-final viewingGalleryPhoto = ValueNotifier(false);

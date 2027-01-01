@@ -227,6 +227,41 @@ void main() {
     await finish(c);
   });
 
+  test('另存为和打包下载的默认名是日期_时分秒_种子，开了模板才按模板', () async {
+    final c = make(MockClient((_) async => _account()));
+    final e = HistoryEntry(
+      params: GenerationParams(prompt: 'rain, sky'),
+      seed: 42,
+      batchSize: 1,
+      bytes: _redPng(20, 22),
+      time: DateTime(2027, 1, 1, 15, 30, 12),
+    );
+    expect(c.downloadName(e), '20270101_153012_42');
+    final archive = ZipDecoder().decodeBytes((await c.zipEntries([e, e])).single);
+    expect(archive.files.map((f) => f.name), [
+      '20270101_153012_42.png',
+      '20270101_153012_42_2.png',
+    ]);
+    // 导演工具的结果没有自己的种子，不写；放大不改画面，照写。
+    HistoryEntry made(String tool) => HistoryEntry(
+      params: e.params,
+      seed: 42,
+      batchSize: 1,
+      tool: tool,
+      bytes: e.bytes,
+      time: e.time,
+    );
+    for (final tool in DirectorTool.values) {
+      expect(c.downloadName(made(tool.id)), '20270101_153012');
+    }
+    expect(c.downloadName(made('upscale')), '20270101_153012_42');
+    c.settings.filenameTemplateEnabled = true;
+    expect(c.downloadName(e), 'rain, sky s-42');
+    c.settings.filenameTemplate = '{type}-{seed}';
+    expect(c.downloadName(made(DirectorTool.lineArt.id)), isNot(contains('42')));
+    await finish(c);
+  });
+
   test('服务器报错：显示中文错误，不进历史', () async {
     final c = make(
       MockClient((request) async {
@@ -260,11 +295,26 @@ void main() {
     await c.generate();
     expect(c.error, isNull);
     expect(calls, 2);
-    // 种子随机时每次都生成。
+    // 种子随机时每次都生成；接着复用它的种子，出来的还是同一张，也拦下。
     c.update((p) => p.seed = null);
     await c.generate();
     await c.generate();
     expect(calls, 4);
+    c.reuse(c.selected!, reuseParams: false, reuseSeed: true);
+    await c.generate();
+    expect(c.error, contains('完全一样'));
+    expect(calls, 4);
+    // 片段里有随机段时每次都不同；写成刚才实际发出的文字就是同一张了。
+    c.settings.chunks = [PromptChunk(label: '色', expansion: '||red|red||')];
+    c.update((p) => p.prompt = '!macro:色!');
+    await c.generate();
+    await c.generate();
+    expect(c.error, isNull);
+    expect(calls, 6);
+    c.update((p) => p.prompt = 'red');
+    await c.generate();
+    expect(c.error, contains('完全一样'));
+    expect(calls, 6);
     c.update(
       (p) => p
         ..model = ImageModel.animeV3
@@ -275,18 +325,24 @@ void main() {
     await finish(c);
   });
 
-  test('没写提示词时不发请求', () async {
-    var calls = 0;
+  test('和官网一样：没写提示词也能生成和增强，只发质量词', () async {
+    final inputs = <String>[];
     final c = make(
-      MockClient((_) async {
-        calls++;
-        return _account();
+      MockClient((request) async {
+        if (request.url.path == '/user/subscription') return _account();
+        inputs.add((jsonDecode(request.body) as Map)['input'] as String);
+        return http.Response.bytes(_redPng(64, 64), 200, headers: {'content-type': 'image/png'});
       }),
-      prompt: ' ',
+      prompt: '',
     );
     await c.generate();
-    expect(c.error, '先写点提示词');
-    expect(calls, 0);
+    expect(c.error, isNull);
+    await c.enhance(c.selected!, strength: 0.5, noise: 0);
+    expect(c.error, isNull);
+    expect(inputs, [
+      'very aesthetic, masterpiece, no text',
+      'very aesthetic, masterpiece, no text, -2::upscaled, blurry::,',
+    ]);
     await finish(c);
   });
 
@@ -1145,6 +1201,7 @@ void main() {
     });
 
     Map<String, Object?> body(http.Request r) => jsonDecode(r.body) as Map<String, Object?>;
+    String saved(HistoryEntry e) => e.file!.uri.pathSegments.last;
 
     testWidgets('增强、变体、放大、导演工具', (tester) async {
       await tester.runAsync(() async {
@@ -1214,6 +1271,7 @@ void main() {
         await c.upscale(entry);
         expect(requests.last.url.path, '/ai/upscale');
         expect(c.history.first.tool, '放大');
+        expect(saved(c.history.first), matches(r'^\d{8}_\d{6}_1(_\d+)?\.png$'));
         expect(c.history.first.width, 64);
         expect(c.history.first.hasParams, isTrue);
 
@@ -1242,6 +1300,8 @@ void main() {
         final drawn = c.history.first;
         expect(drawn.original, same(entry));
         expect(drawn.hasParams, isFalse);
+        // 原图的种子是 1，不写进文件名；重名的序号从 2 开始。
+        expect(saved(drawn), matches(r'^\d{8}_\d{6}(_[2-9])?\.png$'));
         await c.upscale(drawn);
         expect((c.history.first.toolId, c.history.first.hasParams), ('upscale', false));
         await c.upscaleDirectorInput();
@@ -1281,6 +1341,9 @@ void main() {
         expect(body(requests.last).containsKey('prompt'), false);
         expect(c.history.length, before + 3);
         expect(c.history.first.variants.length, 3);
+        final names = c.history.take(3).map(saved).toSet();
+        expect(names, hasLength(3));
+        expect(names, everyElement(matches(r'^\d{8}_\d{6}(_[2-9])?\.png$')));
         expect(c.history.first.variant, '蒙版');
         expect(c.history.first.tool, '移除背景');
         await finish(c);
@@ -1303,7 +1366,7 @@ void main() {
         c.setDirectorTool(DirectorTool.removeBackground);
         await c.runDirectorTool();
         expect(c.error, isNull);
-        expect(c.selected!.file!.path, endsWith('bg-removal-3-1.png'));
+        expect(c.selected!.file!.path, endsWith('bg-removal--1.png'));
         expect(c.selected!.variants, hasLength(3));
         expect(c.selected!.variants.map((e) => e.original), everyElement(same(source)));
 

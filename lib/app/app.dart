@@ -15,6 +15,7 @@ import '../features/settings/welcome_page.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../l10n/language.dart';
 import 'palette.dart';
+import 'status_bar.dart';
 import 'shell.dart';
 import 'theme.dart';
 import 'version.dart';
@@ -123,17 +124,14 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
         value: systemUiStyle,
         child: WindowFrame(
           child: ValueListenableBuilder(
-            valueListenable: viewingGalleryPhoto,
+            valueListenable: viewingPhoto,
             builder: (_, viewing, child) => TweenAnimationBuilder<double>(
               tween: Tween(end: viewing ? 1.0 : 0.0),
               duration: const Duration(milliseconds: 240),
               // 只动画大图的进出，切换配色时系统栏和页面同一帧换色。
               builder: (_, t, child) => ColoredBox(
                 color: Color.lerp(Palette.panel, Palette.background, t)!,
-                child: SafeArea(
-                  left: false,
-                  right: false,
-                  bottom: false,
+                child: StatusBarSpace(
                   child: ColoredBox(
                     color: Color.lerp(Palette.inset, Palette.background, t)!,
                     child: SafeArea(top: false, child: child!),
@@ -146,30 +144,33 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
           ),
         ),
       ),
-      home: _showWelcome
-          ? WelcomePage(
-              settings: widget.settings,
-              settingsStore: widget.settingsStore,
-              clientFactory: widget.clientFactory,
-              onLanguageChanged: () => setState(_resolveLanguage),
-              onFinished: (account) => setState(() {
-                _initialAccount = account;
-                _showWelcome = false;
-              }),
-            )
-          : AppShell(
-              settings: widget.settings,
-              clientFactory: widget.clientFactory,
-              initialAccount: _initialAccount,
-              settingsStore: widget.settingsStore,
-              imageStore: widget.imageStore,
-              vibeCache: widget.vibeCache,
-              vibeStore: widget.vibeStore,
-              onThemeChanged: _changeTheme,
-              historyStore: widget.historyStore,
-              galleryStore: widget.galleryStore,
-              onLanguageChanged: () => setState(_resolveLanguage),
-            ),
+      home: StatusBarSpace.page(
+        color: Palette.panel,
+        child: _showWelcome
+            ? WelcomePage(
+                settings: widget.settings,
+                settingsStore: widget.settingsStore,
+                clientFactory: widget.clientFactory,
+                onLanguageChanged: () => setState(_resolveLanguage),
+                onFinished: (account) => setState(() {
+                  _initialAccount = account;
+                  _showWelcome = false;
+                }),
+              )
+            : AppShell(
+                settings: widget.settings,
+                clientFactory: widget.clientFactory,
+                initialAccount: _initialAccount,
+                settingsStore: widget.settingsStore,
+                imageStore: widget.imageStore,
+                vibeCache: widget.vibeCache,
+                vibeStore: widget.vibeStore,
+                onThemeChanged: _changeTheme,
+                historyStore: widget.historyStore,
+                galleryStore: widget.galleryStore,
+                onLanguageChanged: () => setState(_resolveLanguage),
+              ),
+      ),
     );
   }
 }

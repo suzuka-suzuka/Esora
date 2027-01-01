@@ -11,8 +11,11 @@ import 'package:esora/core/touch.dart';
 import 'package:esora/features/generate/director_page.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
+import 'package:esora/features/generate/image_area.dart';
 import 'package:esora/features/generate/import_flow.dart';
 import 'package:esora/features/generate/layout/page_layout.dart';
+import 'package:esora/features/generate/output_picture.dart';
+import 'package:esora/features/generate/photo_pager.dart';
 import 'package:esora/features/generate/prompt_field.dart';
 import 'package:esora/features/generate/touch_preview.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -202,6 +205,8 @@ void main() {
   });
 
   testWidgets('图片工具栏：按住眼睛看原图，松开、取消、失焦或选别的图都恢复', (tester) async {
+    debugTouchOnly = false;
+    addTearDown(() => debugTouchOnly = null);
     final c = makeController();
     c.settings.simpleOutputViewer = true;
     final source = HistoryEntry(
@@ -223,8 +228,9 @@ void main() {
     await pump(tester, c);
     const label = '按住查看原图';
     final eye = find.bySemanticsLabel(label);
-    final picture = find.descendant(of: find.byType(TouchPreview), matching: find.byType(Image));
+    final picture = find.descendant(of: find.byType(OutputPicture), matching: find.byType(Image));
     void check(bool held) {
+      expect(find.byType(PhotoPager), findsNothing);
       expect(c.selected, same(result));
       expect(c.showingOriginal, held);
       expect(tester.widget<Image>(picture).image, (held ? source : result).image);
@@ -335,13 +341,10 @@ void main() {
     await finish(tester, c);
   });
 
-  testWidgets('手机宽度的导演工具：一张大图切原图和结果，底栏选工具、开历史，返回键先关历史', (tester) async {
+  Future<void> pumpDirector(WidgetTester tester, GenerateController c) async {
     tester.view.physicalSize = const Size(392, 850);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final c = makeController();
-    final png = await tester.runAsync(() => solidPng(64, 96));
-    await tester.runAsync(() => c.addDirectorInput(png!, name: 'a.png'));
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(),
@@ -363,6 +366,15 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('手机宽度的导演工具：一张大图切原图和结果，底栏选工具、开历史，返回键先关历史', (tester) async {
+    debugTouchOnly = false;
+    addTearDown(() => debugTouchOnly = null);
+    final c = makeController();
+    final png = await tester.runAsync(() => solidPng(64, 96));
+    await tester.runAsync(() => c.addDirectorInput(png!, name: 'a.png'));
+    await pumpDirector(tester, c);
     expect(find.text('导演工具'), findsOneWidget);
     expect(find.text('64 × 96'), findsOneWidget, reason: '先看原图');
 
@@ -393,7 +405,224 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('历史'), findsNothing);
     expect(find.text('导演工具'), findsOneWidget);
+
+    // 电脑上的窄窗口也用这个布局，结果仍是单图。
+    final output = await tester.runAsync(() => solidPng(64, 96, Colors.blue));
+    c.history.addAll([
+      for (final seed in [1, 2])
+        HistoryEntry(
+          params: GenerationParams(width: 64, height: 96),
+          seed: seed,
+          batchSize: 1,
+          bytes: output,
+        ),
+    ]);
+    c.select(c.history.first);
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoPager), findsNothing);
+    final center = tester.getCenter(find.image(c.history.first.image));
+    await tester.dragFrom(center, const Offset(-200, 0));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    expect(c.selected, same(c.history.first));
+    expect(find.byType(FullscreenImage), findsNothing);
     await finish(tester, c);
+  });
+
+  testWidgets('手机导演工具：输入图不翻页，结果和全屏共用历史，像素修整不插值，按住眼睛看原图', (t) async {
+    debugTouchOnly = true;
+    addTearDown(() => debugTouchOnly = null);
+    final c = makeController();
+    c.settings
+      ..imageScaleUp = false
+      ..transparencyBackground = 'red';
+    final source = HistoryEntry(
+      params: GenerationParams(width: 64, height: 96),
+      seed: 5,
+      batchSize: 1,
+      bytes: await t.runAsync(() => solidPng(64, 96)),
+    );
+    final pixels = HistoryEntry(
+      params: source.params,
+      seed: source.seed,
+      batchSize: 1,
+      width: 16,
+      height: 24,
+      bytes: await t.runAsync(() => solidPng(16, 24, Colors.blue)),
+      tool: DirectorTool.pixelSnap.id,
+      original: source,
+    );
+    c.history.addAll([pixels, source]);
+    c.select(pixels);
+    await t.runAsync(() => c.sendToDirector(source));
+    await pumpDirector(t, c);
+    final input = find.byType(TouchPreview);
+    expect(find.descendant(of: input, matching: find.byType(InteractiveViewer)), findsOneWidget);
+    expect(find.byType(PhotoPager), findsNothing);
+    await t.drag(input, const Offset(-200, 0));
+    await t.pumpAndSettle();
+    expect(c.selected, same(pixels));
+    expect(find.byType(FullscreenImage), findsNothing);
+    await t.tap(find.text('结果'));
+    await t.pumpAndSettle();
+
+    final pager = find.byType(PhotoPager).hitTestable();
+    final current = find.descendant(of: pager, matching: find.byType(RawImage)).hitTestable();
+    int? width() => t.widgetList<RawImage>(current).singleOrNull?.image?.width;
+    Future<void> checkPixels() async {
+      await pumpUntilIo(t, () => width() == pixels.width);
+      expect(c.selected, same(pixels));
+      expect(t.widget<RawImage>(current).filterQuality, FilterQuality.none);
+      expect(t.getSize(current).width, closeTo(t.getSize(pager).width, 0.01));
+      final background = find.ancestor(
+        of: current,
+        matching: find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is TransparencyPainter,
+        ),
+      );
+      expect((t.widget<CustomPaint>(background).painter as TransparencyPainter).mode, 'checker');
+    }
+
+    Future<void> swipe(double dx) async {
+      await t.timedDrag(pager, Offset(dx, 0), const Duration(milliseconds: 200));
+      await t.pumpAndSettle();
+    }
+
+    await checkPixels();
+    await swipe(-200);
+    expect(c.selected, same(source));
+    expect(find.text('64 × 96'), findsOneWidget);
+    expect(find.byType(FullscreenImage), findsNothing);
+    await t.tap(pager);
+    await t.pump();
+    expect(find.byType(FullscreenImage), findsOneWidget);
+    await t.pumpAndSettle();
+    final eye = find.bySemanticsLabel('按住查看原图');
+    expect(eye, findsNothing);
+    await swipe(200);
+    await checkPixels();
+    final hold = await t.startGesture(t.getCenter(eye));
+    await t.pump();
+    await pumpUntilIo(t, () => width() == source.width);
+    await pixels.image.evict();
+    await hold.up();
+    await t.pump();
+    expect(width(), pixels.width, reason: '松开时第一帧就恢复像素图');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('16 × 24'), findsOneWidget);
+    await checkPixels();
+    await finish(t, c);
+  });
+
+  testWidgets('手机导演工具的结果绕双指中心放大，放大后只平移，换图重新适应', (t) async {
+    debugTouchOnly = true;
+    addTearDown(() => debugTouchOnly = null);
+    final c = makeController();
+    final bytes = await t.runAsync(() => solidPng(64, 96));
+    final [first, second] = [
+      for (final seed in [2, 1])
+        HistoryEntry(
+          params: GenerationParams(width: 64, height: 96),
+          seed: seed,
+          batchSize: 1,
+          bytes: bytes,
+        ),
+    ];
+    c.history.addAll([first, second]);
+    c.select(first);
+    await pumpDirector(t, c);
+    final pager = find.byType(PhotoPager);
+    final center = t.getCenter(pager);
+    Rect rect(HistoryEntry entry) =>
+        t.getRect(find.byWidgetPredicate((w) => w is OutputPicture && w.entry == entry));
+    final fit = rect(first);
+    final a = await t.startGesture(center + const Offset(120, 0));
+    await a.moveBy(const Offset(-130, 0));
+    await t.pump();
+    final b = await t.startGesture(center + const Offset(50, 0));
+    for (var i = 0; i < 4; i++) {
+      await a.moveBy(const Offset(-12.5, 0));
+      await b.moveBy(const Offset(17.5, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await b.up();
+    await a.up();
+    await t.pumpAndSettle();
+    final zoomed = rect(first);
+    expect(zoomed.width, closeTo(3 * fit.width, 0.01));
+    expect(zoomed.center.dx + 20 * 3, closeTo(center.dx + 30, 0.01));
+    await t.drag(pager, const Offset(-210, 0));
+    await t.pumpAndSettle();
+    expect(c.selected, same(first));
+    expect(rect(first).center.dx, lessThan(zoomed.center.dx - 120));
+    await t.drag(pager, const Offset(-600, 0));
+    await t.pumpAndSettle();
+    expect(c.selected, same(first));
+    expect(rect(first).right, closeTo(t.getRect(pager).right, 0.01));
+    c.select(second);
+    await t.pump();
+    expect(rect(second), fit);
+    await finish(t, c);
+  });
+
+  testWidgets('手机导演工具：运行时不能翻页，拖动结果时切换条、尺寸和按钮不动', (t) async {
+    debugTouchOnly = true;
+    addTearDown(() => debugTouchOnly = null);
+    final c = makeController();
+    final bytes = await t.runAsync(() => solidPng(64, 96));
+    final batch = Object();
+    const tool = DirectorTool.removeBackground;
+    final variants = [
+      for (final (index, variant) in tool.variantIds!.indexed)
+        HistoryEntry(
+          params: GenerationParams(width: 64, height: 96),
+          seed: 5,
+          batch: batch,
+          index: index,
+          batchSize: 3,
+          bytes: bytes,
+          tool: tool.id,
+          variant: variant,
+        ),
+    ];
+    for (final entry in variants) {
+      entry.variants = variants;
+    }
+    c.history.addAll(variants);
+    c.select(variants.first);
+    await pumpDirector(t, c);
+    final pager = find.byType(PhotoPager);
+    final center = t.getCenter(pager);
+    c.pixelSnapping = true;
+    c.directorParamsChanged();
+    await t.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await t.dragFrom(center, const Offset(-200, 0));
+    await t.tapAt(center);
+    await t.pump();
+    expect(c.selected, same(variants.first));
+    expect(find.byType(FullscreenImage), findsNothing);
+    c.pixelSnapping = false;
+    c.directorParamsChanged();
+    await t.pumpAndSettle();
+
+    List<Rect> controls() => [
+      t.getRect(find.text('蒙版')),
+      t.getRect(find.text('64 × 96')),
+      t.getRect(find.byIcon(Icons.download_outlined)),
+    ];
+    final before = controls();
+    final finger = await t.startGesture(center);
+    await finger.moveBy(const Offset(-30, 0));
+    await finger.moveBy(const Offset(-140, 0));
+    await t.pump();
+    expect(controls(), before);
+    expect(c.selected, same(variants.first));
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(c.selected, same(variants[1]));
+    await finish(t, c);
   });
 
   testWidgets('权重高亮：{} [] 和数字权重换颜色', (tester) async {

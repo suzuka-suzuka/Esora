@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../api/models.dart';
 import '../../app/palette.dart';
+import '../../app/status_bar.dart';
 import '../../core/image_store.dart';
 import '../../core/local_image.dart';
 import '../../core/touch.dart';
@@ -43,8 +44,8 @@ Future<void> openGalleryViewer(
   required VoidCallback onOpenDirector,
 }) async {
   final still = controller.settings.reducedMotion || MediaQuery.disableAnimationsOf(context);
-  viewingGalleryPhoto.value = true;
-  await Navigator.of(context).push(
+  await pushPhoto(
+    context,
     PageRouteBuilder<void>(
       // 往下拖的时候要看得到后面的图库。
       opaque: false,
@@ -67,7 +68,6 @@ Future<void> openGalleryViewer(
       reverseTransitionDuration: still ? Duration.zero : const Duration(milliseconds: 240),
     ),
   );
-  viewingGalleryPhoto.value = false;
 }
 
 class GalleryViewer extends StatefulWidget {
@@ -100,7 +100,7 @@ class _GalleryViewerState extends State<GalleryViewer> with SingleTickerProvider
   double? _held;
   bool _wide = false;
 
-  /// 大图实际占的地方，不含上面的状态栏或标题栏。
+  /// 大图实际占的地方，不含电脑上的标题栏。
   Size _area = Size.zero;
   bool _controls = true;
   Timer? _opening;
@@ -342,7 +342,7 @@ class _GalleryViewerState extends State<GalleryViewer> with SingleTickerProvider
             color: Palette.panel,
             shape: Border(left: BorderSide(color: Palette.border)),
             clipBehavior: Clip.antiAlias,
-            child: details,
+            child: SafeArea(left: false, right: false, bottom: false, child: details),
           )
         : const SizedBox.expand(),
   );

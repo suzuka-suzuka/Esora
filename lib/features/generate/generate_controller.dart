@@ -73,7 +73,7 @@ class HistoryEntry {
   }) : toolId = imageToolId(tool),
        hasParams = switch (imageToolId(tool)) {
          'upscale' => hasParams ?? original?.hasParams ?? true,
-         final id => DirectorTool.values.every((t) => t.id != id),
+         final id => !isDirectorResult(id),
        },
        variantId = switch (variant) {
          '蒙版' => 'mask',
@@ -1485,7 +1485,7 @@ class GenerateController extends ChangeNotifier {
             ? 'Esora-image-${start + archive.length + 1}.png'
             : settings.filenameTemplateEnabled
             ? '${downloadName(e)}.$ext'
-            : e.file?.uri.pathSegments.last ?? '${e.seed}.$ext';
+            : e.file?.uri.pathSegments.last ?? '${downloadName(e)}.$ext';
         final n = names[name] = (names[name] ?? 0) + 1;
         if (n > 1) {
           final dot = name.lastIndexOf('.');
@@ -1505,15 +1505,14 @@ class GenerateController extends ChangeNotifier {
 
   // ---------------------------------------------------------------- 文件名
 
-  /// 另存为、打包下载时的文件名（不含扩展名）：开了文件名模板时按模板，
-  /// 否则是官网默认的「提示词前 80 个字 s-种子」。
+  /// 另存为、打包下载时的文件名（不含扩展名）：开了文件名模板时按模板，否则和自动存的图一样。
   String downloadName(HistoryEntry e) =>
       (settings.filenameTemplateEnabled ? _templateName(filenameMeta(e)) : null) ??
-      defaultDownloadName(e.params.prompt, e.seed);
+      defaultImageName(e.time, isDirectorResult(e.toolId) ? null : e.seed);
 
   FilenameMeta filenameMeta(HistoryEntry e) => FilenameMeta(
     prompt: e.params.prompt,
-    seed: e.seed,
+    seed: isDirectorResult(e.toolId) ? null : e.seed,
     date: e.time,
     model: e.params.wireModel,
     modelName: _modelName(e.params),
@@ -1566,7 +1565,6 @@ class GenerateController extends ChangeNotifier {
   /// 生成前检查，有问题返回说明。
   String? validate() {
     final p = params;
-    if (p.prompt.trim().isEmpty && p.activeCharacters.isEmpty) return tr.enterPromptFirst;
     if (p.width % 64 != 0 || p.height % 64 != 0) return tr.dimensionMultiple;
     if (p.width * p.height > maxPixels) return tr.imagePixelLimit(maxPixels);
     final seed = p.seed;
@@ -1619,14 +1617,13 @@ class GenerateController extends ChangeNotifier {
     if (!_ready()) return;
     final problem = validate();
     if (problem != null) return _fail(problem);
-    // 官网：固定种子、参数和上一次完全一样时不再生成（结果会一模一样）。
-    final key = _generationKey();
-    if (key != null && key == _lastGenerationKey) {
-      return _fail(tr.duplicateGeneration);
-    }
-
     final request = _resolvePrompts(_requestParams());
     final seed = request.seed ?? randomSeed();
+    // 官网：固定种子、参数和上一次完全一样时不再生成（结果会一模一样）。上一次是随机种子
+    // 也算，不然接着复用它的种子，出来的还是同一张。
+    final key = _generationKey(request.copy()..seed = seed);
+    if (!_isRandom(params) && key == _lastGenerationKey) return _fail(tr.duplicateGeneration);
+
     final base = baseImage;
     await _run(GenerationTask.generate, (client) async {
       final _PreparedBase? prepared;
@@ -1744,20 +1741,20 @@ class GenerateController extends ChangeNotifier {
 
   String? _lastGenerationKey;
 
-  /// 判断「和上一次完全一样」用的指纹。种子随机、提示词里有随机段时返回 null（每次都会不同）。
-  String? _generationKey() {
-    final p = params;
-    if (p.seed == null) return null;
-    final texts = [
-      p.prompt,
-      p.negativePrompt,
-      for (final c in p.characters) ...[c.prompt, c.uc],
-    ];
-    if (texts.any(hasRandomizer)) return null;
+  /// 种子随机，或者提示词里（连同片段的内容）有随机段，每次生成都会不同。
+  bool _isRandom(GenerationParams p) =>
+      p.seed == null ||
+      [
+        p.prompt,
+        p.negativePrompt,
+        for (final c in p.characters) ...[c.prompt, c.uc],
+      ].any((s) => hasRandomizer(expandMacros(s, settings.promptChunks)));
+
+  /// 判断「和上一次完全一样」用的指纹，[p] 里是实际发出的提示词和种子。
+  String _generationKey(GenerationParams p) {
     final base = baseImage;
     return jsonEncode({
-      'params': _requestParams().toJson(),
-      'chunks': settings.promptChunks,
+      'params': p.toJson(),
       'base': base == null
           ? null
           : [identityHashCode(base.bytes), base.mask?.cells.join(), base.focusArea?.toString()],
@@ -2382,9 +2379,6 @@ class GenerateController extends ChangeNotifier {
     bool max = false,
   }) async {
     if (!_ready()) return;
-    if (params.prompt.trim().isEmpty && params.activeCharacters.isEmpty) {
-      return _fail(tr.enhanceNeedsPrompt);
-    }
     final useMax = max && params.model.isV5;
     final request = _resolvePrompts(
       _enhanceParams(entry, strength: strength, noise: noise, scale: useMax ? 1 : scale),
@@ -2569,12 +2563,13 @@ class GenerateController extends ChangeNotifier {
         }
       }
       final time = DateTime.now();
+      final fileSeed = isDirectorResult(tool) ? null : actualSeed;
       String? name;
       if (settings.filenameTemplateEnabled) {
         name = _templateName(
           FilenameMeta(
             prompt: params.prompt,
-            seed: actualSeed,
+            seed: fileSeed,
             date: time,
             model: params.wireModel,
             modelName: _modelName(params),
@@ -2588,7 +2583,7 @@ class GenerateController extends ChangeNotifier {
       }
       File? file;
       try {
-        file = await imageStore.save(bytes, seed: actualSeed, time: time, name: name);
+        file = await imageStore.save(bytes, seed: fileSeed, time: time, name: name);
       } on FileSystemException catch (e) {
         saveError ??= tr.saveGeneratedFailed(e.message, e.path ?? '');
       }

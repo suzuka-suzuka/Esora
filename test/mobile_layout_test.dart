@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:esora/api/generation.dart';
@@ -19,6 +20,7 @@ import 'package:esora/features/generate/history_panel.dart';
 import 'package:esora/features/generate/image_area.dart';
 import 'package:esora/features/generate/import_flow.dart';
 import 'package:esora/features/generate/mobile_layout.dart';
+import 'package:esora/features/generate/output_picture.dart';
 import 'package:esora/features/generate/photo_pager.dart';
 import 'package:esora/features/generate/touch_preview.dart';
 import 'package:esora/features/generate/widgets.dart';
@@ -28,6 +30,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'image_ops_test.dart' show solidPng;
+import 'support/status_bar.dart';
 import 'support/test_stores.dart';
 import 'support/widget_io.dart';
 
@@ -36,6 +39,11 @@ void main() {
   late GenerateController c;
   final bar = find.byKey(const ValueKey('mobile-prompt-bar'));
   final history = find.byType(HistoryPanel);
+  final preview = find.byType(OutputPreview);
+  final fullPager = find.descendant(
+    of: find.byType(FullscreenImage),
+    matching: find.byType(PhotoPager),
+  );
   final historyScroll = find.descendant(of: history, matching: find.byType(Scrollable));
   final photos = find.descendant(of: history, matching: find.byType(Image));
 
@@ -239,6 +247,52 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('生成页和导演工具的全屏预览藏起状态栏占满屏幕，关掉才放回来', (t) async {
+    t.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(360, 740)
+      ..padding = const FakeViewPadding(top: 40);
+    addTearDown(t.view.reset);
+    final hidden = mockStatusBar(t);
+    await t.pumpWidget(
+      EsoraApp(
+        settings: AppSettings(language: AppLanguage.simplified, welcomeCompleted: true),
+        settingsStore: MemorySettingsStore(),
+        imageStore: ImageStore(Directory('${temp.path}/images')),
+      ),
+    );
+    await settle(t);
+    c = t.widget<GeneratePage>(find.byType(GeneratePage)).controller!;
+    await fillHistory(t);
+    final frame = t.getRect(find.byType(Navigator).first);
+    final screen = Rect.fromLTRB(0, frame.top - 40, frame.right, frame.bottom);
+
+    Future<void> check(Finder page, Finder picture) async {
+      final behind = t.getRect(page);
+      expect(behind, frame);
+      hidden.clear();
+      await t.tap(find.descendant(of: page, matching: picture));
+      await t.pump();
+      expect(t.getRect(page), behind);
+      await t.pumpAndSettle();
+      expect(hidden, [true]);
+      expect(t.getRect(page), behind);
+      expect(t.getRect(find.byType(FullscreenImage)), screen);
+      expect(t.getTopLeft(find.byTooltip('关闭大图')).dy, greaterThanOrEqualTo(screen.top + 48));
+      await tap(t, find.byTooltip('关闭大图'));
+      expect(hidden, [true, false]);
+      expect(t.getRect(page), behind);
+      expect(t.getRect(find.byType(Navigator).first), frame);
+    }
+
+    await check(find.byType(AppShell), preview);
+    unawaited(openDirectorPage(t.element(find.byType(GeneratePage)), c, entry: c.selected));
+    await settle(t);
+    await check(find.byType(DirectorPage), find.byType(TouchPreview));
+    await back(t);
+    await finish(t);
+  });
+
   testWidgets('左上角导航统一，关闭抽屉、切换主页面都保留当前图', (t) async {
     await start(t);
     await fillHistory(t);
@@ -268,7 +322,7 @@ void main() {
     await go('应用设置');
     await go('生成');
     expect(c.selected, same(selected));
-    expect(find.byType(TouchPreview), findsOneWidget);
+    expect(preview, findsOneWidget);
     expect(find.text('参数'), findsOneWidget);
     await tap(t, bar);
     await tap(t, menu);
@@ -560,13 +614,228 @@ void main() {
     await finish(t);
   });
 
+  Finder output(HistoryEntry entry) => find.descendant(
+    of: preview,
+    matching: find.byWidgetPredicate((w) => w is OutputPicture && w.entry == entry),
+  );
+
+  testWidgets('输出区跟手露出邻图，短拖回弹，首尾有阻力，快甩和全屏同向，轻点立即打开', (t) async {
+    await start(t);
+    await fillHistory(t, count: 4);
+    final [first, second, third, last] = c.history;
+    c.select(first);
+    await t.pump();
+    final center = t.getCenter(preview);
+    final extent = t.getSize(preview).width + 24;
+    double dx(HistoryEntry entry) => t.getCenter(output(entry)).dx - center.dx;
+    final raw = find.descendant(of: preview, matching: find.byType(RawImage));
+    bool drawn() => t.widgetList<RawImage>(raw).every((w) => w.image != null);
+    await pumpUntilIo(t, drawn);
+    expect(raw, findsNWidgets(2));
+    final finger = await t.startGesture(center);
+    for (var i = 1; i <= 8; i++) {
+      await finger.moveBy(const Offset(-10, 0));
+      await t.pump(const Duration(milliseconds: 16));
+      if (i > 2) {
+        expect(dx(first), closeTo(-10 * i, 0.01));
+        expect(dx(second), closeTo(extent - 10 * i, 0.01));
+        expect(drawn(), isTrue);
+      }
+    }
+    await finger.up();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    expect(dx(first), inExclusiveRange(-80, 0));
+    await t.pumpAndSettle();
+    expect(dx(first), 0);
+    expect(c.selected, same(first));
+    for (final (entry, distance) in [(first, 100.0), (last, -100.0)]) {
+      c.select(entry);
+      await t.pump();
+      expect(dx(entry), 0);
+      final edge = await t.startGesture(center);
+      await edge.moveBy(Offset(distance, 0));
+      await t.pump();
+      expect(dx(entry) / distance, inExclusiveRange(0, 0.5));
+      await edge.up();
+      await t.pumpAndSettle();
+      expect(dx(entry), 0);
+      expect(c.selected, same(entry));
+    }
+    c.select(first);
+    await t.pump();
+    await pumpUntilIo(t, drawn);
+    final incoming = t.state(output(second));
+    await second.image.evict();
+    await t.fling(preview, const Offset(-65, 0), 950);
+    await t.pump();
+    expect(c.selected, same(second));
+    expect(t.widget<OutputPicture>(output(third)).thumbnail, isNotNull);
+    for (var i = 0; i < 17; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      expect(t.state(output(second)), same(incoming));
+      for (final entry in [first, second]) {
+        final image = find.descendant(of: output(entry), matching: find.byType(RawImage));
+        expect(t.widget<RawImage>(image).image, isNotNull);
+      }
+    }
+    expect(t.widget<OutputPicture>(output(third)).thumbnail, isNull);
+    expect(output(last), findsNothing);
+    expect(dx(second), 0);
+    await t.drag(preview, const Offset(0, 210));
+    await t.pumpAndSettle();
+    expect(c.selected, same(second));
+    await t.timedDrag(preview, const Offset(180, 0), const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    expect(c.selected, same(first));
+    expect(find.byType(FullscreenImage), findsNothing);
+    await t.tap(preview);
+    await t.pump();
+    expect(fullPager, findsOneWidget);
+    await t.pumpAndSettle();
+    await t.timedDrag(fullPager, const Offset(-180, 0), const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    expect(c.selected, same(second));
+    await finish(t);
+  });
+
+  testWidgets('快速连续翻页，邻图的缩略图留到原图解好，成为当前图不重建', (t) async {
+    await start(t);
+    await fillHistory(t, count: 2);
+    final [first, second] = c.history;
+    final third = HistoryEntry(
+      params: GenerationParams(width: 720, height: 480),
+      seed: 3,
+      batchSize: 1,
+      bytes: await t.runAsync(() => solidPng(720, 480)),
+    );
+    c.history.add(third);
+    c.select(first);
+    await t.pump();
+    await t.fling(preview, const Offset(-150, 0), 950);
+    await t.pump();
+    expect(c.selected, same(second));
+    final photo = output(third);
+    final state = t.state(photo);
+    final thumb = t.widget<OutputPicture>(photo).thumbnail!;
+    final image = find.descendant(of: photo, matching: find.byType(RawImage));
+    int? width() => t.widget<RawImage>(image).image?.width;
+    final drag = await t.startGesture(t.getCenter(preview));
+    await drag.moveBy(const Offset(-140, 0));
+    await t.pump();
+    await pumpUntilIo(t, () => width() == historyThumbWidth);
+    expect(t.binding.imageCache.statusForKey(third.image).tracked, isFalse);
+    await thumb.evict();
+    await drag.moveBy(const Offset(-230, 0));
+    await t.pump();
+    expect(width(), historyThumbWidth);
+    await drag.up();
+    await t.pump();
+    expect(c.selected, same(third));
+    expect(t.state(photo), same(state));
+    expect(width(), historyThumbWidth);
+    await pumpUntilIo(t, () {
+      expect(width(), isNotNull);
+      return width() == third.width;
+    });
+    await t.pumpAndSettle();
+    expect(t.state(photo), same(state));
+    expect(width(), third.width);
+    await finish(t);
+  });
+
+  testWidgets('输出区不能缩放：横拖后第二指落下就弹回，之后照常滑动换图，全屏里能放大', (t) async {
+    await start(t);
+    await fillHistory(t);
+    final first = c.history.first;
+    c.select(first);
+    await t.pump();
+    final center = t.getCenter(preview);
+    final fit = t.getRect(output(first));
+    final a = await t.startGesture(center + const Offset(120, 0));
+    await a.moveBy(const Offset(-130, 0));
+    await t.pump();
+    expect(t.getCenter(output(first)).dx, closeTo(center.dx - 130, 0.01));
+    final b = await t.startGesture(center + const Offset(50, 0));
+    for (var i = 0; i < 4; i++) {
+      await a.moveBy(const Offset(-12.5, 0));
+      await b.moveBy(const Offset(17.5, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await b.up();
+    await a.up();
+    await t.pumpAndSettle();
+    expect(c.selected, same(first));
+    expect(t.getRect(output(first)), fit);
+    // 抬起一根后，剩下的那根也不翻页。
+    final left = await t.startGesture(center - const Offset(90, 0));
+    final right = await t.startGesture(center + const Offset(90, 0));
+    await left.moveBy(const Offset(50, 0));
+    await right.moveBy(const Offset(-50, 0));
+    await t.pump();
+    expect(t.getRect(output(first)), fit);
+    await left.up();
+    await right.moveBy(const Offset(-150, 0));
+    await right.up();
+    await t.pumpAndSettle();
+    expect(c.selected, same(first));
+    expect(t.getRect(output(first)), fit);
+    expect(find.byType(FullscreenImage), findsNothing);
+    await t.timedDrag(preview, const Offset(-200, 0), const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    expect(c.selected, same(c.history[1]));
+    expect(t.getRect(output(c.selected!)), fit);
+
+    await tap(t, preview);
+    final one = await t.startGesture(center - const Offset(30, 0));
+    final two = await t.startGesture(center + const Offset(30, 0));
+    for (var i = 0; i < 4; i++) {
+      await one.moveBy(const Offset(-15, 0));
+      await two.moveBy(const Offset(15, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(t.state<PhotoPagerState>(fullPager).scale, greaterThan(1.5));
+    await one.up();
+    await two.up();
+    await finish(t);
+  });
+
+  testWidgets('输出区遵守小图放大显示，左缘仍能拉出菜单，基础图只看单张', (t) async {
+    await start(t);
+    await fillHistory(t);
+    final selected = c.selected!;
+    c.settings.imageScaleUp = false;
+    c.settingsChanged();
+    await t.pump();
+    expect(t.getSize(output(selected)), const Size(96, 64));
+    await t.dragFrom(Offset(2, t.getCenter(preview).dy), const Offset(270, 0));
+    await t.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+    expect(c.selected, same(selected));
+    await back(t);
+    await t.runAsync(() => c.useAsBaseImage(selected));
+    c.previewBaseImage();
+    await t.pumpAndSettle();
+    final base = find.byType(TouchPreview);
+    expect(find.descendant(of: base, matching: find.byType(InteractiveViewer)), findsOneWidget);
+    expect(find.byType(PhotoPager), findsNothing);
+    await t.drag(base, const Offset(200, 0));
+    await t.pumpAndSettle();
+    expect(c.selected, isNull);
+    expect(find.byType(FullscreenImage), findsNothing);
+    await tap(t, base);
+    expect(find.byType(FullscreenImage), findsOneWidget);
+    expect(fullPager, findsNothing);
+    await finish(t);
+  });
+
   testWidgets('全屏大图：滑动换图，双击放大后不翻页，单击或往下拖关掉', (t) async {
     await start(t);
     await fillHistory(t);
     c.select(c.history.first);
     await t.pumpAndSettle();
-    await tap(t, find.byType(TouchPreview));
-    final pager = find.byType(PhotoPager);
+    await tap(t, preview);
+    final pager = fullPager;
     double scale() => t.state<PhotoPagerState>(pager).scale;
     Future<void> swipe(double dx) async {
       await t.timedDrag(pager, Offset(dx, 0), const Duration(milliseconds: 200));
@@ -611,7 +880,7 @@ void main() {
     await t.tapAt(center);
     await t.pumpAndSettle(const Duration(milliseconds: 400));
     expect(pager, findsNothing);
-    await tap(t, find.byType(TouchPreview));
+    await tap(t, preview);
     expect(pager, findsOneWidget);
     expect(scale(), 1);
     await t.timedDrag(pager, const Offset(0, 260), const Duration(milliseconds: 200));
@@ -639,16 +908,27 @@ void main() {
     await t.pumpAndSettle();
     final barEye = find.bySemanticsLabel('按住查看原图');
     expect(t.getSize(barEye), t.getSize(find.byTooltip('钉到钉图板')));
+    final current = find.descendant(of: preview, matching: find.byType(RawImage)).hitTestable();
+    int? shown() => t.widget<RawImage>(current).image?.width;
+    await pumpUntilIo(t, () => shown() == result.width);
+    final decoded = t.state(output(result));
+    final neighbour = t.state(output(original));
     final barHold = await t.startGesture(t.getCenter(barEye));
     await t.pump(const Duration(seconds: 1));
     expect(c.showingOriginal, isTrue);
+    await pumpUntilIo(t, () => shown() == original.width);
+    expect(t.state(output(original).last), same(neighbour));
     expect(find.text('按住查看原图', findRichText: true), findsNothing);
+    await result.image.evict();
     await barHold.up();
+    await t.pump();
+    expect(t.state(output(result)), same(decoded));
+    expect(shown(), result.width);
     await t.pumpAndSettle();
     expect(c.showingOriginal, isFalse);
-    await tap(t, find.byType(TouchPreview));
+    await tap(t, preview);
 
-    final pager = find.byType(PhotoPager);
+    final pager = fullPager;
     Finder inPreview(Finder finder) =>
         find.descendant(of: find.byType(FullscreenImage), matching: finder);
     final eye = inPreview(find.byIcon(Icons.visibility_outlined));
@@ -714,7 +994,7 @@ void main() {
     expect(pager, findsNothing);
     expect(c.showingOriginal, isFalse);
     await closing.up();
-    await tap(t, find.byType(TouchPreview));
+    await tap(t, preview);
     await pumpUntilIo(t, () => width() == result.width);
     await finish(t);
   });
@@ -905,7 +1185,6 @@ void main() {
       expect(t.binding.imageCache.statusForKey(entry.image).tracked, isFalse);
       await t.tap(photos.first);
       await t.pump();
-      final preview = find.byType(TouchPreview);
       expect(widthIn(preview), 384);
       await pumpUntilIo(t, () => widthIn(preview) == 720);
       await t.pumpAndSettle();
@@ -919,10 +1198,13 @@ void main() {
     await fillHistory(t);
     final first = c.history.first;
     await tap(t, find.byTooltip('历史'));
-    await tap(t, photos.first);
+    await t.tap(photos.first);
+    await t.pump();
+    expect(t.getCenter(output(first)), t.getCenter(preview));
+    await t.pumpAndSettle();
     expect(c.selected, same(first));
     expect(history, findsNothing);
-    await tap(t, find.byType(TouchPreview));
+    await tap(t, preview);
     expect(find.byTooltip('关闭大图'), findsOneWidget);
     await back(t);
     for (final (operation, prompt, seed) in [
@@ -1049,7 +1331,7 @@ void main() {
   testWidgets('矮横屏保留大图高度，历史整图横滑，选图后关闭面板', (t) async {
     await start(t, size: const Size(800, 360));
     await fillHistory(t);
-    expect(t.getSize(find.byType(TouchPreview)).height, greaterThan(175));
+    expect(t.getSize(preview).height, greaterThan(175));
     await tap(t, find.byTooltip('历史'));
     expect(t.widget<Scrollable>(historyScroll).axisDirection, AxisDirection.right);
     final size = t.getSize(photos.first);

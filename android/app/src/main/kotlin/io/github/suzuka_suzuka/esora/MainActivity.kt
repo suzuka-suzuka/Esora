@@ -19,6 +19,8 @@ import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -34,7 +36,7 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * Android side of lib/core/android_bridge.dart (channel "esora/android"):
  * Keystore encryption for the API key, the shared Pictures folder, media scanning,
- * photo permission, moving images to the system trash, and the share sheet.
+ * photo permission, moving images to the system trash, the share sheet, and the status bar.
  */
 class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
@@ -88,6 +90,15 @@ class MainActivity : FlutterActivity() {
                 "downloadsDir" -> result.success(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath
                 )
+                "hideStatusBar" -> {
+                    window.insetsController?.run {
+                        // 藏着时从顶上往下划，临时露出来，过一会儿自己收回去。
+                        systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        val bar = WindowInsets.Type.statusBars()
+                        if (call.arguments as Boolean) hide(bar) else show(bar)
+                    }
+                    result.success(null)
+                }
                 "scanFiles" -> scan(call.arguments as List<String>) { result.success(null) }
                 "hasPhotoAccess" -> result.success(hasPhotoAccess())
                 "pickPhotos" -> pickPhotos(PhotoRequest(

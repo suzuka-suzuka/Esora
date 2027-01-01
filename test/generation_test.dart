@@ -77,6 +77,10 @@ void main() {
       expect(buildPrompt(p), 'background dataset, forest');
       p.prompt = 'Fur dataset, wolf';
       expect(buildPrompt(p), 'fur dataset, Fur dataset, wolf');
+      p
+        ..prompt = ''
+        ..quality = QualityPreset.light;
+      expect(buildPrompt(p), 'fur dataset, very aesthetic, masterpiece, no text');
     });
 
     test('V5：透明背景和质量词插在 Text: 文字块前面（照官网原样拼，不补逗号）', () {
@@ -135,7 +139,7 @@ void main() {
   });
 
   group('照官网拼提示词', () {
-    test('V5 自动文字块：引号里的文字拼成 teXt:，接在第一段后面、质量词前面', () {
+    test('V5 自动文字块：引号里的文字拼成 teXt:，接在第一段最后，照官网排在质量词后面', () {
       final p = GenerationParams(
         model: ImageModel.v5Curated,
         prompt: 'girl holding a sign, "Hello"',
@@ -143,6 +147,23 @@ void main() {
         characters: [CharacterPrompt(prompt: 'boy saying “Bye”')],
       );
       expect(buildPrompt(p), 'girl holding a sign, "Hello", teXt: Hello\n\nBye');
+      const quality = 'very aesthetic, masterpiece, no text';
+      p
+        ..prompt = 'sky|tree'
+        ..quality = QualityPreset.standard;
+      expect(buildPrompt(p), 'sky, $quality, teXt: Bye|tree');
+      p
+        ..prompt = 'sky'
+        ..mode = PromptMode.furry;
+      expect(
+        buildPrompt(p, enhance: true),
+        'fur dataset, sky, $quality, -2::upscaled, blurry::, teXt: Bye',
+      );
+      p
+        ..prompt = ''
+        ..mode = PromptMode.anime;
+      expect(buildPrompt(p), '$quality, teXt: Bye');
+      p.quality = QualityPreset.none;
       // 已经自己写了 text: 就不加；V4.5 没有自动文字块。
       p.prompt = 'sign, text: Hi';
       expect(buildPrompt(p), 'sign, text: Hi');

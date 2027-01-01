@@ -44,7 +44,7 @@ Esora 支援 V3 至 V5 模型、個別角色的提示詞與位置、標籤補全
 
 ## 檔案與隱私
 
-Esora 會原樣儲存伺服器傳回的 PNG，包含圖片裡的生成參數。Windows 版預設按日期存放在 `文件\Esora\images\`，設定、歷史紀錄和記錄檔位於 `%APPDATA%\Esora\Esora\`。Android 版預設存放在 `Pictures/Esora/`，另存的檔案位於「下載」。讀取重新安裝前的舊圖可能需要相簿存取權限。
+Esora 會原樣儲存伺服器傳回的 PNG，包含圖片裡的生成參數。Windows 版預設存放在 `文件\Esora\images\`，設定、歷史紀錄和記錄檔位於 `%APPDATA%\Esora\Esora\`。Android 版預設存放在 `Pictures/Esora/`，另存的檔案位於「下載」。讀取重新安裝前的舊圖可能需要相簿存取權限。
 
 在「設定 → 圖片與檔案」可更改新圖和新收藏的儲存位置。Android 請選擇內部儲存空間 `Pictures` 或 `DCIM` 下的子資料夾。舊檔案留在原處，仍可在圖庫查看。
 

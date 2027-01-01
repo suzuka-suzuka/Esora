@@ -55,6 +55,5 @@ void main() {
     expect(() => validateFilenameTemplate('{seed'), throwsA(isA<FilenameTemplateError>()));
     expect(renderFilename('a:b/c', meta), 'a_b_c');
     expect(renderFilename('{prompt|first:500}', FilenameMeta(prompt: 'x' * 300)).length, 180);
-    expect(defaultDownloadName('a/b?', 7), 'a_b_ s-7');
   });
 }

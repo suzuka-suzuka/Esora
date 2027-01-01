@@ -314,12 +314,3 @@ String renderFilename(String template, FilenameMeta meta) {
   }
   return _sanitize(out.toString());
 }
-
-/// 官网默认的下载文件名：提示词前 80 个字加「 s-种子」。
-String defaultDownloadName(String prompt, int seed, [String? suffix]) {
-  final head = String.fromCharCodes(prompt.runes.take(80));
-  return '$head s-$seed${suffix == null ? '' : ' ($suffix)'}'.replaceAll(
-    RegExp(r'["%*/:<>?\\|]'),
-    '_',
-  );
-}

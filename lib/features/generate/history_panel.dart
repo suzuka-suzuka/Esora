@@ -632,7 +632,7 @@ ImageProvider _tileImage(HistoryEntry e, int width) {
 }
 
 // 点开历史图时，原图解好前先显示已经加载的方格，不额外请求缩略图。
-Widget? cachedHistoryThumb(HistoryEntry e) {
+Image? cachedHistoryThumb(HistoryEntry e, {FilterQuality quality = FilterQuality.medium}) {
   for (final width in _tileWidths.reversed) {
     final thumb = _tileImage(e, width);
     // 本地文件和内存图的 obtainKey 都同步返回，ResizeImage 的缓存键包含尺寸。
@@ -644,6 +644,7 @@ Widget? cachedHistoryThumb(HistoryEntry e) {
       return Image(
         image: thumb,
         fit: BoxFit.fill,
+        filterQuality: quality,
         errorBuilder: (_, _, _) => const SizedBox.expand(),
       );
     }

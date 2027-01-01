@@ -230,7 +230,7 @@ void main() {
       expect(restored.previousImageFolders, {root});
       final images = ImageStore(Directory(root), customPath: restored.imageFolder);
       final saved = await images.save(await solidPng(5, 9), seed: 23);
-      expect(saved.parent.parent.path, target.path);
+      expect(saved.parent.path, target.path);
       await g.changeImageFolder(g.imageStore.defaultRoot);
       await g.refresh();
       expect(settings.imageFolder, isNull);

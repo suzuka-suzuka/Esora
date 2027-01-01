@@ -2,9 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
+import '../../app/status_bar.dart';
 import '../../core/touch.dart';
 import '../../l10n/language.dart';
 import 'generate_controller.dart';
+import 'image_area.dart' show OutputImage;
 import 'photo_pager.dart';
 
 class OriginalButton extends StatefulWidget {
@@ -102,17 +104,20 @@ class _OriginalButtonState extends State<OriginalButton> {
   }
 }
 
-/// 生图和导演工具共用。仅缩放图片，不让按钮和切换条跟着移动。
+void _openPhoto(BuildContext context, FullscreenImage photo) => pushPhoto(
+  context,
+  DialogRoute(
+    context: context,
+    useSafeArea: false,
+    builder: (_) => Dialog.fullscreen(backgroundColor: Colors.transparent, child: photo),
+  ),
+);
+
+/// 基础图和导演工具输入图只看单张。
 class TouchPreview extends StatelessWidget {
-  const TouchPreview({super.key, required this.child, this.fullscreen, this.canOpen = true});
-
-  final bool canOpen;
-
-  final WidgetBuilder? fullscreen;
+  const TouchPreview({super.key, required this.child});
 
   final Widget child;
-
-  Widget _zoom() => InteractiveViewer(maxScale: 8, child: child);
 
   @override
   Widget build(BuildContext context) {
@@ -120,38 +125,125 @@ class TouchPreview extends StatelessWidget {
     return Semantics(
       label: context.l10n.fullscreenPreview,
       hint: context.l10n.pinchToZoom,
-      button: canOpen,
+      button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: !canOpen
-            ? null
-            : () => showDialog<void>(
-                context: context,
-                builder: (context) => Dialog.fullscreen(
-                  // 往下拖关掉时能看到后面的页面，底色由里面自己画。
-                  backgroundColor: Colors.transparent,
-                  child: fullscreen?.call(context) ?? FullscreenImage(child: child),
-                ),
-              ),
-        child: _zoom(),
+        onTap: () => _openPhoto(context, FullscreenImage(child: child)),
+        child: InteractiveViewer(maxScale: 8, child: child),
       ),
     );
   }
 }
 
-class FullscreenImage extends StatefulWidget {
-  const FullscreenImage({
-    super.key,
-    required this.child,
-    this.controller,
-    this.entry,
-    this.buildEntry,
-  });
+class OutputPreview extends StatelessWidget {
+  const OutputPreview({super.key, required this.controller, this.live, this.director = false});
 
-  final Widget child;
+  final GenerateController controller;
+  final LiveBatch? live;
+  final bool director;
+
+  @override
+  Widget build(BuildContext context) {
+    final batch = live;
+    final entry = controller.selected;
+    final items = batch == null ? controller.history.toList() : const <HistoryEntry>[];
+    var index = batch == null ? items.indexOf(entry!) : 0;
+    if (index < 0) {
+      items.add(entry!);
+      index = items.length - 1;
+    }
+    return Semantics(
+      label: context.l10n.fullscreenPreview,
+      hint: director ? context.l10n.pinchToZoom : null,
+      button: batch == null,
+      child: _outputPager(
+        controller: controller,
+        items: items,
+        index: index,
+        director: director,
+        live: batch,
+        holding: !director && controller.showingOriginal,
+        onPage: batch == null ? (i) => controller.select(items[i]) : null,
+        onTap: batch == null
+            ? () => _openPhoto(
+                context,
+                FullscreenImage.history(
+                  controller: controller,
+                  items: items,
+                  index: index,
+                  director: director,
+                ),
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+PhotoPager _outputPager({
+  required GenerateController controller,
+  required List<HistoryEntry> items,
+  required int index,
+  required bool director,
+  required bool holding,
+  required ValueChanged<int>? onPage,
+  required VoidCallback? onTap,
+  LiveBatch? live,
+  ValueNotifier<double>? pull,
+}) {
+  final embedded = pull == null;
+  return PhotoPager(
+    embedded: embedded,
+    zoomable: !embedded || director,
+    // 单图预览会轮播一批的各个样本，入库时选中的是第一张结果。
+    ids: live != null
+        ? [(live.id, live.firstIndex)]
+        : embedded
+        ? [for (final e in items) (e.batch, e.index)]
+        : items,
+    index: index,
+    sizeOf: (i) => Size(
+      (live?.width ?? items[i].width).toDouble(),
+      (live?.height ?? items[i].height).toDouble(),
+    ),
+    scaleUp: director || controller.settings.imageScaleUp,
+    doubleTapScale: 2.5,
+    pull: pull,
+    onPage: onPage,
+    onTap: onTap,
+    onDismiss: embedded ? null : onTap,
+    builder: (_, i, {required current, required load}) => OutputImage(
+      live == null ? items[i] : null,
+      settings: controller.settings,
+      live: live,
+      director: director,
+      fill: true,
+      load: load || current,
+      original: current && holding,
+    ),
+  );
+}
+
+class FullscreenImage extends StatefulWidget {
+  const FullscreenImage({super.key, required Widget this.child})
+    : controller = null,
+      items = const [],
+      index = -1,
+      director = false;
+
+  const FullscreenImage.history({
+    super.key,
+    required GenerateController this.controller,
+    required this.items,
+    required this.index,
+    required this.director,
+  }) : child = null;
+
+  final Widget? child;
   final GenerateController? controller;
-  final HistoryEntry? entry;
-  final Widget Function(HistoryEntry, {required bool load})? buildEntry;
+  final List<HistoryEntry> items;
+  final int index;
+  final bool director;
 
   @override
   State<FullscreenImage> createState() => _FullscreenImageState();
@@ -159,8 +251,8 @@ class FullscreenImage extends StatefulWidget {
 
 class _FullscreenImageState extends State<FullscreenImage> {
   // 本次浏览的顺序固定，后台生成的新图不会挤走用户正在查看的图。
-  late final _items = widget.controller?.history.toList() ?? <HistoryEntry>[];
-  late int _index = widget.entry == null ? -1 : _items.indexOf(widget.entry!);
+  List<HistoryEntry> get _items => widget.items;
+  late int _index = widget.index;
   bool _holding = false;
   final _pull = ValueNotifier(0.0);
 
@@ -189,30 +281,15 @@ class _FullscreenImageState extends State<FullscreenImage> {
       fit: StackFit.expand,
       children: [
         if (browse)
-          PhotoPager(
-            ids: _items,
+          _outputPager(
+            controller: controller,
+            items: _items,
             index: _index,
-            sizeOf: (i) => Size(_items[i].width.toDouble(), _items[i].height.toDouble()),
-            scaleUp: controller.settings.imageScaleUp,
-            doubleTapScale: 2.5,
+            director: widget.director,
+            holding: _holding,
             pull: _pull,
             onPage: _show,
             onTap: _close,
-            onDismiss: _close,
-            builder: (_, i, {required current, required load}) {
-              final entry = _items[i];
-              final result = widget.buildEntry!(entry, load: load || current);
-              if (entry.original == null) return result;
-              final show = current && _holding;
-              // 保留解好的结果图，松手时不用再等大图或缩略图。
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  Offstage(offstage: show, child: result),
-                  if (show) widget.buildEntry!(entry.original!, load: true),
-                ],
-              );
-            },
           )
         else
           ColoredBox(
@@ -220,12 +297,12 @@ class _FullscreenImageState extends State<FullscreenImage> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _close,
-              child: InteractiveViewer(maxScale: 8, child: widget.child),
+              child: InteractiveViewer(maxScale: 8, child: widget.child!),
             ),
           ),
         Positioned(
           right: 8,
-          top: 8,
+          top: MediaQuery.paddingOf(context).top + 8,
           child: ValueListenableBuilder(
             valueListenable: _pull,
             builder: (_, pull, child) =>

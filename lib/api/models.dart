@@ -636,6 +636,12 @@ enum DirectorTool {
       this == removeBackground ? const ['mask', 'generated', 'blend'] : null;
 }
 
+/// 是不是导演工具的结果。它是重新画的，没有自己的种子，文件名里也不写。
+bool isDirectorResult(String? tool) {
+  final id = imageToolId(tool);
+  return DirectorTool.values.any((t) => t.id == id);
+}
+
 /// 历史和图库旧索引用简体中文记工具名。读取时兼容旧值，新记录只保存稳定的 ID。
 String? imageToolId(String? value) => switch (value) {
   '增强' => 'enhanced',

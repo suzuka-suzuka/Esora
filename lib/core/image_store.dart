@@ -6,7 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'android_bridge.dart';
 
-/// 把生成的图片原样存进按日期分的文件夹，不重新编码，图里的生成参数会保留。
+/// 把生成的图片原样存进图片文件夹，不重新编码，图里的生成参数会保留。
+/// 2027 年 1 月以前的图按日期分在子文件夹里，图库照样能读到。
 class ImageStore {
   ImageStore(this.defaultRoot, {String? customPath}) {
     _root = customPath != null && Directory(customPath).isAbsolute
@@ -43,23 +44,30 @@ class ImageStore {
     return ImageStore(Directory(_join([docs.path, 'Esora', 'images'])), customPath: customPath);
   }
 
-  /// 存成 `<日期>\<时分秒>_<种子>.png`（给了 [name] 就用它），重名时加序号。
-  Future<File> save(Uint8List bytes, {required int seed, DateTime? time, String? name}) async {
-    final t = time ?? DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final dir = Directory(_join([root.path, '${t.year}-${two(t.month)}-${two(t.day)}']));
-    await dir.create(recursive: true);
-
-    final base = name ?? '${two(t.hour)}${two(t.minute)}${two(t.second)}_$seed';
+  /// 存成 [defaultImageName]（给了 [name] 就用它），重名时加序号。
+  Future<File> save(Uint8List bytes, {required int? seed, DateTime? time, String? name}) async {
+    await root.create(recursive: true);
+    final base = name ?? defaultImageName(time ?? DateTime.now(), seed);
     final ext = imageExtension(bytes);
-    var file = File(_join([dir.path, '$base.$ext']));
+    var file = File(_join([root.path, '$base.$ext']));
     for (var i = 2; await file.exists(); i++) {
-      file = File(_join([dir.path, '${base}_$i.$ext']));
+      file = File(_join([root.path, '${base}_$i.$ext']));
     }
     await file.writeAsBytes(bytes, flush: true);
     if (Platform.isAndroid) await AndroidBridge.scanFiles([file.path]);
     return file;
   }
+}
+
+/// 图片的默认文件名（不含扩展名）：日期_时分秒_种子，比如 `20270101_153012_42`；没有种子就只有
+/// 日期和时间。和网页版一样。
+String defaultImageName(DateTime t, int? seed) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return [
+    '${t.year}${two(t.month)}${two(t.day)}',
+    '${two(t.hour)}${two(t.minute)}${two(t.second)}',
+    ?seed,
+  ].join('_');
 }
 
 /// 按文件头判断图片格式。

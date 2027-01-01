@@ -24,7 +24,7 @@ class _SlowStore extends Fake implements ImageStore {
   final saved = <Uint8List>[];
 
   @override
-  Future<File> save(Uint8List bytes, {required int seed, DateTime? time, String? name}) async {
+  Future<File> save(Uint8List bytes, {required int? seed, DateTime? time, String? name}) async {
     if (!started.isCompleted) started.complete();
     await release.future;
     saved.add(bytes);

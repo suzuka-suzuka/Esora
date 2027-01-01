@@ -8,6 +8,7 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../../api/generation.dart';
 import '../../app/palette.dart';
+import '../../app/status_bar.dart';
 import '../../app/phone_layout.dart';
 import '../../core/pixel_snap.dart';
 import '../../core/token_counter.dart';
@@ -37,8 +38,10 @@ Future<void> openDirectorPage(
     PageRouteBuilder<void>(
       transitionDuration: const Duration(milliseconds: 150),
       reverseTransitionDuration: const Duration(milliseconds: 120),
-      pageBuilder: (_, _, _) =>
-          DirectorPage(controller: controller, onOpenSettings: onOpenSettings ?? () {}),
+      pageBuilder: (_, _, _) => StatusBarSpace.page(
+        color: Palette.panel,
+        child: DirectorPage(controller: controller, onOpenSettings: onOpenSettings ?? () {}),
+      ),
       transitionsBuilder: (_, animation, _, child) =>
           FadeTransition(opacity: animation, child: child),
     ),
@@ -989,6 +992,7 @@ class _ImageFrame extends StatelessWidget {
     required this.image,
     required this.width,
     required this.height,
+    this.output,
     this.frameBuilder,
     this.pixelated = false,
     this.variants,
@@ -998,6 +1002,7 @@ class _ImageFrame extends StatelessWidget {
   });
 
   final ImageProvider? image;
+  final Widget? output;
   final ImageFrameBuilder? frameBuilder;
   final int width;
   final int height;
@@ -1006,6 +1011,33 @@ class _ImageFrame extends StatelessWidget {
   final List<Widget> actions;
   final bool actionsFirst;
   final List<Widget> overlays;
+
+  Widget _picture() {
+    if (output != null) return output!;
+    if (image == null) {
+      return Center(
+        child: FittedBox(child: Icon(Icons.image, size: 72, color: Palette.raised)),
+      );
+    }
+    return TouchPreview(
+      key: ValueKey(image),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: width / height,
+          child: CustomPaint(
+            painter: TransparencyPainter('checker'),
+            child: Image(
+              image: image!,
+              frameBuilder: frameBuilder,
+              fit: BoxFit.fill,
+              gaplessPlayback: true,
+              filterQuality: pixelated ? FilterQuality.none : FilterQuality.medium,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1037,35 +1069,7 @@ class _ImageFrame extends StatelessWidget {
                       child: Center(child: variants),
                     ),
                   Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.all(padding),
-                      child: image == null
-                          ? Center(
-                              child: FittedBox(
-                                child: Icon(Icons.image, size: 72, color: Palette.raised),
-                              ),
-                            )
-                          : TouchPreview(
-                              key: ValueKey(image),
-                              child: Center(
-                                child: AspectRatio(
-                                  aspectRatio: width / height,
-                                  child: CustomPaint(
-                                    painter: TransparencyPainter('checker'),
-                                    child: Image(
-                                      image: image!,
-                                      frameBuilder: frameBuilder,
-                                      fit: BoxFit.fill,
-                                      gaplessPlayback: true,
-                                      filterQuality: pixelated
-                                          ? FilterQuality.none
-                                          : FilterQuality.medium,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                    ),
+                    child: Padding(padding: EdgeInsets.all(padding), child: _picture()),
                   ),
                   if (actions.isNotEmpty && frame.maxHeight >= 80)
                     Padding(
@@ -1137,6 +1141,7 @@ class _OutputPanel extends StatelessWidget {
     final error = c.error;
     return _ImageFrame(
       image: e?.image,
+      output: touchOnly && e != null ? OutputPreview(controller: c, director: true) : null,
       frameBuilder: mobile && e != null
           ? (_, child, frame, _) => frame == null ? cachedHistoryThumb(e) ?? child : child
           : null,

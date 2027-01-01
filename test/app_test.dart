@@ -620,14 +620,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Ctrl+Enter 生成：提示词为空时报错', (tester) async {
-    await pumpPage(tester, const Size(1400, 900), connected: true);
+  testWidgets('Ctrl+Enter 生成：尺寸太大时报错', (tester) async {
+    final settings = await pumpPage(tester, const Size(1400, 900), connected: true);
+    settings.params
+      ..width = 2048
+      ..height = 2048;
     await tester.tap(find.byType(TextField).first);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
-    expect(find.text('先写点提示词'), findsOneWidget);
+    expect(find.textContaining('图片太大了'), findsOneWidget);
   });
 
   testWidgets('输入框里 Ctrl+Z 撤销、Ctrl+Y 重做', (tester) async {

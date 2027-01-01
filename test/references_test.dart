@@ -248,9 +248,13 @@ void main() {
         final sent = buildPrompt(original);
         expect(sent, contains('teXt: Hello'));
         final p = read(sent).params;
-        expect(p.prompt, '1girl, "Hello" sign,');
+        expect(p.prompt, '1girl, "Hello" sign');
         expect(p.quality, QualityPreset.standard);
         expect(buildPrompt(p), sent);
+        // 2027 年以前我们生成的图，质量词排在文字块前面的逗号里。
+        final old = read('1girl, "Hello" sign,, very aesthetic, masterpiece, no text teXt: Hello')
+            .params;
+        expect((old.prompt, old.quality), ('1girl, "Hello" sign,', QualityPreset.standard));
         // 自己写的文字块（和引号里的不一样）留着。
         final own = read('1girl, "Hello" sign, teXt: Bye').params;
         expect(own.prompt, '1girl, "Hello" sign, teXt: Bye');

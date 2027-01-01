@@ -524,7 +524,7 @@ String applyQualitySuffix(ImageModel model, String text, String suffix) {
 }
 
 /// 官网 V5 的自动文字块：提示词和角色提示词里用引号括起来的文字，自动拼成
-/// 「teXt: …」接在第一段后面。已经自己写了「text:」时不加。
+/// 「teXt: …」接在第一段最后（质量词后面）。已经自己写了「text:」时不加。
 String addAutoText(String text, List<CharacterPrompt> characters, {required bool useCoords}) {
   final chars = [
     for (final c in characters)
@@ -649,18 +649,17 @@ String addEnhanceTags(String text) {
   return m == null ? '$text$add' : text.substring(0, m.start) + add + text.substring(m.start);
 }
 
-/// 实际发出的正向提示词，照官网的顺序：Furry 前缀 → V5 自动文字块 → 质量词和透明背景。
-/// [enhance] 是非 Max 的增强。
+/// 实际发出的正向提示词，照官网的顺序：质量词和透明背景 → 增强标签 → Furry 前缀 →
+/// V5 自动文字块。[enhance] 是非 Max 的增强。
 String buildPrompt(GenerationParams p, {bool enhance = false}) {
-  var text = p.prompt;
+  var text = applyQualitySuffix(p.model, p.prompt, qualitySuffix(p));
+  if (enhance && p.model.addsEnhanceTags) text = addEnhanceTags(text);
   if (p.effectiveMode == PromptMode.furry &&
       !text.startsWith('fur dataset') &&
       !text.startsWith('background dataset')) {
     text = 'fur dataset, $text';
   }
   if (p.model.isV5) text = addAutoText(text, p.characters, useCoords: p.customPositions);
-  text = applyQualitySuffix(p.model, text, qualitySuffix(p));
-  if (enhance && p.model.addsEnhanceTags) text = addEnhanceTags(text);
   return text;
 }
 

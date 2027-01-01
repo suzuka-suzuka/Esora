@@ -5,11 +5,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 
-/// 相册式的看图区，图库大图和生成页的全屏大图共用。
+/// 图库、输出区和全屏预览共用的看图区。
 ///
 /// 触屏上左右滑换图、双指缩放，图正好放下时往下拖关掉；电脑上滚轮缩放。
-/// 换图不管从哪来（滑动、按键、按钮），都是改 [index]，
-/// 同一种滑过去的动画。
+/// 全屏时按键、按钮等改 [index] 也会滑过去，输出区只有手指翻页才滑动。
 ///
 /// 缩放直接改图片的大小，不套变换：给 [builder] 的框就是图在屏幕上的样子，转场动画量得准。
 class PhotoPager extends StatefulWidget {
@@ -20,6 +19,8 @@ class PhotoPager extends StatefulWidget {
     required this.sizeOf,
     required this.builder,
     required this.onPage,
+    this.embedded = false,
+    this.zoomable = true,
     this.scaleUp = true,
     this.doubleTapScale,
     this.padding = EdgeInsets.zero,
@@ -46,8 +47,14 @@ class PhotoPager extends StatefulWidget {
   })
   builder;
 
-  /// 滑到了别的图。
-  final ValueChanged<int> onPage;
+  /// 滑到了别的图。不给就不能翻，比如正在生成的预览。
+  final ValueChanged<int>? onPage;
+
+  /// 放在输出区里，沿用外面的底色，单击立即打开大图。
+  final bool embedded;
+
+  /// 生成页的输出区不能缩放：放大以后左右滑就成了挪图，不再换图。
+  final bool zoomable;
 
   /// 小图也放大到占满。
   final bool scaleUp;
@@ -119,6 +126,7 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
   Size _size = Size.zero;
   _Drag _drag = _Drag.none;
   Offset _dragged = Offset.zero;
+  Offset? _down;
   double _startScale = 1;
 
   /// 已经让外面读原图的那些页。
@@ -192,24 +200,34 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
     if (widget.ids.isEmpty) return;
     if (old.details == null && _detailsVisible) fit();
     if (!identical(old.ids, widget.ids) && old.ids.isNotEmpty) {
-      final id = old.ids[old.index];
-      final at = widget.ids.indexOf(id);
-      if (at < 0) {
-        _enterFrom = widget.index < old.index ? -1 : 1;
+      // 松手时 _target 已经指向新图，输出区只有这次选择接着滑。
+      final from = widget.embedded ? _target : old.index;
+      final id = old.ids[from];
+      final at = widget.embedded ? widget.index : widget.ids.indexOf(id);
+      if (at < 0 || widget.ids[at] != id) {
         _target = widget.index;
         _leaving = null;
         _zoomTo.stop();
         _zoom = _Zoom.fit;
         _page.value = widget.index.toDouble();
+        if (widget.embedded) {
+          _drag = _Drag.done;
+          return;
+        }
+        _enterFrom = widget.index < old.index ? -1 : 1;
         _enter
           ..duration = _time(240)
           ..forward(from: 0);
         return;
       }
-      if (at != old.index) {
-        _target += at - old.index;
-        _page.value += at - old.index;
-        if (_page.value != _target && widget.index == _target) _goTo(_target);
+      if (at != from) {
+        // 历史头部插图时，手指还按着就只平移页码。
+        _target += at - from;
+        _page.value += at - from;
+        final dragging = widget.embedded && _drag == _Drag.page;
+        if (!dragging && _page.value != _target && widget.index == _target) {
+          _goTo(_target);
+        }
       }
     }
     if (widget.index != _target) _goTo(widget.index);
@@ -281,20 +299,23 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
   // ---- 手势 ----
 
   void _start(ScaleStartDetails d) {
-    _page.stop();
+    final zooming = widget.embedded && (_pinched || _zoomed);
+    if (!zooming) _page.stop();
     _zoomTo.stop();
     _back.stop();
     _startScale = _zoom.scale;
     _dragged = Offset.zero;
     // 上一次翻页还没停稳就又按住了：接着翻。
-    _drag = (_page.value - _target).abs() > 0.01 ? _Drag.page : _Drag.none;
+    _drag = !zooming && (_page.value - _target).abs() > 0.01 ? _Drag.page : _Drag.none;
   }
 
   void _update(ScaleUpdateDetails d) {
-    final delta = d.focalPointDelta;
+    final down = _down;
+    _down = null;
+    final delta = down == null ? d.focalPointDelta : d.localFocalPoint - down;
     if (d.pointerCount > 1 && _drag != _Drag.page && _drag != _Drag.pull) {
       _pinched = true;
-      if (_detailsVisible) return;
+      if (_detailsVisible || !widget.zoomable) return;
       setState(() {
         final scale = _limitScale(_startScale * d.scale);
         final next = _around(d.localFocalPoint - delta, scale);
@@ -312,7 +333,7 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
     if (!_touch || (_pinched && _drag == _Drag.none)) return;
     _dragged += delta;
     if (_drag == _Drag.none && _dragged.distance > 0) {
-      if (_dragged.dx.abs() >= _dragged.dy.abs()) {
+      if (widget.onPage != null && _dragged.dx.abs() >= _dragged.dy.abs()) {
         _drag = _Drag.page;
       } else if (_dragged.dy > 0 && !_detailsVisible && widget.onDismiss != null) {
         _drag = _Drag.pull;
@@ -321,8 +342,10 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
       }
     }
     if (_drag == _Drag.page) {
-      final past = _page.value < 0 || _page.value > widget.ids.length - 1;
-      _page.value -= delta.dx / _extent * (past ? 0.35 : 1);
+      final last = widget.ids.length - 1;
+      final past = _page.value < 0 || _page.value > last;
+      final outward = _page.value == 0 && delta.dx > 0 || _page.value == last && delta.dx < 0;
+      _page.value -= delta.dx / _extent * (past || widget.embedded && outward ? 0.35 : 1);
     } else if (_drag == _Drag.pull) {
       setState(() => _setPull(Offset(_pull.dx + delta.dx, max(0, _pull.dy + delta.dy))));
     }
@@ -333,6 +356,10 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
     final drag = _drag;
     _drag = _Drag.none;
     if (drag == _Drag.page) {
+      if (widget.embedded && d.pointerCount > 0) {
+        _goTo(_target);
+        return;
+      }
       final off = _page.value - _target;
       var next = _target;
       if (speed.dx.abs() > 300) {
@@ -345,7 +372,7 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
       next = next.clamp(0, widget.ids.length - 1);
       final turned = next != _target;
       _goTo(next);
-      if (turned) widget.onPage(next);
+      if (turned) widget.onPage?.call(next);
     } else if (drag == _Drag.pull) {
       if (_pull.dy > 110 || speed.dy > 700) {
         widget.onDismiss!();
@@ -355,7 +382,7 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
           ..duration = _time(200)
           ..forward(from: 0);
       }
-    } else if (_zoomed && speed.distance > 100) {
+    } else if ((!widget.embedded || d.pointerCount == 0) && _zoomed && speed.distance > 100) {
       _animateZoom(_Zoom(_zoom.scale, _zoom.offset + speed * 0.12), ms: 360);
     }
   }
@@ -384,7 +411,7 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
   }
 
   void _signal(PointerSignalEvent event) {
-    if (_detailsVisible) return;
+    if (_detailsVisible || !widget.zoomable) return;
     final factor = switch (event) {
       PointerScrollEvent(:final scrollDelta) when scrollDelta.dy != 0 => exp(
         -scrollDelta.dy * 0.0015,
@@ -417,7 +444,8 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
       scale *= 1 - 0.4 * (_pull.dy / _size.height).clamp(0.0, 1.0);
     }
     final size = _fit(i) * scale;
-    if ((i - page).abs() < 0.01 || (!_page.isAnimating && _drag != _Drag.page)) _loaded.add(id);
+    final load = widget.embedded ? current : (i - page).abs() < 0.01;
+    if (load || (!_page.isAnimating && _drag != _Drag.page)) _loaded.add(id);
     Widget photo = widget.builder(context, i, current: current, load: _loaded.contains(id));
     if (widget.details case final details?) {
       final rise = details.rise(i);
@@ -455,6 +483,10 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
         return Listener(
           onPointerDown: (e) {
             if (_fingers++ == 0) _pinched = false;
+            if (widget.embedded) {
+              _pinched = _fingers > 1;
+              _down = _pinched ? null : e.localPosition;
+            }
             _touch = e.kind != PointerDeviceKind.mouse;
           },
           onPointerUp: (_) => _fingers = max(0, _fingers - 1),
@@ -466,9 +498,14 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
                 .copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 10)),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: widget.onTap,
-              onDoubleTapDown: (d) => _tapAt = d.localPosition,
-              onDoubleTap: _doubleTap,
+              dragStartBehavior: widget.embedded ? DragStartBehavior.down : DragStartBehavior.start,
+              onTap: widget.embedded && widget.onTap != null
+                  ? () {
+                      if (!_pinched) widget.onTap!();
+                    }
+                  : widget.onTap,
+              onDoubleTapDown: widget.embedded ? null : (d) => _tapAt = d.localPosition,
+              onDoubleTap: widget.embedded ? null : _doubleTap,
               onScaleStart: _start,
               onScaleUpdate: _update,
               onScaleEnd: _end,
@@ -483,23 +520,25 @@ class PhotoPagerState extends State<PhotoPager> with TickerProviderStateMixin {
                   }.toList()..sort();
                   _loaded.retainAll([for (final i in pages) widget.ids[i]]);
                   final entering = _enter.value < 1;
+                  // 旁边那张排在参数栏底下，参数栏拿走时不能露出来。
+                  final row = Align(
+                    alignment: Alignment.centerLeft,
+                    child: SizedBox(
+                      width: _view.right,
+                      child: Stack(
+                        children: [
+                          for (final i in pages)
+                            if (!entering || (i - _target) * _enterFrom >= 0)
+                              _photo(context, i, page),
+                        ],
+                      ),
+                    ),
+                  );
+                  if (widget.embedded) return row;
                   final faded = 1 - (_pull.dy / (_size.height * 0.45)).clamp(0.0, 1.0);
                   return ColoredBox(
                     color: Palette.background.withValues(alpha: faded),
-                    // 旁边那张排在参数栏底下，参数栏拿走时不能露出来。
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: _view.right,
-                        child: Stack(
-                          children: [
-                            for (final i in pages)
-                              if (!entering || (i - _target) * _enterFrom >= 0)
-                                _photo(context, i, page),
-                          ],
-                        ),
-                      ),
-                    ),
+                    child: row,
                   );
                 },
               ),

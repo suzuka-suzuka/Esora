@@ -101,6 +101,9 @@ abstract final class AndroidBridge {
       ) ??
       false;
 
+  /// 藏起或放回状态栏。
+  static Future<void> hideStatusBar(bool hidden) => _call<void>('hideStatusBar', hidden);
+
   /// 移到系统回收站（相册里能还原 30 天），系统会先让用户确认。返回没移走的文件。
   static Future<List<String>> trash(List<String> paths) async {
     final failed = await _channel.invokeListMethod<String>('trash', paths);

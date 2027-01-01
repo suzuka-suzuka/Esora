@@ -72,14 +72,22 @@ void main() {
   group('ImageStore', () {
     final png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]);
 
-    test('按日期分文件夹，文件名带时间和种子，重名加序号', () async {
-      final store = ImageStore(Directory('${temp.path}/images'));
+    test('直接存进图片文件夹，文件名是日期_时分秒_种子，重名加序号', () async {
+      final root = Directory('${temp.path}/images');
+      final store = ImageStore(root);
       final time = DateTime(2026, 12, 6, 9, 5, 3);
       final a = await store.save(png, seed: 42, time: time);
       final b = await store.save(png, seed: 42, time: time);
+      final named = await store.save(png, seed: 42, time: time, name: 'rain s-42');
       final sep = Platform.pathSeparator;
-      expect(a.path, endsWith('2026-12-06${sep}090503_42.png'));
-      expect(b.path, endsWith('2026-12-06${sep}090503_42_2.png'));
+      expect(a.path, '${root.path}${sep}20261206_090503_42.png');
+      expect(b.path, '${root.path}${sep}20261206_090503_42_2.png');
+      expect(named.path, '${root.path}${sep}rain s-42.png');
+      // 导演工具的结果没有种子。
+      final c = await store.save(png, seed: null, time: time);
+      final d = await store.save(png, seed: null, time: time);
+      expect(c.path, '${root.path}${sep}20261206_090503.png');
+      expect(d.path, '${root.path}${sep}20261206_090503_2.png');
       expect(await a.readAsBytes(), png);
     });
 

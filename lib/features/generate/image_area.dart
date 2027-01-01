@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../api/generation.dart' show DirectorTool;
 import '../../app/palette.dart';
 import '../../core/favorites.dart';
 import '../../core/image_store.dart';
@@ -86,26 +87,20 @@ class ImageArea extends StatelessWidget {
       main = PinBoardView(controller: controller);
     } else if (entry == null && live == null) {
       main = empty ?? Center(child: Icon(Icons.auto_awesome, size: 56, color: Palette.raised));
+    } else if (touchOnly) {
+      main = OutputPreview(controller: controller, live: live);
     } else {
       final shown = live != null
           ? null
           : controller.showingOriginal
           ? entry?.original ?? entry
           : entry;
-      final settings = controller.settings;
-      main = TouchPreview(
+      main = OutputImage(
+        shown,
         key: ObjectKey(live?.id ?? entry!.batch),
-        canOpen: shown != null,
-        fullscreen: shown == null
-            ? null
-            : (_) => FullscreenImage(
-                controller: controller,
-                entry: entry,
-                buildEntry: (entry, {required load}) =>
-                    _EntryImage(entry, settings: settings, fill: true, load: load),
-                child: _EntryImage(entry, settings: settings),
-              ),
-        child: _EntryImage(shown, settings: settings, live: live, mobile: mobileToolbar),
+        settings: controller.settings,
+        live: live,
+        mobile: mobileToolbar,
       );
     }
     // 官网生成的图和钉图板在同一块可平移的区域里，左右两边各有一条去另一边的窄条。
@@ -237,73 +232,91 @@ class ImageArea extends StatelessWidget {
 }
 
 /// 大图：和官网一样，透明的地方按设置垫底（棋盘格或纯色）；关掉「放大显示」时小图按原尺寸显示。
-class _EntryImage extends StatelessWidget {
-  const _EntryImage(
+class OutputImage extends StatelessWidget {
+  const OutputImage(
     this.entry, {
+    super.key,
     required this.settings,
     this.live,
     this.mobile = false,
     this.fill = false,
     this.load = true,
+    this.director = false,
+    this.original = false,
   });
 
   final HistoryEntry? entry;
   final LiveBatch? live;
   final AppSettings settings;
   final bool mobile;
+  final bool director;
+  final bool original;
 
-  /// 全屏大图：给的框就是要画的大小（放大以后比原图大）。
+  /// 翻页时给的框就是要画的大小，滑过的图先只画缩略图。
   final bool fill;
-
-  /// 全屏里翻得飞快时先不解原图。没解好之前画历史栏里的缩略图，滑过来不会是空的。
   final bool load;
 
-  Widget _thumb() =>
-      cachedHistoryThumb(entry!) ??
-      Image(
-        image: historyThumbImage(entry!),
-        fit: BoxFit.fill,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => const SizedBox.expand(),
-      );
+  Widget _picture(BuildContext context, HistoryEntry? image, {bool load = true}) {
+    final quality = director && image?.toolId == DirectorTool.pixelSnap.id
+        ? FilterQuality.none
+        : FilterQuality.medium;
+    Image thumb() =>
+        cachedHistoryThumb(image!, quality: quality) ??
+        Image(
+          image: historyThumbImage(image),
+          fit: BoxFit.fill,
+          filterQuality: quality,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => const SizedBox.expand(),
+        );
+    return OutputPicture(
+      settings: settings,
+      entry: image,
+      live: live,
+      quality: quality,
+      thumbnail: load ? null : thumb().image,
+      placeholder: image == null
+          ? null
+          : fill
+          ? thumb
+          : mobile
+          ? () => cachedHistoryThumb(image) ?? const SizedBox.expand()
+          : null,
+      errorBuilder: (_, _, _) => Center(
+        child: Text(context.l10n.imageMissing, style: TextStyle(color: Palette.muted)),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final live = this.live;
+    final result = _picture(context, entry, load: load);
+    final source = original ? entry?.original : null;
+    final image = CustomPaint(
+      painter: live != null && live.backing == null && !live.current.hasImage
+          ? null
+          : TransparencyPainter(director ? 'checker' : settings.transparencyBackground),
+      // 入库后才知道有没有原图，始终给结果图留在同一个位置。
+      child: fill
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(offstage: source != null, child: result),
+                if (source != null) _picture(context, source),
+              ],
+            )
+          : result,
+    );
+    if (fill) return image;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final live = this.live;
         final w = (live?.width ?? entry!.width).toDouble();
         final h = (live?.height ?? entry!.height).toDouble();
         var scale = min(constraints.maxWidth / w, constraints.maxHeight / h);
-        if (!settings.imageScaleUp && !fill) scale = min(scale, 1.0);
+        if (!settings.imageScaleUp) scale = min(scale, 1.0);
         return Center(
-          child: SizedBox(
-            width: w * scale,
-            height: h * scale,
-            child: CustomPaint(
-              painter: live != null && live.backing == null && !live.current.hasImage
-                  ? null
-                  : TransparencyPainter(settings.transparencyBackground),
-              child: !load
-                  ? _thumb()
-                  : OutputPicture(
-                      settings: settings,
-                      entry: entry,
-                      live: live,
-                      placeholder: fill
-                          ? _thumb
-                          : mobile && entry != null
-                          ? () => cachedHistoryThumb(entry!) ?? const SizedBox.expand()
-                          : null,
-                      errorBuilder: (_, _, _) => Center(
-                        child: Text(
-                          context.l10n.imageMissing,
-                          style: TextStyle(color: Palette.muted),
-                        ),
-                      ),
-                    ),
-            ),
-          ),
+          child: SizedBox(width: w * scale, height: h * scale, child: image),
         );
       },
     );

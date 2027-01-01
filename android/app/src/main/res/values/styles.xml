@@ -6,5 +6,7 @@
     </style>
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@color/esora_background</item>
+        <!-- 藏起状态栏时也铺到摄像头那一条，不留黑边（Android 15 起系统本来就这样）。 -->
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
     </style>
 </resources>

@@ -17,6 +17,7 @@ class OutputPicture extends StatefulWidget {
     this.live,
     this.sample,
     this.placeholder,
+    this.thumbnail,
     this.quality = FilterQuality.medium,
     required this.errorBuilder,
   });
@@ -26,6 +27,9 @@ class OutputPicture extends StatefulWidget {
   final LiveBatch? live;
   final int? sample;
   final Widget Function()? placeholder;
+
+  /// 快速翻页时只解缩略图，轮到这页时换回原图。
+  final ImageProvider? thumbnail;
   final FilterQuality quality;
   final ImageErrorWidgetBuilder errorBuilder;
 
@@ -47,6 +51,7 @@ class _OutputPictureState extends State<OutputPicture> with SingleTickerProvider
   bool _decoding = false, _ready = false;
   Uint8List? _temporary;
   bool _saved = false, _stillReady = false;
+  bool _thumbReady = false;
   int? _sample;
 
   @override
@@ -261,12 +266,18 @@ class _OutputPictureState extends State<OutputPicture> with SingleTickerProvider
     }
 
     return Image(
-      image: entry.image,
+      image: widget.thumbnail ?? entry.image,
       fit: BoxFit.fill,
       filterQuality: widget.quality,
       gaplessPlayback: true,
       errorBuilder: widget.errorBuilder,
       frameBuilder: (_, child, frame, _) {
+        if (widget.thumbnail != null) {
+          _thumbReady = frame != null;
+          return child;
+        }
+        // 同一个 Image 用 gaplessPlayback 留住缩略图，即使它已不在缓存里。
+        if (frame == null && _thumbReady) return child;
         if (frame == null) return fallback() ?? widget.placeholder?.call() ?? child;
         if (!_saved && _sample != null) {
           _saved = true;
