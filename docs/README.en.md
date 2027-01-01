@@ -28,7 +28,9 @@ The welcome screen selects **星绘** by default on first launch.
 - **NovelAI** — Paste the full persistent token starting with `pst-` from your NovelAI account settings. Esora uses `https://image.novelai.net` automatically.
 - **Third-party** — Enter the base URL and API key from your provider.
 
-Windows follows the system proxy by default. Android uses the current network and does not automatically read the Wi-Fi proxy. To specify a proxy, turn on **Set proxy manually** and enter an HTTP or mixed port such as `127.0.0.1:7890`. SOCKS ports are unsupported.
+On Windows, Esora uses the system proxy by default. To specify a proxy, choose **Manual** from the **Proxy** menu and enter the address and an HTTP or mixed port, such as `127.0.0.1:7890`. SOCKS ports are unsupported.
+
+On Android, Esora uses your phone’s current network. In-app proxy settings have been removed, and proxies configured in earlier versions no longer apply.
 
 Choose **Connect and continue** to verify your key and see your balance. Enter a prompt, review the estimated Anlas cost and generate an image.
 
@@ -58,10 +60,10 @@ In **Settings → Interface**, choose one of 19 NovelAI themes or set your own b
 
 Android runs a foreground service during generation and batches. If a request is interrupted, check your balance before trying again. Esora does not automatically resubmit generation requests.
 
-Keys and proxy credentials are encrypted using Windows DPAPI or Android Keystore. If system encryption fails, the app can fall back to plain text. Keep the settings file private. Review `errors.log` before sharing it via **Settings → About → Error log**.
+On Windows, Esora uses DPAPI to encrypt API keys and proxy credentials. On Android, it uses Android Keystore to encrypt API keys. If system encryption fails, the app can fall back to plain text. Keep the settings file private. Review `errors.log` before sharing it via **Settings → About → Error log**.
 
 ## Updates
 
-Release builds check GitHub at startup. Manage checks or check manually under **Settings → About**. Esora downloads an update only after you choose **Download update**, then verifies its size and SHA-256 digest. Finish active jobs and save your work before installing. Windows restarts the app after updating. Android may ask you to allow installation from Esora. Versions up to v0.2.0 need one manual update.
+Release builds check GitHub at startup. Update checks and downloads use Esora’s proxy settings on Windows and your phone’s current network on Android. Manage checks or check manually under **Settings → About**. Esora downloads an update only after you choose **Download update**, then verifies its size and SHA-256 digest. Finish active jobs and save your work before installing. Windows restarts the app after updating. Android may ask you to allow installation from Esora. Versions up to v0.2.0 need one manual update.
 
 See the [project README](../README.md) for build instructions, the [GPL-3.0 license](../LICENSE) and [third-party notices](../licenses/README.md).

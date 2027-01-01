@@ -1498,36 +1498,18 @@ void main() {
     await finish(t);
   });
 
-  testWidgets('安卓连接页只提供手动代理开关，地址独占一行，关闭后再开启保留地址', (t) async {
-    debugSupportsSystemProxy = false;
-    addTearDown(() => debugSupportsSystemProxy = null);
+  testWidgets('安卓连接页保留密钥和测试连接，不再显示代理选项', (t) async {
+    debugSupportsProxySettings = false;
+    addTearDown(() => debugSupportsProxySettings = null);
     await start(t, size: const Size(320, 640));
     await tap(t, find.text('未连接'));
-    final toggle = find.text('手动设置代理');
-    final fields = find.byType(TextField);
+    expect(find.text('手动设置代理'), findsNothing);
     expect(find.text('跟随系统'), findsNothing);
-    expect(find.textContaining('Wi-Fi 代理'), findsOneWidget);
+    expect(find.textContaining('代理'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('测试连接').hitTestable(), findsOneWidget);
     expect(c.settings.proxyMode, ProxyMode.none);
-    expect(fields, findsOneWidget);
-
-    await tap(t, toggle);
-    expect(c.settings.proxyMode, ProxyMode.manual);
-    expect(fields, findsNWidgets(2));
-    expect(t.getSize(fields.last).width, t.getSize(fields.first).width);
-    await t.enterText(fields.last, 'socks5://127.0.0.1:7891');
-    await t.pumpAndSettle();
-    expect(find.textContaining('不支持 SOCKS 代理'), findsOneWidget);
-    await t.enterText(fields.last, ' 127.0.0.1:7890 ');
-    await t.pumpAndSettle();
-    expect(find.textContaining('不支持 SOCKS 代理'), findsNothing);
-    expect(c.settings.proxyAddress, '127.0.0.1:7890');
-
-    await tap(t, toggle);
-    expect(c.settings.proxyMode, ProxyMode.none);
-    expect(fields, findsOneWidget);
-    await tap(t, toggle);
-    expect(c.settings.proxyMode, ProxyMode.manual);
-    expect(t.widget<TextField>(fields.last).controller!.text.trim(), '127.0.0.1:7890');
+    expect(c.settings.proxyAddress, isEmpty);
     await finish(t);
   });
 

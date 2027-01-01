@@ -510,8 +510,15 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 4),
         HintText(tr.keyUnreadable, color: Palette.dangerText),
       ],
-      const SizedBox(height: 18),
-      ProxyFields(mode: _s.proxyMode, baseUrl: _draft.url, address: _proxy, onChanged: _applyProxy),
+      if (supportsProxySettings) ...[
+        const SizedBox(height: 18),
+        ProxyFields(
+          mode: _s.proxyMode,
+          baseUrl: _draft.url,
+          address: _proxy,
+          onChanged: _applyProxy,
+        ),
+      ],
       const SizedBox(height: 20),
       Row(
         children: [
@@ -577,23 +584,6 @@ class ProxyFields extends StatelessWidget {
   }
 
   List<Widget> _proxySetting() {
-    if (!supportsSystemProxy) {
-      final manual = mode == ProxyMode.manual;
-      return [
-        _SwitchRow(
-          title: tr.useManualProxy,
-          subtitle: manual ? tr.mobileProxyHint : tr.mobileDirect,
-          value: manual,
-          onChanged: (v) => onChanged(v ? ProxyMode.manual : ProxyMode.none),
-        ),
-        if (manual) ...[
-          const SizedBox(height: 10),
-          _proxyAddressField(),
-          const SizedBox(height: 4),
-          HintText(tr.proxyAuthHint, color: Palette.faint),
-        ],
-      ];
-    }
     return [
       if (showTitle) _FieldTitle(tr.proxy),
       Row(

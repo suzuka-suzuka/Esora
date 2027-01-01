@@ -52,7 +52,7 @@ void main() {
   });
 
   tearDown(() {
-    debugSupportsSystemProxy = null;
+    debugSupportsProxySettings = null;
     setAppLocale(const Locale('zh'));
     root.deleteSync(recursive: true);
   });
@@ -198,10 +198,11 @@ void main() {
     await unmountImageUi(t);
   });
 
-  testWidgets('三种服务分别保留输入，手机手动代理校验通过后只提交第三方配置', (t) async {
-    debugSupportsSystemProxy = false;
-    settings.proxyMode = ProxyMode.none;
+  testWidgets('安卓引导不显示代理，三种服务分别保留输入，只提交选中的第三方配置', (t) async {
+    debugSupportsProxySettings = false;
+    settings = AppSettings(language: AppLanguage.simplified, tagSuggestions: false);
     await start(t, size: const Size(360, 740));
+    expect(find.text(tr.proxySettings), findsNothing);
     expect(find.text(tr.skipForNow).hitTestable(), findsOneWidget);
     await t.enterText(key, 'skr_xinghui');
     await tap(t, find.text(tr.officialService));
@@ -224,19 +225,45 @@ void main() {
     expect(t.widget<TextField>(key).obscureText, isTrue);
     await tap(t, find.text(tr.thirdPartyService));
     expect(textOf(t, key), 'third-party');
-    await tap(t, find.text(tr.proxySettings));
+    expect(find.text(tr.proxySettings), findsNothing);
     expect(find.text(tr.followSystem), findsNothing);
-    await tap(t, find.text(tr.useManualProxy));
+    await tap(t, find.text(tr.connectAndContinue));
+    final saved = await store.load();
+    for (final s in [attempts.single, saved]) {
+      expect(s.apiKey, 'third-party');
+      expect(s.baseUrl, 'https://relay.example');
+      expect(s.proxyMode, ProxyMode.none);
+      expect(s.proxyAddress, isEmpty);
+    }
+    await unmountImageUi(t);
+  });
+
+  testWidgets('安卓平板引导隐藏代理，网络异常只提示检查网络连接', (t) async {
+    debugSupportsProxySettings = false;
+    settings = AppSettings(language: AppLanguage.simplified);
+    check = () async => throw const SocketException('offline');
+    await start(t);
+    expect(find.text(tr.proxySettings), findsNothing);
+    await t.enterText(key, 'skr_test');
+    await tap(t, find.text(tr.connectAndContinue));
+    expect(find.text(tr.connectFailedDirect), findsOneWidget);
+    expect(find.textContaining('代理'), findsNothing);
+    await unmountImageUi(t);
+  });
+
+  testWidgets('Windows 引导保留手动代理校验，连接成功后保存所选代理', (t) async {
+    await start(t);
+    await t.enterText(key, 'skr_test');
+    await tap(t, find.text(tr.proxySettings));
+    await tap(t, find.text(tr.followSystem));
+    await tap(t, find.text(tr.manualProxy).last);
     await t.enterText(fields.last, 'socks5://localhost:7890');
     await tap(t, find.text(tr.connectAndContinue));
     expect(find.text(tr.socksUnsupported), findsOneWidget);
     expect(attempts, isEmpty);
     await t.enterText(fields.last, '127.0.0.1:7890');
     await tap(t, find.text(tr.connectAndContinue));
-    final saved = await store.load();
-    for (final s in [attempts.single, saved]) {
-      expect(s.apiKey, 'third-party');
-      expect(s.baseUrl, 'https://relay.example');
+    for (final s in [attempts.single, await store.load()]) {
       expect(s.proxyMode, ProxyMode.manual);
       expect(s.proxyAddress, '127.0.0.1:7890');
     }
@@ -435,7 +462,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(320, 640);
     addTearDown(t.view.reset);
-    debugSupportsSystemProxy = false;
+    debugSupportsProxySettings = false;
     for (final language in AppLanguage.values.where((l) => l.locale != null)) {
       setAppLocale(language.locale!);
       for (final (url, label, hint) in [
@@ -458,6 +485,7 @@ void main() {
         expect(find.text(label), findsOneWidget);
         await tap(t, find.text(tr.connection));
         expectSelector(t);
+        expect(find.byType(ProxyFields), findsNothing);
         expect(textOf(t, key), 'initial');
         expect(t.widget<TextField>(key).decoration!.hintText, hint);
         expect(find.text(tr.serverUrl), hint == null ? findsOneWidget : findsNothing);

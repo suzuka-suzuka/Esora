@@ -22,21 +22,23 @@ void main() {
       expect(settings.proxyMode, ProxyMode.system);
     });
 
-    test('安卓默认关闭代理，旧版跟随系统按关闭处理，手动代理保持启用', () async {
-      debugSupportsSystemProxy = false;
-      addTearDown(() => debugSupportsSystemProxy = null);
+    test('安卓忽略旧版代理设置，下次保存时不再写入代理模式和地址', () async {
+      debugSupportsProxySettings = false;
+      addTearDown(() => debugSupportsProxySettings = null);
       final file = File('${temp.path}/settings.json');
       final store = SettingsStore(file);
       expect((await store.load()).proxyMode, ProxyMode.none);
-      const address = '127.0.0.1:7890';
-      await file.writeAsString('{"proxyMode":"system","proxyAddress":"$address"}');
-      final settings = await store.load();
-      expect(settings.proxyMode, ProxyMode.none);
-      expect(settings.proxyAddress, address);
-      await store.save(settings..proxyMode = ProxyMode.manual);
-      final saved = await store.load();
-      expect(saved.proxyMode, ProxyMode.manual);
-      expect(saved.proxyAddress, address);
+      for (final mode in ProxyMode.values) {
+        await file.writeAsString(
+          '{"proxyMode":"${mode.name}","proxyAddress":"127.0.0.1:7890","apiKey":"test"}',
+        );
+        final settings = await store.load();
+        expect(settings.proxyMode, ProxyMode.none);
+        expect(settings.proxyAddress, isEmpty);
+        await store.save(settings);
+        expect(await file.readAsString(), isNot(contains('"proxy')));
+        expect((await store.load()).apiKey, 'test');
+      }
     });
 
     test('存了再读回来一样', () async {

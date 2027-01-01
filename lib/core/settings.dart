@@ -162,10 +162,10 @@ class CanvasPrefs {
 }
 
 @visibleForTesting
-bool? debugSupportsSystemProxy;
+bool? debugSupportsProxySettings;
 
-/// Android 没有接入系统代理设置，手机和平板都只提供手动代理。
-bool get supportsSystemProxy => debugSupportsSystemProxy ?? !Platform.isAndroid;
+/// Android 手机和平板都使用设备当前的网络，不配置应用内代理。
+bool get supportsProxySettings => debugSupportsProxySettings ?? !Platform.isAndroid;
 
 /// 需要记住的东西：连接信息、上次用的生成参数和几个开关。
 class AppSettings {
@@ -177,7 +177,7 @@ class AppSettings {
     this.baseUrl = '',
     this.apiKey = '',
     ProxyMode proxyMode = ProxyMode.system,
-    this.proxyAddress = '',
+    String proxyAddress = '',
     this.autoCheckUpdates = true,
     this.skippedUpdate = '',
     GenerationParams? params,
@@ -228,9 +228,8 @@ class AppSettings {
     Set<String>? previousImageFolders,
     this.galleryThumbSize = 160,
     this.galleryNewestFirst = true,
-  }) : proxyMode = !supportsSystemProxy && proxyMode == ProxyMode.system
-           ? ProxyMode.none
-           : proxyMode,
+  }) : proxyMode = supportsProxySettings ? proxyMode : ProxyMode.none,
+       proxyAddress = supportsProxySettings ? proxyAddress : '',
        galleryFavorites = galleryFavorites ?? {},
        galleryFolders = galleryFolders ?? [],
        previousImageFolders = previousImageFolders ?? {},
@@ -257,7 +256,7 @@ class AppSettings {
   /// 只在这次运行里有用，不存。
   bool apiKeyUnreadable = false;
 
-  /// Android 默认关闭代理，旧设置中的「跟随系统」也按关闭处理，保留手动地址。
+  /// Android 忽略旧版本保存的代理模式和地址。
   ProxyMode proxyMode;
 
   /// 手动设置的 HTTP 代理，例如 `127.0.0.1:7890`。
@@ -422,8 +421,7 @@ class AppSettings {
     'welcomeCompleted': welcomeCompleted,
     'baseUrl': baseUrl,
     'apiKey': apiKey,
-    'proxyMode': proxyMode.name,
-    'proxyAddress': proxyAddress,
+    if (supportsProxySettings) ...{'proxyMode': proxyMode.name, 'proxyAddress': proxyAddress},
     'autoCheckUpdates': autoCheckUpdates,
     'skippedUpdate': skippedUpdate,
     'params': params.toJson(),
@@ -617,7 +615,8 @@ class SettingsStore {
   final SecretBox? secrets;
 
   /// 要加密的项。
-  static const _secretFields = ['apiKey', 'proxyAddress'];
+  static List<String> get _secretFields =>
+      supportsProxySettings ? const ['apiKey', 'proxyAddress'] : const ['apiKey'];
 
   /// 上次加密的结果。DPAPI 每次加密出来都不一样，设置又存得很勤，记一下省得每次重算。
   final _sealed = <String, (String, String)>{};

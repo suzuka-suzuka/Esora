@@ -318,11 +318,25 @@ void main() {
     await tap(t, '关于');
     await tap(t, '检查更新');
     expect(find.text('检查更新失败'), findsOneWidget);
+    expect(find.text(tr.githubOffline), findsOneWidget);
     u.offline = false;
     u.available = null;
     await tap(t, '重新检查');
     expect(find.text('已是最新版本'), findsOneWidget);
     await tap(t, '关闭');
+    await unmountImageUi(t);
+  });
+
+  testWidgets('安卓更新失败时只提示检查网络，不引导用户设置代理', (t) async {
+    debugSupportsProxySettings = false;
+    addTearDown(() => debugSupportsProxySettings = null);
+    final u = _Updater(AppSettings(autoCheckUpdates: false))..offline = true;
+    await start(t, u);
+    await tap(t, '设置');
+    await tap(t, '关于');
+    await tap(t, '检查更新');
+    expect(find.text(tr.githubOfflineDirect), findsOneWidget);
+    expect(find.textContaining('代理'), findsNothing);
     await unmountImageUi(t);
   });
 

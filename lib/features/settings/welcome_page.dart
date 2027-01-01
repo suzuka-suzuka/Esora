@@ -114,7 +114,9 @@ class _WelcomePageState extends State<WelcomePage> {
         }
       });
     } on Exception {
-      if (mounted && _checking == client) setState(() => _error = tr.connectFailed);
+      if (mounted && _checking == client) {
+        setState(() => _error = supportsProxySettings ? tr.connectFailed : tr.connectFailedDirect);
+      }
     } finally {
       if (mounted && _checking == client) {
         client?.close();
@@ -321,46 +323,48 @@ class _WelcomePageState extends State<WelcomePage> {
           const SizedBox(height: 8),
           Text(tr.getApiKeyHint, style: TextStyle(fontSize: 13, color: Palette.muted)),
         ],
-        const SizedBox(height: 12),
-        InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: () => setState(() => _proxyOpen = !_proxyOpen),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
-              children: [
-                Icon(Icons.tune, size: 17, color: Palette.muted),
-                const SizedBox(width: 8),
-                Expanded(child: Text(tr.proxySettings)),
-                if (!_proxyOpen)
-                  Expanded(
-                    child: Text(
-                      _mode.label,
-                      textAlign: TextAlign.end,
-                      style: TextStyle(color: Palette.muted, fontSize: 13),
+        if (supportsProxySettings) ...[
+          const SizedBox(height: 12),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _proxyOpen = !_proxyOpen),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Icon(Icons.tune, size: 17, color: Palette.muted),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(tr.proxySettings)),
+                  if (!_proxyOpen)
+                    Expanded(
+                      child: Text(
+                        _mode.label,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(color: Palette.muted, fontSize: 13),
+                      ),
                     ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _proxyOpen ? Icons.expand_less : Icons.expand_more,
+                    color: Palette.muted,
+                    size: 20,
                   ),
-                const SizedBox(width: 4),
-                Icon(
-                  _proxyOpen ? Icons.expand_less : Icons.expand_more,
-                  color: Palette.muted,
-                  size: 20,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        if (_proxyOpen)
-          ProxyFields(
-            mode: _mode,
-            address: _proxy,
-            baseUrl: _draft.url,
-            showTitle: false,
-            onChanged: (mode) {
-              _mode = mode;
-              _edited();
-            },
-          ),
+          if (_proxyOpen)
+            ProxyFields(
+              mode: _mode,
+              address: _proxy,
+              baseUrl: _draft.url,
+              showTitle: false,
+              onChanged: (mode) {
+                _mode = mode;
+                _edited();
+              },
+            ),
+        ],
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!, style: TextStyle(color: Palette.dangerText, fontSize: 13)),

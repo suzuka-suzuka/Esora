@@ -10,6 +10,7 @@ class _FakeBox implements SecretBox {
   bool failSeal = false;
   bool failOpen = false;
   int seals = 0;
+  int opens = 0;
 
   @override
   Future<String?> seal(String plain) async {
@@ -18,8 +19,12 @@ class _FakeBox implements SecretBox {
   }
 
   @override
-  Future<String?> open(String sealed) async =>
-      failOpen || !sealed.startsWith('x:') ? null : sealed.substring(2).split('').reversed.join();
+  Future<String?> open(String sealed) async {
+    opens++;
+    return failOpen || !sealed.startsWith('x:')
+        ? null
+        : sealed.substring(2).split('').reversed.join();
+  }
 }
 
 void main() {
@@ -60,6 +65,25 @@ void main() {
     expect(json.containsKey('proxyAddress'), isFalse);
     expect(json['proxyAddressEncrypted'], isA<String>());
     expect((await store.load()).proxyAddress, 'http://u:p@h:1');
+  });
+
+  test('安卓读取旧设置只解密服务密钥，保存时移除加密代理地址', () async {
+    final box = _FakeBox();
+    await SettingsStore(file, secrets: box).save(
+      AppSettings(apiKey: 'secret', proxyMode: ProxyMode.manual, proxyAddress: 'http://u:p@h:1'),
+    );
+    expect(onDisk()['proxyAddressEncrypted'], isA<String>());
+    debugSupportsProxySettings = false;
+    addTearDown(() => debugSupportsProxySettings = null);
+    final store = SettingsStore(file, secrets: box);
+    final settings = await store.load();
+    expect(box.opens, 1);
+    expect(settings.apiKey, 'secret');
+    expect(settings.proxyMode, ProxyMode.none);
+    expect(settings.proxyAddress, isEmpty);
+    await store.save(settings);
+    expect(onDisk().containsKey('proxyAddressEncrypted'), isFalse);
+    expect(onDisk()['apiKeyEncrypted'], 'x:terces');
   });
 
   test('空密钥不加密', () async {

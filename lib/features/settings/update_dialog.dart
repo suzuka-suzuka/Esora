@@ -7,6 +7,7 @@ import '../../api/app_updates.dart';
 import '../../app/palette.dart';
 import '../../app/version.dart';
 import '../../core/app_updater.dart';
+import '../../core/settings.dart';
 import '../../l10n/language.dart';
 
 /// 手动检查直接显示进度。启动提醒已经有结果，点开时不再发一次请求。
@@ -50,10 +51,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   String _message(Object error) => switch (error) {
     UpdateException e => e.message,
-    TimeoutException() => tr.githubTimeout,
+    TimeoutException() => supportsProxySettings ? tr.githubTimeout : tr.githubTimeoutDirect,
     FileSystemException() => tr.packageIoError,
     FormatException() => tr.invalidReleaseData,
-    _ => tr.githubOffline,
+    _ => supportsProxySettings ? tr.githubOffline : tr.githubOfflineDirect,
   };
 
   Future<void> _check() async {
