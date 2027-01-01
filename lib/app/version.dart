@@ -2,4 +2,4 @@
 const appName = 'Esora';
 
 /// 版本号。发新版时和 pubspec.yaml 的 `version` 一起改。
-const appVersion = '0.7.0';
+const appVersion = '0.7.1';
