@@ -341,12 +341,11 @@ class _GalleryGridState extends State<_GalleryGrid> with SingleTickerProviderSta
 String _dayTitle(DateTime day, DateTime now) {
   final today = DateTime(now.year, now.month, now.day);
   final diff = today.difference(day).inDays;
-  final date = day.year == now.year
+  if (diff == 0) return tr.today;
+  if (diff == 1) return tr.yesterday;
+  return day.year == now.year
       ? tr.monthDay(day.month, day.day)
       : tr.yearMonthDay(day.year, day.month, day.day);
-  if (diff == 0) return tr.todayDate(date);
-  if (diff == 1) return tr.yesterdayDate(date);
-  return date;
 }
 
 class _DayTitle extends StatelessWidget {

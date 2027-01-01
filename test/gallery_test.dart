@@ -1008,6 +1008,50 @@ void main() {
       c.dispose();
     });
 
+    testWidgets('图库页：今天和昨天的图不写日期，更早的照常写', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final root = '${temp.path}${_sep}images';
+      final now = DateTime.now();
+      await tester.runAsync(() async {
+        for (final (i, time) in [
+          now,
+          DateTime(now.year, now.month, now.day - 1, 12),
+          DateTime(2024, 2, 29, 12),
+        ].indexed) {
+          await _plainPng('$root$_sep$i.png', time: time);
+        }
+      });
+      final settings = AppSettings()..galleryThumbSize = 96;
+      final images = ImageStore(Directory(root));
+      final c = GenerateController(
+        settings: settings,
+        settingsStore: MemorySettingsStore(),
+        imageStore: images,
+      );
+      final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
+      await tester.pumpWidget(
+        app(
+          Scaffold(
+            body: GalleryPage(
+              gallery: g,
+              controller: c,
+              onOpenGenerate: () {},
+              onOpenDirector: () {},
+            ),
+          ),
+        ),
+      );
+      await pumpUntilIo(tester, () => g.loaded);
+      for (final title in ['今天', '昨天', '2024 年 2 月 29 日']) {
+        expect(find.text(title), findsOneWidget);
+      }
+      await unmountImageUi(tester);
+      g.dispose();
+      c.dispose();
+    });
+
     testWidgets('图库页：缩略图按原比例排成等高行，↑ ↓ 换到上下行最近的那张', (tester) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
