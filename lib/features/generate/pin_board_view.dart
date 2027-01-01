@@ -147,21 +147,37 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   /// 把镜头移到 [world] 这块（照官网有动画，开了「减少动画」时直接跳过去）。
   /// 不给 [fill] 时这块尽量占满画面，只留 [_focusMargin] 的边（官网只占七成，空得太多）；
   /// 小图要不要放大到占满看「小图放大显示」。给了 [fill] 就按比例放（看整块钉图板时用）。
-  void _lookAt(Rect world, {double? fill, bool instant = false}) {
+  void _lookAt(Rect world, {double? fill}) {
     if (_size.isEmpty || world.isEmpty) return;
+    final (s, o) = _cameraFor(world, fill: fill);
+    _moveCamera(s, o);
+  }
+
+  /// 框住 [world] 这块时镜头的缩放和偏移（参数同 [_lookAt]）。
+  (double, Offset) _cameraFor(Rect world, {double? fill}) {
     final s = _scaleToFit(world.size, fill: fill);
-    _moveCamera(s, Offset(_size.width / 2, _size.height / 2) - world.center * s, instant: instant);
+    return (s, Offset(_size.width / 2, _size.height / 2) - world.center * s);
+  }
+
+  /// 首次排版或窗口大小变化时，直接对准正在看的那块。在排版时调用，不能 setState。
+  void _refocus(Map<Object, Rect> groups) {
+    final focused = _focused;
+    if (focused == null || _size.isEmpty) return;
+    final rect = _rectFor(focused, groups);
+    if (rect == null || rect.isEmpty) return;
+    _camera.stop();
+    final (s, o) = _cameraFor(rect, fill: _fillFor(focused));
+    _scale = s;
+    _offset = o;
+    _placed = true;
   }
 
   /// 镜头移到缩放 [s]、偏移 [o]（有动画，同 [_lookAt]）。
-  void _moveCamera(double s, Offset o, {bool instant = false}) {
+  void _moveCamera(double s, Offset o) {
     // 已经在那了（比如看全部时又双击）：不动，也不白跑一遍动画。
     final there = (s - _scale).abs() < 1e-6 && (o - _offset).distance < 0.5;
     if (_placed && there && !_camera.isAnimating) return;
-    if (_c.settings.reducedMotion ||
-        MediaQuery.disableAnimationsOf(context) ||
-        !_placed ||
-        instant) {
+    if (_c.settings.reducedMotion || MediaQuery.disableAnimationsOf(context) || !_placed) {
       _camera.stop();
       setState(() {
         _scale = s;
@@ -300,24 +316,28 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
   static double? _fillFor(Object? key) => key == #board || key == _overviewKey ? 0.9 : null;
 
   /// 镜头移过去框住 [key] 那块，记下现在框着它。
-  void _frameOn(Object key, Map<Object, Rect> groups, {bool instant = false}) {
+  void _frameOn(Object key, Map<Object, Rect> groups) {
     final rect = _rectFor(key, groups);
     if (rect == null) return;
     _focused = key;
-    _lookAt(rect, fill: _fillFor(key), instant: instant);
+    _lookAt(rect, fill: _fillFor(key));
   }
 
   /// 选中的图换了、开始生成了、要看钉图板了：镜头跟过去。
   /// 看钉图板时一直停在板上，直到点「回到生成的图」、选了别的图或者新图生成出来。
-  void _followFocus(Map<Object, Rect> groups) {
+  void _followFocus(Map<Object, Rect> groups, {required bool resized}) {
     final target = _currentTarget(groups);
-    if (target == null || _rectFor(target, groups) == null) return;
-    if (target == _target && _placed) return;
-    _target = target;
-    _focused = target;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _frameOn(target, _feedLayout().groups);
-    });
+    if (target != null && target != _target && _rectFor(target, groups) != null) {
+      _target = target;
+      _focused = target;
+      if (_placed && !resized) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _focused == target) _frameOn(target, _feedLayout().groups);
+        });
+      }
+    }
+    // 从窄窗口切回输出画布时会新建组件。第一帧就要把图放进视口，否则会先画出空画布。
+    if (!_placed || resized) _refocus(groups);
   }
 
   /// 「去钉图板」窄条。
@@ -904,21 +924,13 @@ class _PinBoardViewState extends State<PinBoardView> with SingleTickerProviderSt
           final size = box.biggest;
           final scaleUp = _c.settings.imageScaleUp;
           _measured(size);
-          // 窗口大小变了、或者切了「小图放大显示」：镜头重新对准现在看的那块。
-          if (size != _size || scaleUp != _scaleUp) {
-            _size = size;
-            _scaleUp = scaleUp;
-            final focused = _focused;
-            if (_placed && focused != null) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _frameOn(focused, _feedLayout().groups, instant: true);
-              });
-            }
-          }
+          final resized = size != _size || scaleUp != _scaleUp;
+          _size = size;
+          _scaleUp = scaleUp;
           // 生成的图离钉图板多远看画面大小，所以在知道大小以后再排。
           final feed = _feedLayout();
           _keepFeedInPlace(feed.groups);
-          _followFocus(feed.groups);
+          _followFocus(feed.groups, resized: resized);
           final frame = _screenRect(_frame);
           // 窄条：在钉图板上时右边一条回到生成的图；看着生成的图时左边一条去钉图板；
           // 双击看全部时两条都有。板上什么都没有时没有钉图板，也就没有去钉图板的那条。

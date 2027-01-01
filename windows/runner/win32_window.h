@@ -71,6 +71,10 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  // Hold the current client pixels in place until the resized view is ready.
+  bool BeginResizePreview();
+  void EndResizePreview();
+
  private:
   friend class WindowClassRegistrar;
 
@@ -106,6 +110,9 @@ class Win32Window {
 
   // window handle for hosted content.
   HWND child_content_ = nullptr;
+
+  // Temporary, non-activating surface during maximize/restore.
+  HWND resize_preview_ = nullptr;
 };
 
 #endif  // RUNNER_WIN32_WINDOW_H_

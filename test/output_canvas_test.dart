@@ -213,6 +213,64 @@ void main() {
     c.dispose();
   });
 
+  testWidgets('从窄窗口最大化或在宽窗口间切换，画布第一帧就对准选中的图', (tester) async {
+    // Windows 缩放 125% 时，普通窗口可能小于 1200 逻辑像素，最大化后才创建画布。
+    tester.view.physicalSize = const Size(1480, 807);
+    tester.view.devicePixelRatio = 1.25;
+    addTearDown(tester.view.reset);
+    final c = GenerateController(
+      settings: AppSettings(),
+      settingsStore: MemorySettingsStore(),
+      imageStore: UnusedImageStore(),
+    );
+    final png = (await tester.runAsync(() => _png(64, 96)))!;
+    final entries = [
+      for (var i = 0; i < 2; i++)
+        HistoryEntry(
+          params: GenerationParams(),
+          seed: i,
+          batchSize: 1,
+          bytes: png,
+          width: 832,
+          height: 1216,
+        ),
+    ];
+    c.history.addAll(entries);
+    c.select(entries.last);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => ImageArea(controller: c),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final picture = find.byKey(ValueKey((entries.last.batch, entries.last.index)));
+
+    expect(find.byType(OutputImage), findsOneWidget);
+    Rect? previous;
+    for (final size in const [Size(1920, 1020), Size(1582, 941), Size(1920, 1020)]) {
+      tester.view.physicalSize = size;
+      await tester.pump();
+      final first = tester.getRect(picture);
+      final viewport = tester.getRect(find.byType(PinBoardView));
+      expect((first.center - viewport.center).distance, lessThan(1));
+      if (previous != null) expect(first, isNot(previous));
+      await tester.pumpAndSettle();
+      expect(first, tester.getRect(picture));
+      previous = first;
+    }
+    tester.view.physicalSize = const Size(1480, 807);
+    await tester.pump();
+    expect(tester.widget<OutputImage>(find.byType(OutputImage)).entry, entries.last);
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
+  });
+
   testWidgets('输出画布上钉了图：左边出现去钉图板的窄条，镜头移到板上并停在那里，右边窄条回来', (tester) async {
     tester.view.physicalSize = const Size(1500, 900);
     tester.view.devicePixelRatio = 1;

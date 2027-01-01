@@ -41,6 +41,10 @@ class FlutterWindow : public Win32Window {
 
   bool last_maximized_ = false;
   bool last_focused_ = true;
+
+  // Flutter has a single next-frame callback slot. Even if the preview timed
+  // out, don't replace a callback that may already be queued for delivery.
+  bool waiting_for_resize_frame_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

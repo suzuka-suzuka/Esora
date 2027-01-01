@@ -79,8 +79,10 @@ void FlutterWindow::SetupWindowChannel() {
           ShowWindow(hwnd, SW_MINIMIZE);
           result->Success();
         } else if (method == "toggleMaximize") {
-          ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
           result->Success();
+          // Use the same path as the system menu, outside the channel callback.
+          PostMessage(hwnd, WM_SYSCOMMAND,
+                      IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
         } else if (method == "close") {
           result->Success();
           PostMessage(hwnd, WM_CLOSE, 0, 0);
@@ -163,6 +165,29 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SYSCOMMAND: {
+      // Let Windows handle placement, snap state and the restore rectangle.
+      // Only cover the transition between normal and maximized, never minimize.
+      const auto command = wparam & 0xfff0;
+      if (command != (IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE) ||
+          !flutter_controller_ || waiting_for_resize_frame_ ||
+          !BeginResizePreview()) {
+        break;
+      }
+      const LRESULT result =
+          Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      // Register after WM_SIZE has reached the view. A frame already in flight
+      // when the button was pressed could still have the old dimensions.
+      if (flutter_controller_) {
+        waiting_for_resize_frame_ = true;
+        flutter_controller_->engine()->SetNextFrameCallback([this]() {
+          waiting_for_resize_frame_ = false;
+          EndResizePreview();
+        });
+        flutter_controller_->ForceRedraw();
+      }
+      return result;
+    }
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

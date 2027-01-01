@@ -65,6 +65,35 @@ int GetTopResizeHitHeight(HWND hwnd) {
   return (std::max)(4, border_y - 2);
 }
 
+// Copy only the Flutter view. UpdateLayeredWindow takes its own copy of the
+// pixels, so no bitmap or drawing context has to outlive this call.
+bool CopyViewToPreview(HWND view, HWND preview, POINT origin, SIZE size) {
+  HDC source = GetDC(view);
+  if (!source) {
+    return false;
+  }
+  HDC buffer = CreateCompatibleDC(source);
+  HBITMAP bitmap = CreateCompatibleBitmap(source, size.cx, size.cy);
+  ReleaseDC(view, source);
+  HGDIOBJ previous = buffer && bitmap ? SelectObject(buffer, bitmap) : nullptr;
+  POINT zero{};
+  const bool copied =
+      previous &&
+      PrintWindow(view, buffer, PW_CLIENTONLY | PW_RENDERFULLCONTENT) &&
+      UpdateLayeredWindow(preview, nullptr, &origin, &size, buffer, &zero, 0,
+                          nullptr, ULW_OPAQUE);
+  if (previous) {
+    SelectObject(buffer, previous);
+  }
+  if (bitmap) {
+    DeleteObject(bitmap);
+  }
+  if (buffer) {
+    DeleteDC(buffer);
+  }
+  return copied;
+}
+
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
 void EnableFullDpiSupportIfAvailable(HWND hwnd) {
@@ -169,8 +198,9 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  // Keep the parent background brush off the Flutter view during resize.
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
       Scale(size.width, scale_factor), Scale(size.height, scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -199,6 +229,59 @@ bool Win32Window::Show() {
   return ShowWindow(window_handle_, SW_SHOWNORMAL);
 }
 
+bool Win32Window::BeginResizePreview() {
+  HWND host = window_handle_;
+  RECT bounds{};
+  if (resize_preview_ || !child_content_ || IsIconic(host) ||
+      GetForegroundWindow() != host ||
+      !GetWindowRect(child_content_, &bounds) || IsRectEmpty(&bounds)) {
+    return false;
+  }
+
+  // An owned window would be cloaked with its owner. Keep this surface just
+  // behind Esora so it cannot cover other windows in front of the app.
+  const SIZE size{bounds.right - bounds.left, bounds.bottom - bounds.top};
+  HWND preview = CreateWindowEx(
+      WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
+      WS_POPUP | SS_NOTIFY, bounds.left, bounds.top, size.cx, size.cy, nullptr,
+      nullptr, GetModuleHandle(nullptr), nullptr);
+  if (!preview) {
+    return false;
+  }
+  const BOOL on = TRUE;
+  DwmSetWindowAttribute(preview, DWMWA_TRANSITIONS_FORCEDISABLED, &on,
+                        sizeof(on));
+  // Arm a fallback before cloaking the host in case Flutter stops presenting.
+  const UINT_PTR timer = reinterpret_cast<UINT_PTR>(preview);
+  if (!CopyViewToPreview(child_content_, preview, {bounds.left, bounds.top},
+                         size) ||
+      !SetWindowPos(
+          preview, host, 0, 0, 0, 0,
+          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) ||
+      !SetTimer(host, timer, 500, nullptr) ||
+      FAILED(DwmSetWindowAttribute(host, DWMWA_CLOAK, &on, sizeof(on)))) {
+    KillTimer(host, timer);
+    DestroyWindow(preview);
+    return false;
+  }
+  resize_preview_ = preview;
+  DwmSetWindowAttribute(host, DWMWA_TRANSITIONS_FORCEDISABLED, &on, sizeof(on));
+  return true;
+}
+
+void Win32Window::EndResizePreview() {
+  if (!resize_preview_) {
+    return;
+  }
+  const BOOL off = FALSE;
+  KillTimer(window_handle_, reinterpret_cast<UINT_PTR>(resize_preview_));
+  DwmSetWindowAttribute(window_handle_, DWMWA_CLOAK, &off, sizeof(off));
+  DwmSetWindowAttribute(window_handle_, DWMWA_TRANSITIONS_FORCEDISABLED, &off,
+                        sizeof(off));
+  DestroyWindow(resize_preview_);
+  resize_preview_ = nullptr;
+}
+
 // static
 LRESULT CALLBACK Win32Window::WndProc(HWND const window,
                                       UINT const message,
@@ -225,6 +308,14 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_TIMER:
+      if (resize_preview_ &&
+          wparam == reinterpret_cast<UINT_PTR>(resize_preview_)) {
+        EndResizePreview();
+        return 0;
+      }
+      break;
+
     case WM_NCCALCSIZE: {
       if (wparam == TRUE) {
         auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
@@ -272,6 +363,7 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_DESTROY:
+      EndResizePreview();
       window_handle_ = nullptr;
       Destroy();
       if (quit_on_close_) {
@@ -290,6 +382,9 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      if (wparam == SIZE_MINIMIZED) {
+        EndResizePreview();
+      }
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.
@@ -300,7 +395,9 @@ Win32Window::MessageHandler(HWND hwnd,
     }
 
     case WM_ACTIVATE:
-      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr) {
+      if (LOWORD(wparam) == WA_INACTIVE) {
+        EndResizePreview();
+      } else if (child_content_ != nullptr) {
         SetFocus(child_content_);
       }
       return 0;
