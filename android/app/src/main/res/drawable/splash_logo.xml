@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    启动画面的图标：和 lib/app/esora_logo.dart 是同一组路径，镂空的地方用底色盖住。
+    画布按系统要求是 288dp（中间直径 192dp 的圆里看得见），图标宽 112dp，
+    和 lib/app/startup_splash.dart 的 logoSize 一致，接上开屏页时不会跳。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+    <group android:scaleX="0.335188" android:scaleY="0.335188"
+        android:translateX="63.593" android:translateY="54.975">
+        <!-- 弯月 -->
+        <path android:fillColor="#F5F3C2"
+            android:pathData="M236.77,110.09 A150,150 0 1 0 348.07,366.07 L308.47,326.47 A114,114 0 1 1 236.77,110.09 Z"/>
+        <!-- 笔尖 -->
+        <group android:translateX="328.27" android:translateY="346.27" android:rotation="-45">
+            <path android:fillColor="#F5F3C2"
+                android:pathData="M4.5,-33 L13.5,-33 A6.5,6.5 0 0 1 20,-26.5 L20,26.5 A6.5,6.5 0 0 1 13.5,33 L4.5,33 A6.5,6.5 0 0 1 -2,26.5 L-2,-26.5 A6.5,6.5 0 0 1 4.5,-33 Z"/>
+            <path android:fillColor="#F5F3C2"
+                android:pathData="M16,-27 L48,-35 L110,-1.8 L16,-1.8 Z"/>
+            <path android:fillColor="#F5F3C2"
+                android:pathData="M16,27 L48,35 L110,1.8 L16,1.8 Z"/>
+            <path android:fillColor="@color/esora_background"
+                android:pathData="M-9,-40 L-2,-40 L-2,40 L-9,40 Z"/>
+            <path android:fillColor="@color/esora_background"
+                android:pathData="M56.4,-2.4 L111.6,-2.4 A2.4,2.4 0 0 1 111.6,2.4 L56.4,2.4 A2.4,2.4 0 0 1 56.4,-2.4 Z"/>
+            <path android:fillColor="@color/esora_background"
+                android:pathData="M44,0 A9,9 0 1 1 62,0 A9,9 0 1 1 44,0 Z"/>
+        </group>
+        <!-- 星星 -->
+        <path android:fillColor="#F5F3C2"
+            android:pathData="M292,154 Q296.36,199.05 336,204 Q296.36,208.95 292,254 Q287.64,208.95 248,204 Q287.64,199.05 292,154 Z"/>
+        <path android:fillColor="#F5F3C2"
+            android:pathData="M358,135 Q359.09,146.71 369,148 Q359.09,149.29 358,161 Q356.91,149.29 347,148 Q356.91,146.71 358,135 Z"/>
+    </group>
+</vector>

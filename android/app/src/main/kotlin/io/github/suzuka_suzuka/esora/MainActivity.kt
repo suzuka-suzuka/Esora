@@ -50,6 +50,10 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         restored = savedInstanceState != null
         super.onCreate(savedInstanceState)
+        // 系统的启动画面直接撤掉，不淡出：底下已经是一样的开屏页（lib/app/startup_splash.dart）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
     }
 
     private var permissionResult: MethodChannel.Result? = null

@@ -48,6 +48,7 @@ Future<void> main() async {
       vibeStore: vibeStore,
       historyStore: historyStore,
       galleryStore: galleryStore,
+      splash: true,
     ),
   );
 }

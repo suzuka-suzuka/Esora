@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 的启动画面；12 起由系统画，见 values-v31/styles.xml。 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/esora_background" />
+    <item android:drawable="@drawable/splash_logo" android:gravity="center" />
 </layer-list>

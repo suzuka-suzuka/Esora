@@ -15,6 +15,7 @@ import '../features/settings/welcome_page.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../l10n/language.dart';
 import 'palette.dart';
+import 'startup_splash.dart';
 import 'status_bar.dart';
 import 'shell.dart';
 import 'theme.dart';
@@ -32,6 +33,7 @@ class EsoraApp extends StatefulWidget {
     this.vibeStore,
     this.historyStore,
     this.galleryStore,
+    this.splash = false,
   });
 
   final AppSettings settings;
@@ -42,6 +44,9 @@ class EsoraApp extends StatefulWidget {
   final VibeStore? vibeStore;
   final HistoryStore? historyStore;
   final GalleryStore? galleryStore;
+
+  /// 打开程序时先显示开屏页，等图读好。
+  final bool splash;
 
   @override
   State<EsoraApp> createState() => _EsoraAppState();
@@ -105,6 +110,27 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// 手机上让开状态栏、刘海和底部手势条（桌面上这些都是 0）。
+  Widget _page(Widget? child) => ValueListenableBuilder(
+    valueListenable: viewingPhoto,
+    builder: (_, viewing, child) => TweenAnimationBuilder<double>(
+      tween: Tween(end: viewing ? 1.0 : 0.0),
+      duration: const Duration(milliseconds: 240),
+      // 只动画大图的进出，切换配色时系统栏和页面同一帧换色。
+      builder: (_, t, child) => ColoredBox(
+        color: Color.lerp(Palette.panel, Palette.background, t)!,
+        child: StatusBarSpace(
+          child: ColoredBox(
+            color: Color.lerp(Palette.inset, Palette.background, t)!,
+            child: SafeArea(top: false, child: child!),
+          ),
+        ),
+      ),
+      child: child,
+    ),
+    child: child ?? const SizedBox.shrink(),
+  );
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -119,29 +145,13 @@ class _EsoraAppState extends State<EsoraApp> with WidgetsBindingObserver {
       theme: buildTheme(_language),
       themeAnimationDuration: Duration.zero,
       shortcuts: appShortcuts,
-      // 手机上让开状态栏、刘海和底部手势条（桌面上这些都是 0）。
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: systemUiStyle,
+        // 开屏页在标题栏下面，这时也能拖动和关闭窗口。
         child: WindowFrame(
-          child: ValueListenableBuilder(
-            valueListenable: viewingPhoto,
-            builder: (_, viewing, child) => TweenAnimationBuilder<double>(
-              tween: Tween(end: viewing ? 1.0 : 0.0),
-              duration: const Duration(milliseconds: 240),
-              // 只动画大图的进出，切换配色时系统栏和页面同一帧换色。
-              builder: (_, t, child) => ColoredBox(
-                color: Color.lerp(Palette.panel, Palette.background, t)!,
-                child: StatusBarSpace(
-                  child: ColoredBox(
-                    color: Color.lerp(Palette.inset, Palette.background, t)!,
-                    child: SafeArea(top: false, child: child!),
-                  ),
-                ),
-              ),
-              child: child,
-            ),
-            child: child ?? const SizedBox.shrink(),
-          ),
+          child: widget.splash
+              ? StartupSplash(reducedMotion: widget.settings.reducedMotion, child: _page(child))
+              : _page(child),
         ),
       ),
       home: StatusBarSpace.page(
