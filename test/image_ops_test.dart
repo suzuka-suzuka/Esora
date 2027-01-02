@@ -8,6 +8,7 @@ import 'package:esora/core/cpu_image.dart';
 import 'package:esora/core/image_ops.dart';
 import 'package:esora/core/inpaint.dart';
 import 'package:esora/core/mask_grid.dart';
+import 'package:esora/core/pixel_snap.dart';
 import 'package:esora/core/png_metadata.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -51,6 +52,29 @@ Future<int> redAt(Uint8List png, int x, int y) async {
 }
 
 void main() {
+  test('像素修整保存原始颜色和透明度，整数放大只复制像素，拒绝全透明结果', () {
+    final result = PixelSnapResult(
+      rgb: Uint8List.fromList([213, 67, 19, 0, 0, 0, 51, 60, 192, 255, 254, 3]),
+      alpha: Uint8List.fromList([128, 0, 255, 1]),
+      width: 2,
+      height: 2,
+      pitchX: 3,
+      pitchY: 3,
+      paletteSize: null,
+    );
+    for (final factor in [1, 3]) {
+      final image = decodeCpuImage(encodePixelArt(result, factor))!;
+      expect((image.width, image.height), (2 * factor, 2 * factor));
+      for (final pixel in image) {
+        final i = pixel.y ~/ factor * 2 + pixel.x ~/ factor;
+        expect([pixel.r, pixel.g, pixel.b], result.rgb.sublist(i * 3, i * 3 + 3));
+        expect(pixel.a, result.alpha![i]);
+      }
+    }
+    result.alpha!.fillRange(0, 4, 0);
+    expect(() => encodePixelArt(result, 1), throwsA(PixelSnapException.transparent));
+  });
+
   test('CPU 读取保留原始半透明像素，缩放时不混入完全透明的隐藏色', () {
     final rgba = Uint8List.fromList([200, 0, 0, 128, 0, 255, 0, 0]);
     final src = decodeCpuImage(encodePng(rgba, 2, 1))!;

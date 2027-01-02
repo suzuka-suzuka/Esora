@@ -16,6 +16,7 @@ import 'package:esora/features/generate/import_flow.dart';
 import 'package:esora/features/generate/layout/page_layout.dart';
 import 'package:esora/features/generate/output_picture.dart';
 import 'package:esora/features/generate/photo_pager.dart';
+import 'package:esora/features/generate/progress_bar.dart';
 import 'package:esora/features/generate/prompt_field.dart';
 import 'package:esora/features/generate/touch_preview.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
@@ -92,6 +93,26 @@ void main() {
     await c.flush();
     c.dispose();
   }
+
+  testWidgets('像素修整时回到生成页，画布显示等待进度，生成按钮不可用', (t) async {
+    final c = makeController();
+    await pump(t, c);
+    c.task = GenerationTask.pixelSnap;
+    c.directorParamsChanged();
+    await t.pump();
+    final bar = t.widget<GenerationProgressBar>(find.byType(GenerationProgressBar));
+    expect(bar.generating, isTrue);
+    expect(bar.progress, isNull);
+    expect(find.text('像素修整中…'), findsOneWidget);
+    final button = find.descendant(of: find.byType(GenerateButton), matching: find.byType(InkWell));
+    expect(t.widget<InkWell>(button).onTap, isNull);
+    c.task = null;
+    c.directorParamsChanged();
+    await t.pumpAndSettle();
+    expect(t.widget<GenerationProgressBar>(find.byType(GenerationProgressBar)).generating, isFalse);
+    expect(t.widget<InkWell>(button).onTap, isNotNull);
+    await finish(t, c);
+  });
 
   testWidgets('参考图面板：Vibe 和精准参考的设置跟着模型变', (tester) async {
     final c = makeController(prompt: 'x');
@@ -594,7 +615,7 @@ void main() {
     await pumpDirector(t, c);
     final pager = find.byType(PhotoPager);
     final center = t.getCenter(pager);
-    c.pixelSnapping = true;
+    c.task = GenerationTask.pixelSnap;
     c.directorParamsChanged();
     await t.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -603,7 +624,7 @@ void main() {
     await t.pump();
     expect(c.selected, same(variants.first));
     expect(find.byType(FullscreenImage), findsNothing);
-    c.pixelSnapping = false;
+    c.task = null;
     c.directorParamsChanged();
     await t.pumpAndSettle();
 

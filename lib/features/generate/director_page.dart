@@ -1195,7 +1195,7 @@ class _OutputPanel extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      c.pixelSnapping
+                      c.task == GenerationTask.pixelSnap
                           ? context.l10n.snappingPixels
                           : '${c.busyLabel ?? context.l10n.processingNow}…',
                       style: TextStyle(color: Palette.muted),

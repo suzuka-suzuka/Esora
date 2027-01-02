@@ -9,6 +9,7 @@ import 'package:esora/api/cost.dart';
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/metadata_import.dart';
 import 'package:esora/api/nai_client.dart';
+import 'package:esora/core/cpu_image.dart';
 import 'package:esora/core/image_ops.dart';
 import 'package:esora/core/image_store.dart';
 import 'package:esora/core/inpaint.dart';
@@ -1393,8 +1394,10 @@ void main() {
       });
     });
 
-    testWidgets('像素修整记住送进导演工具的历史图，仍然只能复用工具设置', (tester) async {
+    testWidgets('像素修整独占出图流程，出图后保留原图和工具设置并允许继续生成', (tester) async {
       await tester.runAsync(() async {
+        requests = [];
+        result = _redPng(64, 64);
         final c = make(tools());
         const side = 128;
         final pixels = Uint8List(side * side * 4);
@@ -1411,11 +1414,54 @@ void main() {
         c.history.add(source);
         expect(await c.sendToDirector(source), isTrue);
         c.setDirectorTool(DirectorTool.pixelSnap);
-        await c.runDirectorTool();
+        final pending = c.runDirectorTool();
+        final during = (c.busy, c.awaitingImages, c.busyLabel);
+        await Future.wait([
+          c.generate(),
+          c.enhance(source, strength: 0.5, noise: 0),
+          c.variations(source),
+          c.upscale(source),
+          c.runDirectorTool(),
+          pending,
+        ]);
+        expect(during, (true, true, '像素修整中'));
+        expect(requests, isEmpty);
+        expect(c.busy, isFalse);
+        expect(c.awaitingImages, isFalse);
         expect(c.error, isNull);
+        expect(c.history, hasLength(2));
+        expect(c.selected, same(c.history.first));
         expect(c.history.first.original, same(source));
         expect(c.history.first.hasParams, isFalse);
         expect(c.history.first.reusableTool, DirectorTool.pixelSnap);
+        final image = decodeCpuImage(await c.selected!.readBytes())!;
+        expect(image.every((pixel) => pixel.a == 255), isTrue);
+
+        await c.generate();
+        expect(requests, hasLength(1));
+        expect(c.history, hasLength(3));
+        expect(c.history.first.batch, isNot(same(c.history[1].batch)));
+        await finish(c);
+      });
+    });
+
+    testWidgets('离线像素修整失败时不写入空图，清掉进度并恢复空闲', (tester) async {
+      await tester.runAsync(() async {
+        final c = make(MockClient((_) async => fail('本机修整不应发请求')));
+        c.settings.apiKey = '';
+        c.setDirectorTool(DirectorTool.pixelSnap);
+        final blank = encodePng(Uint8List(64 * 64 * 4), 64, 64);
+        await c.addDirectorInput(blank, name: 'blank.png');
+        c.generationProgress = const DoneProgress();
+        final pending = c.runDirectorTool();
+        final during = (c.awaitingImages, c.generationProgress);
+        await pending;
+        expect(during, (true, null));
+        expect(c.error, '这张图是全透明的');
+        expect(c.history, isEmpty);
+        expect(c.directorRunning, isFalse);
+        expect(c.awaitingImages, isFalse);
+        expect(c.generationProgress, isNull);
         await finish(c);
       });
     });

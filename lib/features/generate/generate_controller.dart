@@ -330,7 +330,7 @@ class ImportOptions {
 }
 
 /// 任务判断只看类型，用户切换显示语言不会影响进度、预览或批量生成。
-enum GenerationTask { generate, encodeVibe, enhance, variations, upscale, director }
+enum GenerationTask { generate, encodeVibe, enhance, variations, upscale, director, pixelSnap }
 
 /// 生成页的状态：参数、参考图、账户、历史和生成过程。
 class GenerateController extends ChangeNotifier {
@@ -459,6 +459,7 @@ class GenerateController extends ChangeNotifier {
     GenerationTask.variations => tr.generatingVariations,
     GenerationTask.upscale => tr.upscaling,
     GenerationTask.director => tr.runningTool(directorTool.label),
+    GenerationTask.pixelSnap => tr.runningTool(DirectorTool.pixelSnap.label),
     null => null,
   };
 
@@ -558,9 +559,6 @@ class GenerateController extends ChangeNotifier {
 
   /// 各工具的设置（官网不保存，只记当前选的是哪个工具）。
   final directorParams = DirectorParams();
-
-  /// 像素修整在本机算，算的时候不占用「忙碌」（那是给服务器请求用的）。
-  bool pixelSnapping = false;
 
   /// 图生图的基础图；为空是文生图。
   BaseImage? baseImage;
@@ -2178,9 +2176,6 @@ class GenerateController extends ChangeNotifier {
   }
 
   void _beginProgress(LiveBatch batch, {required bool stream}) {
-    _progressDoneTimer?.cancel();
-    _imagesArrived = false;
-    generationProgress = null;
     live = batch;
     _focusedAtStart = stream || (selected == null && !viewingPins);
     followingGeneration = _focusedAtStart;
@@ -2486,14 +2481,28 @@ class GenerateController extends ChangeNotifier {
 
   // ---------------------------------------------------------------- 公共流程
 
-  /// 跑一个要连服务器的操作：管忙碌状态、错误、关连接，结束后刷新余额。
-  Future<void> _run(GenerationTask current, Future<void> Function(NaiClient client) body) async {
-    final revision = _backgroundRevision;
+  /// 本机修整和联网出图共用画布、批次和历史。开始时就占用任务，清掉上一批的完成进度。
+  void _beginTask(GenerationTask current) {
+    assert(!busy);
     task = current;
     error = null;
+    _progressDoneTimer?.cancel();
+    generationProgress = null;
     _imagesArrived = false;
     _clearPending();
     notifyListeners();
+  }
+
+  void _finishTask() {
+    task = null;
+    _clearPending();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 联网操作另管连接和余额。
+  Future<void> _run(GenerationTask current, Future<void> Function(NaiClient client) body) async {
+    final revision = _backgroundRevision;
+    _beginTask(current);
     unawaited(save());
 
     NaiClient? client;
@@ -2504,9 +2513,7 @@ class GenerateController extends ChangeNotifier {
       error = _taskError(e, revision);
     } finally {
       client?.close();
-      task = null;
-      _clearPending();
-      if (!_disposed) notifyListeners();
+      _finishTask();
     }
     unawaited(refreshAccount(recover: revision != _backgroundRevision));
   }

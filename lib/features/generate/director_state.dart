@@ -193,7 +193,7 @@ extension DirectorActions on GenerateController {
     return upscaleCost(input.width, input.height);
   }
 
-  bool get directorRunning => hasTransfers || pixelSnapping;
+  bool get directorRunning => hasTransfers;
 
   /// 用当前工具处理选中的输入图，结果放进历史栏最前面并选中（官网也是）。
   Future<void> runDirectorTool() async {
@@ -283,22 +283,16 @@ extension DirectorActions on GenerateController {
     );
     final upscale = p.upscale;
     final toolParams = {'tool': DirectorTool.pixelSnap.id, ...p.toJson(DirectorTool.pixelSnap)};
-    pixelSnapping = true;
-    error = null;
-    notifyListeners();
+    _beginTask(GenerationTask.pixelSnap);
     try {
-      final rgba = await decodeStraightRgba(input.bytes);
-      final result = await Isolate.run(() => pixelSnap(rgba.$1, rgba.$2, rgba.$3, options));
-      final factor = upscale ? pixelSnapUpscaleFactor(input.width, input.height, result) : 1;
-      final png = await encodePixelArt(result, factor);
+      final png = await pixelSnapPng(input.bytes, options, upscale: upscale);
       await _addDirectorResults([png], input, DirectorTool.pixelSnap, toolParams: toolParams);
     } on PixelSnapException catch (e) {
       error = e.message;
     } catch (e) {
       error = tr.pixelSnapFailed(e);
     } finally {
-      pixelSnapping = false;
-      if (!_disposed) notifyListeners();
+      _finishTask();
     }
   }
 

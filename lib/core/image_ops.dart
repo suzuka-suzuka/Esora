@@ -1,5 +1,4 @@
 // 图生图和局部重绘要用的图片处理：读尺寸、缩放成 PNG、画蒙版。
-import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -213,40 +212,34 @@ Future<Uint8List> thumbnailPng(Uint8List bytes, {int maxSide = 256}) async {
   );
 }
 
-/// 解码成未预乘的 RGBA（像素修整要用原始颜色）。返回像素、宽、高。
-Future<(Uint8List, int, int)> decodeStraightRgba(Uint8List bytes) async {
-  final image = await _decode(bytes);
-  try {
-    final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-    return (data!.buffer.asUint8List(), image.width, image.height);
-  } finally {
-    image.dispose();
-  }
-}
+/// 解码、修整和编码在同一个后台 isolate 完成，避免 Windows 上纹理回读得到全零像素。
+Future<Uint8List> pixelSnapPng(
+  Uint8List bytes,
+  PixelSnapOptions options, {
+  required bool upscale,
+}) => Isolate.run(() {
+  final image = decodeCpuImage(bytes);
+  if (image == null) throw FormatException(tr.imageUnreadable);
+  final w = image.width, h = image.height;
+  final result = pixelSnap(sampleRgba(image, w, h), w, h, options);
+  return encodePixelArt(result, upscale ? pixelSnapUpscaleFactor(w, h, result) : 1);
+});
 
-/// 把像素修整的结果（每格一个像素）编码成 PNG，按 [factor] 倍用最近邻放大。
-Future<Uint8List> encodePixelArt(PixelSnapResult r, int factor) async {
-  final n = r.width * r.height;
-  final rgba = Uint8List(n * 4);
-  for (var i = 0; i < n; i++) {
-    final a = r.alpha?[i] ?? 255;
-    // decodeImageFromPixels 要预乘过的数据。
-    rgba[i * 4] = r.rgb[i * 3] * a ~/ 255;
-    rgba[i * 4 + 1] = r.rgb[i * 3 + 1] * a ~/ 255;
-    rgba[i * 4 + 2] = r.rgb[i * 3 + 2] * a ~/ 255;
-    rgba[i * 4 + 3] = a;
-  }
-  final completer = Completer<ui.Image>();
-  ui.decodeImageFromPixels(rgba, r.width, r.height, ui.PixelFormat.rgba8888, completer.complete);
-  final small = await completer.future;
+/// 每格复制成 [factor] × [factor] 个像素。PNG 直接用未预乘的颜色，保留半透明边缘。
+Uint8List encodePixelArt(PixelSnapResult r, int factor) {
+  if (r.alpha?.every((a) => a == 0) ?? false) throw PixelSnapException.transparent;
   final w = r.width * factor, h = r.height * factor;
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawImageRect(
-    small,
-    ui.Rect.fromLTWH(0, 0, r.width.toDouble(), r.height.toDouble()),
-    ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-    ui.Paint()..filterQuality = ui.FilterQuality.none,
-  );
-  small.dispose();
-  return _encodePng(recorder.endRecording(), w, h);
+  final rgba = Uint8List(w * h * 4);
+  var offset = 0;
+  for (var y = 0; y < h; y++) {
+    final row = y ~/ factor * r.width;
+    for (var x = 0; x < w; x++) {
+      final i = row + x ~/ factor;
+      rgba[offset++] = r.rgb[i * 3];
+      rgba[offset++] = r.rgb[i * 3 + 1];
+      rgba[offset++] = r.rgb[i * 3 + 2];
+      rgba[offset++] = r.alpha?[i] ?? 255;
+    }
+  }
+  return encodePng(rgba, w, h);
 }
