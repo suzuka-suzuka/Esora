@@ -12,8 +12,7 @@ import 'package:image/image.dart' as img;
 import '../l10n/language.dart';
 import 'cpu_image.dart';
 
-/// Windows 上 Impeller 可能成功返回一张全零的图。缩略图在后台用 CPU
-/// 解码和缩放，历史里的原图也在后台解码，保持原尺寸。
+/// Windows Skia 直接按目标尺寸解码并上传纹理。历史原图保持原尺寸。
 class LocalImageProvider extends ImageProvider<LocalImageProvider> {
   const LocalImageProvider({this.path, this.bytes, this.modified, this.width, this.height})
     : assert((path == null) != (bytes == null));
@@ -53,7 +52,7 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
     }
   }
 
-  // 历史、图库和详情共用上限。快速滚动时不能为每张原图同时开一个 isolate。
+  // 历史、图库和详情共用上限，限制快速滚动时同时解码的原图数量。
   static final _waiting = Queue<Completer<void>>();
   static int _running = 0;
 
@@ -67,6 +66,13 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
       await ready.future;
     }
     try {
+      if (Platform.isWindows && !ui.ImageFilter.isShaderFilterSupported) {
+        try {
+          return await _decodeNative();
+        } on Exception {
+          // 引擎读不了的文件交给后台解码器再试一次。
+        }
+      }
       final pixels = await Isolate.run(_decodePixels);
       if (pixels == null) throw FormatException(tr.imageUnreadable);
       return await pixels.toImage();
@@ -76,6 +82,27 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
       } else {
         _waiting.removeFirst().complete();
       }
+    }
+  }
+
+  ui.TargetImageSize _targetSize(int w, int h) {
+    final scale = math.min((width ?? w) / w, (height ?? h) / h);
+    if (scale >= 1) return const ui.TargetImageSize();
+    return ui.TargetImageSize(
+      width: math.max(1, (w * scale).round()),
+      height: math.max(1, (h * scale).round()),
+    );
+  }
+
+  Future<ui.Image> _decodeNative() async {
+    final buffer = bytes == null
+        ? await ui.ImmutableBuffer.fromFilePath(path!)
+        : await ui.ImmutableBuffer.fromUint8List(bytes!);
+    final codec = await ui.instantiateImageCodecWithSize(buffer, getTargetSize: _targetSize);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
     }
   }
 
@@ -94,15 +121,12 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
         }
       }
     }
-    final scale = math.min(
-      (width ?? source.width) / source.width,
-      (height ?? source.height) / source.height,
-    );
-    if (scale < 1) {
+    final size = _targetSize(source.width, source.height);
+    if (size.width != null) {
       source = img.copyResize(
         source,
-        width: math.max(1, (source.width * scale).round()),
-        height: math.max(1, (source.height * scale).round()),
+        width: size.width,
+        height: size.height,
         interpolation: img.Interpolation.average,
       );
     }

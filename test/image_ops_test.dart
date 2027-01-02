@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -92,6 +93,49 @@ void main() {
     final crop = sampleRgba(src, 3, 1, source: const ui.Rect.fromLTWH(1, 0, 2, 1));
     expect(crop, [255, 0, 0, 255, 128, 0, 128, 255, 0, 0, 255, 255]);
     expect(sampleRgba(src, 1, 1, source: const ui.Rect.fromLTWH(1.25, 0, 1, 1)), [191, 0, 64, 255]);
+  });
+
+  testWidgets('Windows 重绘同尺寸保留半透明和隐藏色，聚焦框允许全透明', (tester) async {
+    await tester.runAsync(() async {
+      final pixels = Uint8List.fromList([21, 139, 88, 2, 83, 211, 10, 0, 0, 0, 0, 0]);
+      final bytes = encodePng(pixels, 3, 1);
+      final full = await prepareInpaintImage(bytes, 3, 1);
+      expect(full.png, same(bytes));
+      expect(full.canvas, pixels);
+      expect(full.input, same(full.canvas));
+      final focus = await prepareInpaintImage(
+        bytes,
+        3,
+        1,
+        focus: (source: const ui.Rect.fromLTWH(2, 0, 1, 1), width: 4, height: 4),
+      );
+      expect(focus.canvas, pixels);
+      expect(focus.input, Uint8List(4 * 4 * 4));
+      expect(sampleRgba(decodeCpuImage(focus.png)!, 4, 4), focus.input);
+    });
+  }, skip: !Platform.isWindows);
+
+  testWidgets('重绘缩放和聚焦裁剪时请求 PNG 与合成区域一致', (tester) async {
+    await tester.runAsync(() async {
+      final original = img.Image(width: 64, height: 32)..clear(img.ColorRgb8(255, 0, 0));
+      for (final p in original) {
+        if (p.x >= 32) p.setRgb(0, 0, 255);
+      }
+      final bytes = img.encodePng(original);
+      final full = await prepareInpaintImage(bytes, 32, 16);
+      expect(full.canvas, sampleRgba(decodeCpuImage(full.png)!, 32, 16));
+      expect(full.canvas.sublist(0, 4), [255, 0, 0, 255]);
+      expect(full.canvas.sublist(full.canvas.length - 4), [0, 0, 255, 255]);
+      final focus = await prepareInpaintImage(
+        bytes,
+        32,
+        16,
+        focus: (source: const ui.Rect.fromLTWH(36.25, 4.5, 18, 20), width: 36, height: 40),
+      );
+      expect(focus.canvas, full.canvas);
+      expect(focus.input.sublist(0, 4), [0, 0, 255, 255]);
+      expect(focus.input, sampleRgba(decodeCpuImage(focus.png)!, 36, 40));
+    });
   });
 
   testWidgets('读尺寸；尺寸对的 PNG 原样返回，不对的缩放', (tester) async {

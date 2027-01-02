@@ -125,8 +125,7 @@ Future<Uint8List> cropToPng(Uint8List bytes, ui.Rect crop, int width, int height
   return _encodePng(recorder.endRecording(), width, height);
 }
 
-/// Windows 上 Impeller 的纹理回读可能卡住，或成功返回全零像素。
-/// 一次解码得到贴回用的画布和请求区域，发图时也直接使用这份像素。
+/// 贴回用的画布和请求区域。请求图和蒙版合成使用同一次采样的结果。
 Future<({Uint8List canvas, Uint8List input, Uint8List png})> prepareInpaintImage(
   Uint8List bytes,
   int width,
@@ -134,21 +133,16 @@ Future<({Uint8List canvas, Uint8List input, Uint8List png})> prepareInpaintImage
   ({ui.Rect source, int width, int height})? focus,
 }) async {
   if (Platform.isWindows) {
-    return Isolate.run(() {
-      final image = decodeCpuImage(bytes);
-      if (image == null) throw FormatException(tr.imageUnreadable);
-      final canvas = sampleRgba(image, width, height);
-      if (focus == null) {
-        final reuse = _isPng(bytes) && image.width == width && image.height == height;
-        return (
-          canvas: canvas,
-          input: canvas,
-          png: reuse ? bytes : encodePng(canvas, width, height),
-        );
-      }
-      final input = sampleRgba(image, focus.width, focus.height, source: focus.source);
-      return (canvas: canvas, input: input, png: encodePng(input, focus.width, focus.height));
-    });
+    final input = await _windowsPixels(
+      bytes,
+      focus?.width ?? width,
+      focus?.height ?? height,
+      source: focus?.source,
+      withPng: true,
+    );
+    final canvas = focus == null ? input.rgba : await decodeRgba(bytes, width, height);
+    // 原尺寸 PNG 直接发原文件，避免把它从后台再传回来。
+    return (canvas: canvas, input: input.rgba, png: input.png ?? bytes);
   }
   final canvas = await decodeRgba(bytes, width, height);
   if (focus == null) {
@@ -161,40 +155,90 @@ Future<({Uint8List canvas, Uint8List input, Uint8List png})> prepareInpaintImage
   );
 }
 
-/// 解码成 [width] × [height] 的 RGBA（非预乘）。给了 [source] 时只取原图的这一块；尺寸不同时缩放。
-Future<Uint8List> decodeRgba(Uint8List bytes, int width, int height, {ui.Rect? source}) async {
-  if (Platform.isWindows) {
-    return Isolate.run(() {
-      final image = decodeCpuImage(bytes);
-      if (image == null) throw FormatException(tr.imageUnreadable);
-      return sampleRgba(image, width, height, source: source);
-    });
-  }
-  final image = await _decode(bytes);
-  try {
-    final src = source ?? ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
-    if (src == ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()) &&
-        image.width == width &&
-        image.height == height) {
-      return (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!.buffer
-          .asUint8List();
+/// 同尺寸原图保留非预乘颜色，避免蒙版外的半透明像素被改写。
+/// 裁剪、缩放交给 Skia。回读失败或全透明时用原始数据复核，允许合法的透明扩图。
+Future<({Uint8List rgba, Uint8List? png})> _windowsPixels(
+  Uint8List bytes,
+  int width,
+  int height, {
+  ui.Rect? source,
+  bool withPng = false,
+}) async {
+  if (!ui.ImageFilter.isShaderFilterSupported) {
+    ui.Image? scaled;
+    try {
+      if (source != null || await readImageSize(bytes) != (width, height)) {
+        scaled = await _drawRegion(bytes, width, height, source);
+        final rgba = await _straightPixels(scaled);
+        if (scaled.width == width && scaled.height == height && _hasVisiblePixel(rgba)) {
+          final png = withPng ? await scaled.toByteData(format: ui.ImageByteFormat.png) : null;
+          if (!withPng || png != null) return (rgba: rgba, png: png?.buffer.asUint8List());
+        }
+      }
+    } on Exception {
+      // 显卡资源不足或读回失败时仍能用原图完成处理。
+    } finally {
+      scaled?.dispose();
     }
+  }
+  return Isolate.run(() {
+    final image = decodeCpuImage(bytes);
+    if (image == null) throw FormatException(tr.imageUnreadable);
+    final rgba = sampleRgba(image, width, height, source: source);
+    final reuse = source == null && image.width == width && image.height == height && _isPng(bytes);
+    return (rgba: rgba, png: withPng && !reuse ? encodePng(rgba, width, height) : null);
+  });
+}
+
+bool _hasVisiblePixel(Uint8List rgba) {
+  for (var i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] != 0) return true;
+  }
+  return false;
+}
+
+Future<Uint8List> _straightPixels(ui.Image image) async {
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+  if (data == null) throw FormatException(tr.imageUnreadable);
+  return data.buffer.asUint8List();
+}
+
+/// 用独立的图像做离屏绘制，不从界面正在显示的纹理上读回。
+Future<ui.Image> _drawRegion(Uint8List bytes, int width, int height, ui.Rect? source) async {
+  final image = await _decode(bytes);
+  final full = ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
+  if ((source == null || source == full) && image.width == width && image.height == height) {
+    return image;
+  }
+  try {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawImageRect(
       image,
-      src,
+      source ?? full,
       ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
       ui.Paint()
         ..filterQuality = ui.FilterQuality.high
         ..blendMode = ui.BlendMode.src,
     );
-    final scaled = await recorder.endRecording().toImage(width, height);
+    final picture = recorder.endRecording();
     try {
-      return (await scaled.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!.buffer
-          .asUint8List();
+      return await picture.toImage(width, height);
     } finally {
-      scaled.dispose();
+      picture.dispose();
     }
+  } finally {
+    image.dispose();
+  }
+}
+
+/// 解码成 [width] × [height] 的 RGBA（非预乘）。给了 [source] 时只取原图的这一块；尺寸不同时缩放。
+Future<Uint8List> decodeRgba(Uint8List bytes, int width, int height, {ui.Rect? source}) async {
+  if (Platform.isWindows) {
+    return (await _windowsPixels(bytes, width, height, source: source)).rgba;
+  }
+  final image = await _drawRegion(bytes, width, height, source);
+  try {
+    return await _straightPixels(image);
   } finally {
     image.dispose();
   }
