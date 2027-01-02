@@ -16,6 +16,7 @@ import 'package:esora/features/generate/canvas_editor.dart';
 import 'package:esora/features/generate/director_page.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generate_page.dart';
+import 'package:esora/features/generate/generation_progress.dart';
 import 'package:esora/features/generate/history_panel.dart';
 import 'package:esora/features/generate/image_area.dart';
 import 'package:esora/features/generate/import_flow.dart';
@@ -611,6 +612,76 @@ void main() {
     await back(t);
     await settle(t);
     expect(copies.last.existsSync(), isFalse);
+    await finish(t);
+  });
+
+  testWidgets('安卓切后台后合并流式进度，结束只提醒一次，回到前台结束不提醒', (t) async {
+    const channel = MethodChannel('esora/android');
+    final messenger = t.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    AndroidBridge.debugSessionCache = temp;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (!call.method.startsWith('generation')) return null;
+      calls.add(call);
+      return call.method == 'generationResult' ? null : true;
+    });
+    Future<void> lifecycle(AppLifecycleState state) => messenger.handlePlatformMessage(
+      SystemChannels.lifecycle.name,
+      SystemChannels.lifecycle.codec.encodeMessage(state.toString()),
+      (_) {},
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      AndroidBridge.debugSessionCache = null;
+    });
+    await start(t);
+    await settle(t);
+    c.task = GenerationTask.generate;
+    c.settingsChanged();
+    expect(calls.single.method, 'generationService');
+    expect(calls.single.arguments['title'], '生成中');
+    expect(calls.single.arguments['progress'], isNull);
+    await lifecycle(AppLifecycleState.paused);
+    for (var i = 1; i <= 63; i++) {
+      c.generationProgress = StreamingProgress(i / 100);
+      c.settingsChanged();
+    }
+    expect(calls, hasLength(1));
+    await t.pump(const Duration(seconds: 1));
+    expect(calls.last.method, 'generationProgress');
+    expect(calls.last.arguments['progress'], 63);
+    c.generationProgress = const StreamingProgress(1);
+    c.settingsChanged();
+    await t.pump(const Duration(seconds: 1));
+    expect(calls.last.arguments['progress'], 99);
+    c.historyAdded++;
+    c.task = null;
+    c.settingsChanged();
+    c.settingsChanged();
+    await t.pump(const Duration(seconds: 2));
+    expect(calls.map((call) => call.method), [
+      'generationService',
+      'generationProgress',
+      'generationProgress',
+      'generationService',
+      'generationResult',
+    ]);
+    expect(calls[3].arguments, isNull);
+    expect(calls.last.arguments['title'], '生成完成');
+    await lifecycle(AppLifecycleState.resumed);
+    calls.clear();
+    c.task = GenerationTask.generate;
+    c.generationProgress = const EstimatingProgress(1500);
+    c.settingsChanged();
+    await lifecycle(AppLifecycleState.paused);
+    await lifecycle(AppLifecycleState.resumed);
+    c.historyAdded++;
+    c.task = null;
+    c.settingsChanged();
+    await t.pump(const Duration(seconds: 2));
+    expect(calls.map((call) => call.method), ['generationService', 'generationService']);
+    expect(calls.first.arguments['progress'], isNull);
+    expect(calls.last.arguments, isNull);
     await finish(t);
   });
 

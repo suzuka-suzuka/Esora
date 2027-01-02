@@ -24,6 +24,7 @@ import '../features/settings/update_dialog.dart';
 import '../features/settings/welcome_page.dart';
 import '../l10n/language.dart';
 import 'app_menu.dart';
+import 'generation_notifications.dart';
 import 'palette.dart';
 import 'phone_layout.dart';
 
@@ -121,7 +122,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
-  bool _serviceActive = false;
+  late final _notifications = GenerationNotifications(() {
+    if (mounted) showMessage(context, tr.backgroundUnavailable);
+  });
   bool _sharesPending = false;
   bool _readingShares = false;
   bool _paused = false;
@@ -139,24 +142,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _syncTransfers() {
-    final active = _controller.hasTransfers;
-    if (active != _serviceActive) {
-      _serviceActive = active;
-      if (active) {
-        unawaited(_startTransferService());
-      } else {
-        unawaited(AndroidBridge.generationService());
-      }
-    }
-    if (!active && _sharesPending) _scheduleShareRead();
-  }
-
-  Future<void> _startTransferService() async {
-    final started = await AndroidBridge.generationService(
-      title: tr.backgroundTitle,
-      text: tr.backgroundText,
-    );
-    if (!started && mounted && _serviceActive) showMessage(context, tr.backgroundUnavailable);
+    _notifications.sync(_controller, background: _paused);
+    if (!_controller.hasTransfers && _sharesPending) _scheduleShareRead();
   }
 
   void _queueShares() {
@@ -253,7 +240,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       WidgetsBinding.instance.removeObserver(this);
       AndroidBridge.listenForShares(null);
       _controller.removeListener(_syncTransfers);
-      if (_serviceActive) unawaited(AndroidBridge.generationService());
+      _notifications.stop();
     }
     _updater.cancel();
     _gallery.dispose();

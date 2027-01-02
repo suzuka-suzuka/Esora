@@ -9,6 +9,7 @@ import 'package:esora/api/cost.dart';
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/metadata_import.dart';
 import 'package:esora/api/nai_client.dart';
+import 'package:esora/app/generation_notifications.dart';
 import 'package:esora/core/cpu_image.dart';
 import 'package:esora/core/image_ops.dart';
 import 'package:esora/core/image_store.dart';
@@ -19,6 +20,7 @@ import 'package:esora/core/settings.dart';
 import 'package:esora/core/vibe_cache.dart';
 import 'package:esora/features/generate/generate_controller.dart';
 import 'package:esora/features/generate/generation_progress.dart';
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -587,6 +589,23 @@ void main() {
   });
 
   group('生成批次', () {
+    List<MethodCall> backgroundNotifications(GenerateController c) {
+      const channel = MethodChannel('esora/android');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'generationResult' ? null : true;
+      });
+      final notifications = GenerationNotifications(() => fail('前台服务未启动'));
+      c.addListener(() => notifications.sync(c, background: true));
+      addTearDown(() {
+        notifications.stop();
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      return calls;
+    }
+
     /// 每次生成回一张图；[failFrom] 起的请求回 402（点数不足）。
     GenerateController batchController(List<int> calls, {int? failFrom}) => make(
       MockClient((request) async {
@@ -603,9 +622,48 @@ void main() {
       }),
     );
 
+    testWidgets('安卓通知的进度条合计已完成批次和本批步数，冷却、停止时不重启服务', (t) async {
+      final c = batchController([]);
+      final notices = backgroundNotifications(c);
+      c.batchTotal = 5;
+      c.batchIndex = 2;
+      c.completedBatches = 1;
+      c.task = GenerationTask.generate;
+      c.generationProgress = const StreamingProgress(0.5);
+      c.settingsChanged();
+      expect(notices.single.arguments['progress'], 30);
+      expect(notices.single.arguments['title'], contains('第 2/5 批'));
+      c.completedBatches = 2;
+      c.cooldownLeft = 7;
+      c.task = null;
+      c.settingsChanged();
+      await t.pump(const Duration(seconds: 1));
+      expect(notices.last.method, 'generationProgress');
+      expect(notices.last.arguments['progress'], 40);
+      expect(notices.last.arguments['title'], '冷却 7 秒 · 下一批 3/5');
+      expect(notices.last.arguments['text'], '已完成 2/5 批');
+      c.stopBatches();
+      await t.pump(const Duration(seconds: 1));
+      expect(notices.last.arguments['title'], '这批完成后停止…');
+      c.batchIndex = null;
+      c.batchStopping = false;
+      c.cooldownLeft = null;
+      c.settingsChanged();
+      await t.pump(const Duration(seconds: 2));
+      expect(notices.map((n) => n.method), [
+        'generationService',
+        'generationProgress',
+        'generationProgress',
+        'generationService',
+        'generationResult',
+      ]);
+      await finish(c);
+    });
+
     test('连着跑几批，每批之间冷却倒数；跑完状态清掉；设置能存能读', () async {
       final calls = <int>[];
       final c = batchController(calls);
+      final notices = backgroundNotifications(c);
       c.settings
         ..batchCount = 3
         ..batchCooldown = 0.3;
@@ -620,6 +678,12 @@ void main() {
       expect(countdown, {1});
       expect(c.runningBatches, false);
       expect(c.cooldownLeft, isNull);
+      expect(notices.where((call) => call.method == 'generationService'), hasLength(2));
+      expect(notices.first.arguments['title'], contains('第 1/3 批'));
+      expect(notices.first.arguments['progress'], 0);
+      final result = notices.singleWhere((call) => call.method == 'generationResult');
+      expect(result.arguments['title'], '生成完成');
+      expect(result.arguments['text'], '已完成 3/3 批');
       // 批次数不改生成张数。
       expect(c.params.nSamples, 1);
 
@@ -636,18 +700,24 @@ void main() {
     test('出错就不往下跑', () async {
       final calls = <int>[];
       final c = batchController(calls, failFrom: 2);
+      final notices = backgroundNotifications(c);
       c.settings.batchCount = 5;
       await c.generateBatches();
       expect(calls.length, 2);
       expect(c.history.length, 1);
       expect(c.error, startsWith('点数不足'));
       expect(c.runningBatches, false);
+      final result = notices.singleWhere((call) => call.method == 'generationResult');
+      expect(result.arguments['title'], '生成未完成');
+      expect(result.arguments['text'], '已完成 1/5 批');
+      expect(result.arguments.toString(), isNot(contains(c.error!)));
       await finish(c);
     });
 
     test('冷却中点停止：马上停，提示生成了几批', () async {
       final calls = <int>[];
       final c = batchController(calls);
+      final notices = backgroundNotifications(c);
       c.settings
         ..batchCount = 5
         ..batchCooldown = 30;
@@ -661,6 +731,9 @@ void main() {
       expect(c.batchIndex, 1);
       c.stopBatches();
       await run.timeout(const Duration(seconds: 2));
+      final result = notices.singleWhere((call) => call.method == 'generationResult');
+      expect(result.arguments['title'], '生成已停止');
+      expect(result.arguments['text'], '已完成 1/5 批');
       expect(calls.length, 1);
       expect(c.runningBatches, false);
       await Future<void>.delayed(Duration.zero);
@@ -672,9 +745,26 @@ void main() {
     test('只有一批就是普通生成', () async {
       final calls = <int>[];
       final c = batchController(calls);
+      final notices = backgroundNotifications(c);
       await c.generateBatches();
       expect(calls.length, 1);
       expect(c.batchIndex, isNull);
+      final result = notices.singleWhere((call) => call.method == 'generationResult');
+      expect(result.arguments['title'], '生成完成');
+      expect(result.arguments['text'], '点按返回 Esora 查看详情');
+      await finish(c);
+    });
+
+    test('安卓后台收到图片但无法保存时不报完成，也不把路径写入通知', () async {
+      File('${temp.path}/images').writeAsStringSync('占用存图目录');
+      final c = batchController([]);
+      final notices = backgroundNotifications(c);
+      await c.generate();
+      expect(c.history.single.bytes, isNotNull);
+      expect(c.error, isNotNull);
+      final result = notices.singleWhere((call) => call.method == 'generationResult');
+      expect(result.arguments['title'], '生成未完成');
+      expect(result.arguments.toString(), isNot(contains(temp.path)));
       await finish(c);
     });
   });

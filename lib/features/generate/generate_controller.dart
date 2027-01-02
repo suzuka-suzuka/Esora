@@ -1653,6 +1653,9 @@ class GenerateController extends ChangeNotifier {
   /// 这一轮一共几批。
   int batchTotal = 0;
 
+  /// 只有出图并保存成功才算完成。停止或失败后保留本轮的实际数量。
+  int completedBatches = 0;
+
   /// 批次之间冷却还剩几秒（向上取整，按钮上倒数）；不在冷却时为空。
   int? cooldownLeft;
 
@@ -1672,7 +1675,7 @@ class GenerateController extends ChangeNotifier {
     final cooldown = Duration(milliseconds: (settings.batchCooldown * 1000).round());
     batchTotal = total;
     batchStopping = false;
-    var done = 0;
+    completedBatches = 0;
     try {
       for (var i = 1; i <= total; i++) {
         batchIndex = i;
@@ -1683,7 +1686,7 @@ class GenerateController extends ChangeNotifier {
         if (batchStopping || _disposed) break;
         await generate();
         if (error != null || _disposed) break;
-        done = i;
+        completedBatches = i;
         if (batchStopping || i == total) break;
         await _batchCooldown(cooldown);
       }
@@ -1691,7 +1694,7 @@ class GenerateController extends ChangeNotifier {
       batchIndex = null;
       cooldownLeft = null;
       if (!_disposed) {
-        if (batchStopping) _tell(tr.batchesStopped(done, total));
+        if (batchStopping) _tell(tr.batchesStopped(completedBatches, total));
         batchStopping = false;
         notifyListeners();
       }

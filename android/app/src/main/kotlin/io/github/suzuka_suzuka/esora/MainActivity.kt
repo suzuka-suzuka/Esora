@@ -74,17 +74,31 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "chooseImageFolder" -> chooseImageFolder(result)
                 "takeSharedPhotos" -> takeSharedPhotos(call.arguments as String, result)
-                "generationService" -> {
-                    val service = Intent(this, GenerationService::class.java)
-                    result.success(runCatching {
+                "generationService", "generationProgress" -> {
+                    val update = call.method == "generationProgress"
+                    val started = runCatching {
                         if (call.arguments == null) {
-                            stopService(service)
+                            GenerationService.stop(this)
                         } else {
-                            service.putExtra("title", call.argument<String>("title"))
-                            service.putExtra("text", call.argument<String>("text"))
-                            startForegroundService(service)
+                            GenerationService.progress(
+                                this, call.argument<String>("channel")!!, call.argument<String>("title")!!,
+                                call.argument<String>("text")!!, call.argument<Int>("progress"), update,
+                            )
                         }
-                    }.isSuccess)
+                    }.isSuccess
+                    result.success(started)
+                    if (started && !update && call.arguments != null) {
+                        runCatching { requestGenerationNotifications() }
+                    }
+                }
+                "generationResult" -> {
+                    runCatching {
+                        GenerationService.result(
+                            this, call.argument<String>("channel")!!, call.argument<String>("title")!!,
+                            call.argument<String>("text")!!,
+                        )
+                    }
+                    result.success(null)
                 }
                 "seal" -> background(result) { seal(call.arguments as String) }
                 "open" -> background(result) { open(call.arguments as String) }
@@ -212,8 +226,13 @@ class MainActivity : FlutterActivity() {
         if (receiveShare(intent)) channel.invokeMethod("imagesShared", null)
     }
 
+    override fun onResume() {
+        super.onResume()
+        GenerationService.clearResult(this)
+    }
+
     override fun onDestroy() {
-        stopService(Intent(this, GenerationService::class.java))
+        GenerationService.stop(this)
         io.shutdown()
         super.onDestroy()
     }
@@ -417,12 +436,29 @@ class MainActivity : FlutterActivity() {
         requestPermissions(arrayOf(photoPermission), REQUEST_PHOTOS)
     }
 
+    // 通知授权只决定通知栏可见性。先启动服务，不让拒绝、关闭弹窗或旧系统阻塞生成。
+    private fun requestGenerationNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !hasWindowFocus() || permissionResult != null ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("askedGenerationNotifications", false)) return
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        prefs.edit().putBoolean("askedGenerationNotifications", true).apply()
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                runCatching { GenerationService.refresh(this) }
+            }
+            return
+        }
         if (requestCode != REQUEST_PHOTOS) return
         permissionResult?.success(hasPhotoAccess())
         permissionResult = null
@@ -518,5 +554,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_TRASH = 0xE502
         private const val REQUEST_PICK_PHOTOS = 0xE503
         private const val REQUEST_FOLDER = 0xE504
+        private const val REQUEST_NOTIFICATIONS = 0xE505
     }
 }

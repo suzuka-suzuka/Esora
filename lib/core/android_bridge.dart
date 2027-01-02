@@ -94,12 +94,24 @@ abstract final class AndroidBridge {
     }
   }
 
-  static Future<bool> generationService({String? title, String? text}) async =>
+  /// 只在任务开始时启动服务，后续进度直接更新同一条通知。无参数时停止。
+  static Future<bool> generationService({
+    String? title,
+    String? text,
+    String? channelName,
+    int? progress,
+    bool update = false,
+  }) async =>
       await _call<bool>(
-        'generationService',
-        title == null ? null : {'title': title, 'text': text},
+        update ? 'generationProgress' : 'generationService',
+        title == null
+            ? null
+            : {'title': title, 'text': text, 'channel': channelName, 'progress': progress},
       ) ??
       false;
+
+  static Future<void> generationResult(String channelName, String title, String text) =>
+      _call<void>('generationResult', {'channel': channelName, 'title': title, 'text': text});
 
   /// 藏起或放回状态栏。
   static Future<void> hideStatusBar(bool hidden) => _call<void>('hideStatusBar', hidden);
