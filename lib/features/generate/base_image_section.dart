@@ -11,11 +11,10 @@ import 'widgets.dart';
 
 /// 左栏「参考图」里的图生图卡片。涂了蒙版就变成局部重绘。
 class BaseImageCard extends StatelessWidget {
-  const BaseImageCard({super.key, required this.controller, this.onBaseReady, this.mobileActions});
+  const BaseImageCard({super.key, required this.controller, this.onBaseReady});
 
   final GenerateController controller;
   final VoidCallback? onBaseReady;
-  final Widget? mobileActions;
 
   @override
   Widget build(BuildContext context) {
@@ -31,27 +30,21 @@ class BaseImageCard extends StatelessWidget {
 
     if (base == null) {
       return NaiCard(
-        child: Column(
-          children: [
-            CardHeader(
-              icon: Icons.photo_outlined,
-              title: context.l10n.imageToImage,
-              subtitle: mobileActions == null ? context.l10n.transformImage : null,
-              actions: [
-                SquareButton(
-                  icon: Icons.upload_outlined,
-                  tooltip: context.l10n.uploadImage,
-                  onPressed: upload,
-                ),
-                if (mobileActions == null)
-                  SquareButton(
-                    icon: Icons.edit_outlined,
-                    tooltip: context.l10n.drawFromScratch,
-                    onPressed: edit(() => editInCanvas(context, c)),
-                  ),
-              ],
+        child: CardHeader(
+          icon: Icons.photo_outlined,
+          title: context.l10n.imageToImage,
+          subtitle: context.l10n.transformImage,
+          actions: [
+            SquareButton(
+              icon: Icons.upload_outlined,
+              tooltip: context.l10n.uploadImage,
+              onPressed: upload,
             ),
-            ?mobileActions,
+            SquareButton(
+              icon: Icons.edit_outlined,
+              tooltip: context.l10n.drawFromScratch,
+              onPressed: edit(() => editInCanvas(context, c)),
+            ),
           ],
         ),
       );
@@ -101,7 +94,6 @@ class BaseImageCard extends StatelessWidget {
               ),
             ],
           ),
-          ?mobileActions,
           const SizedBox(height: 12),
           if (infill) ...[
             // V3 的重绘没有强度，总是完全重画。

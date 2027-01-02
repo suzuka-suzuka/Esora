@@ -36,9 +36,9 @@ Choose **Connect and continue** to verify your key and see your balance. Enter a
 
 **Skip for now** opens the workspace without saving your connection details. Esora remembers that choice. Select **Not connected** to reopen setup or go to **Settings → Connection** to switch services or test your connection. A new service replaces your current connection only once you fill in its required fields.
 
-On a phone, tap the prompt bar and open **References** to choose **Device photos**, **App gallery** or **New canvas**.
+On a phone, tap the prompt bar and open **References** to upload an image or draw from scratch. To use an image from the gallery, open it there and tap **Use image**.
 
-You can generate up to 50 batches per run. With live preview on, each image in a batch updates in place on the output canvas. Finished images stay visible. For Inpaint and Focused Inpaint, only the masked area changes in the preview.
+You can generate up to 20 batches per run. With live preview on, each image in a batch updates in place on the output canvas. Finished images stay visible. For Inpaint and Focused Inpaint, only the masked area changes in the preview.
 
 Esora supports V3 through V5, character prompts and positioning, tag suggestions and prompt snippets. Depending on the model, you can use Image to Image, Inpaint, Focused Inpaint, Vibe Transfer and Precise Reference. Director Tools can remove backgrounds, extract line art, make sketches, colorize, change expressions and remove clutter. The canvas supports layers, selections and outpainting.
 

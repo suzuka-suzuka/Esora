@@ -9,6 +9,7 @@ import '../../api/metadata_import.dart';
 import '../../api/references.dart';
 import '../../app/palette.dart';
 import '../../core/android_bridge.dart';
+import '../../core/image_fields.dart';
 import '../../core/image_store.dart';
 import '../../core/image_ops.dart';
 import '../../core/save_location.dart';
@@ -78,16 +79,13 @@ Future<XFile?> pickImage(BuildContext context) {
   );
 }
 
-/// 「导入图片」和图生图的上传，照官网：选一个文件，和拖进窗口一样处理。给了 [path] 就用那张图。
+/// 「导入图片」和图生图的上传，照官网：选一个文件，和拖进窗口一样处理。
 Future<void> pickImport(
   BuildContext context,
   GenerateController c, {
-  String? path,
   VoidCallback? onBaseReady,
 }) async {
-  final file = path != null
-      ? XFile(path)
-      : Platform.isAndroid
+  final file = Platform.isAndroid
       ? await pickImage(context)
       : await openFile(
           acceptedTypeGroups: [
@@ -436,11 +434,14 @@ Future<bool> showImageImportDialog(
   String filename = 'reference.png',
   VoidCallback? onBaseReady,
 }) async {
+  final fields = await loadImageFields(bytes);
+  if (!context.mounted) return false;
   final notices = await showDialog<List<String>>(
     context: context,
     builder: (_) => _ImageImportDialog(
       controller: c,
       image: bytes,
+      fields: fields,
       filename: filename,
       onBaseReady: onBaseReady,
     ),
@@ -455,12 +456,16 @@ class _ImageImportDialog extends StatefulWidget {
   const _ImageImportDialog({
     required this.controller,
     required this.image,
+    required this.fields,
     required this.filename,
     this.onBaseReady,
   });
 
   final GenerateController controller;
   final Uint8List image;
+
+  /// 图里的生成参数字段，没有时为空。
+  final Map<String, String> fields;
   final String filename;
   final VoidCallback? onBaseReady;
 
@@ -470,7 +475,7 @@ class _ImageImportDialog extends StatefulWidget {
 
 class _ImageImportDialogState extends State<_ImageImportDialog> {
   late final GenerateController c = widget.controller;
-  late final ImportedMetadata? _data = c.readMetadata(widget.image);
+  late final ImportedMetadata? _data = c.readMetadata(widget.fields);
   late final ImportOptions _o = c.importOptions;
 
   void _close([List<String>? notices]) => Navigator.of(context).pop(notices);
@@ -484,7 +489,7 @@ class _ImageImportDialogState extends State<_ImageImportDialog> {
     final first = _data!;
     // 照官网：勾了「设置」或导入 Vibe 才换成图的模型，拆提示词时按导入后的模型来，所以按勾选重新读一遍。
     final data = c.readMetadata(
-      widget.image,
+      widget.fields,
       actual: _o.actual && first.hasActualPrompts,
       switchModel: (_o.settings && !first.deprecated) || (_o.vibes && first.vibes.isNotEmpty),
     )!;

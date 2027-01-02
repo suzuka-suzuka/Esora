@@ -88,14 +88,12 @@ class _GalleryGrid extends StatefulWidget {
     super.key,
     required this.gallery,
     required this.controller,
-    required this.picking,
     required this.onTap,
     required this.onLongPress,
   });
 
   final GalleryController gallery;
   final GenerateController controller;
-  final bool picking;
   final ValueChanged<GalleryItem> onTap;
   final ValueChanged<GalleryItem>? onLongPress;
 
@@ -283,7 +281,7 @@ class _GalleryGridState extends State<_GalleryGrid> with SingleTickerProviderSta
         favorite: gallery.isFavorite(item),
         onTap: () => widget.onTap(item),
         onLongPress: widget.onLongPress == null ? null : () => widget.onLongPress!(item),
-        actions: widget.picking || multi || touchOnly || gallery.thumbSize < 160
+        actions: multi || touchOnly || gallery.thumbSize < 160
             ? null
             : _ThumbActions(gallery: gallery, controller: widget.controller, item: item),
       ),

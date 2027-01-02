@@ -1,6 +1,4 @@
-import 'dart:typed_data';
-
-import '../core/png_metadata.dart';
+import '../core/image_fields.dart';
 import '../l10n/language.dart';
 import 'generation.dart';
 import 'references.dart';
@@ -40,37 +38,25 @@ class ImportedMetadata {
   final bool? vibesNormalized;
 }
 
-/// 图里有没有 NovelAI 的生成参数。
-bool hasNaiMetadata(Uint8List bytes) => _naiComment(bytes) != null;
-
-/// 和官网一样：Software 写着 NovelAI、Comment 能读、不是导演工具的结果（带 req_type）才算。
-Map<String, Object?>? _naiComment(Uint8List bytes) {
-  final text = readPngText(bytes);
-  if (!(text['Software'] ?? '').contains('NovelAI')) return null;
-  final comment = readNovelAiComment(bytes);
-  if (comment == null || comment.containsKey('req_type')) return null;
-  return comment;
-}
-
 /// 官网「清理导入」：去掉 [] {}，逗号后面补空格。
 String cleanImportedPrompt(String text) => text
     .replaceAll(RegExp(r'[\[\]{}]'), '')
     .replaceAll(RegExp(r',(?=[^ ])'), ', ')
     .replaceAll(' ,', ',');
 
-/// 读图里的生成参数，没有时返回 null。[current] 提供图里没写的项。
+/// 从图里的字段（见 [readImageFields]）读生成参数，没有时返回 null。导演工具的结果（带 req_type）
+/// 不算。[current] 提供图里没写的项。
 /// [actual] 为真时提示词用图里记的实际抽到的内容（图里有的话）。
 /// [switchModel] 是导入时会不会换成图的模型（官网：勾了「设置」或导入 Vibe 才换）；
 /// 拆 Furry 前缀、只拆第一段的质量词这些看的是导入后的模型，所以要先知道。
 ImportedMetadata? readNaiMetadata(
-  Uint8List bytes,
+  Map<String, String> text,
   GenerationParams current, {
   bool actual = false,
   bool switchModel = true,
 }) {
-  final comment = _naiComment(bytes);
-  if (comment == null) return null;
-  final text = readPngText(bytes);
+  final comment = naiComment(text);
+  if (comment == null || comment.containsKey('req_type')) return null;
   final source = sourceModelOf(text['Source'] ?? '');
   final p = current.copy();
   // 导入后用的模型：换的话是图的模型，不换（或者是官网已经下架的老模型）就是当前模型。

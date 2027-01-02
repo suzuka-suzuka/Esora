@@ -26,6 +26,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'image_fields_test.dart' show hiddenPng, sampleImages;
 import 'image_ops_test.dart' show solidPng;
 import 'support/test_stores.dart';
 import 'support/widget_io.dart';
@@ -141,6 +142,26 @@ void main() {
       expect(read(jpg).kind, GalleryKind.none);
     });
 
+    test('没有文字块的图按 EXIF 和透明度读出参数', () {
+      GalleryItem read(String name, List<int> bytes) {
+        final f = File('${temp.path}$_sep$name')..writeAsBytesSync(bytes);
+        return readGalleryItem(f.path, f.statSync());
+      }
+
+      final png = read('hidden.png', hiddenPng());
+      expect((png.kind, png.model, png.seed), (GalleryKind.generate, ImageModel.v4Full, 31));
+      expect((png.width, png.height), (32, 128));
+      for (final (name, type) in [('a.JPG', 'jpeg'), ('a.webp', 'webp'), ('a.png', 'png')]) {
+        // 照片只读开头，后面再长也不影响。
+        final item = read(name, [
+          ...sampleImages[type]!,
+          if (type == 'jpeg') ...List.filled(1 << 18, 0),
+        ]);
+        expect((item.prompt, item.model, item.seed), ('女孩, rain', ImageModel.v45Full, 77));
+      }
+      expect(read('hidden.webp', sampleImages['hiddenWebp']!).prompt, '1girl, 风');
+    });
+
     test('扫文件夹：子文件夹也读，没变的直接用，改过的重读，同一个文件只算一次', () async {
       final root = '${temp.path}${_sep}images';
       final a = await _naiPng('$root${_sep}2026-12-10${_sep}a.png', seed: 1);
@@ -168,6 +189,19 @@ void main() {
       await store.save([item]);
       final back = (await store.load())[galleryPathKey(f.path)]!;
       expect(back.toJson(), item.toJson());
+    });
+
+    test('旧索引里没读到参数的图重新读，读到过的照用', () async {
+      final file = File('${temp.path}${_sep}index.json');
+      final store = GalleryStore(file);
+      GalleryItem item(String path, GalleryKind kind) =>
+          GalleryItem(path: path, size: 1, modified: 1, kind: kind);
+      await store.save([item('a.png', GalleryKind.none), item('b.png', GalleryKind.generate)]);
+      expect(await store.load(), hasLength(2));
+      file.writeAsStringSync(
+        jsonEncode({...jsonDecode(file.readAsStringSync()) as Map, 'version': 1}),
+      );
+      expect((await store.load()).keys, ['b.png']);
     });
   });
 
@@ -946,18 +980,17 @@ void main() {
         imageStore: images,
       );
       final g = GalleryController(settings: settings, imageStore: images, recycle: _delete);
-      Widget page({ValueChanged<String>? onPick}) => app(
+      final page = app(
         Scaffold(
           body: GalleryPage(
             gallery: g,
             controller: c,
             onOpenGenerate: () {},
             onOpenDirector: () {},
-            onPickImage: onPick,
           ),
         ),
       );
-      await tester.pumpWidget(page());
+      await tester.pumpWidget(page);
       await pumpUntilIo(tester, () => g.loaded);
       expect(find.byTooltip('添加图片'), findsOneWidget);
 
@@ -995,12 +1028,6 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump();
       expect(g.total, 2);
-
-      // 来选参考图时只能选，不能加。
-      await tester.pumpWidget(page(onPick: (_) {}));
-      await tester.pump();
-      expect(find.byTooltip('添加图片'), findsNothing);
-      expect(target().enable, false);
 
       await tester.pump(const Duration(seconds: 4));
       await unmountImageUi(tester);

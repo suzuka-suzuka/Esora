@@ -91,7 +91,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   AppPage _page = AppPage.generate;
   final _visited = <AppPage>{AppPage.generate};
   final _scaffold = GlobalKey<ScaffoldState>();
-  ValueChanged<String>? _onGalleryPick;
 
   /// 窗口宽度跨过 [AppMenu.breakpoint] 时外面一层换了（抽屉 / 导航栏），页面本身要原样留着。
   final _pagesKey = GlobalKey();
@@ -252,7 +251,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (page == _page) return;
     final leaving = _page;
     setState(() {
-      if (leaving == AppPage.gallery) _onGalleryPick = null;
       _page = page;
       _visited.add(page);
     });
@@ -281,14 +279,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _openMenu() {
     FocusManager.instance.primaryFocus?.unfocus();
     _scaffold.currentState?.openDrawer();
-  }
-
-  void _pickFromGallery(ValueChanged<String> onPicked) {
-    _onGalleryPick = (path) {
-      _go(AppPage.generate);
-      onPicked(path);
-    };
-    _go(AppPage.gallery);
   }
 
   /// 跳过引导后可从「未连接」再打开。已有部分配置或密钥失效时，直接去连接设置修正。
@@ -344,7 +334,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         gallery: _gallery,
         controller: _controller,
         active: active,
-        onPickImage: _onGalleryPick,
         onOpenGenerate: () => _go(AppPage.generate),
         // 从导演工具页返回时到生成页，结果就在那里。
         onOpenDirector: () {
@@ -401,7 +390,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || menuOpen) return;
         if (_page == AppPage.settings && _settingsBack.handle()) return;
-        if (_page == AppPage.gallery && _onGalleryPick == null && _gallery.hasExplicitSelection) {
+        if (_page == AppPage.gallery && _gallery.hasExplicitSelection) {
           _gallery.clearSelection();
           return;
         }
@@ -411,14 +400,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? Scaffold(
               key: _scaffold,
               backgroundColor: Palette.background,
-              drawer: _onGalleryPick == null ? menu : null,
+              drawer: menu,
               onDrawerChanged: (_) => setState(() {}),
-              body: AppMenu(
-                open: _openMenu,
-                pickFromGallery: _pickFromGallery,
-                isOpen: menuOpen,
-                child: pages,
-              ),
+              body: AppMenu(open: _openMenu, isOpen: menuOpen, child: pages),
             )
           : _withRail(compact, pages),
     );

@@ -878,9 +878,12 @@ class GenerateController extends ChangeNotifier {
     _changed();
   }
 
-  /// 读图里的 NovelAI 生成参数，没有时返回 null。[switchModel] 见 [readNaiMetadata]。
-  ImportedMetadata? readMetadata(Uint8List bytes, {bool actual = false, bool switchModel = true}) =>
-      readNaiMetadata(bytes, params, actual: actual, switchModel: switchModel);
+  /// 从图里的字段读 NovelAI 生成参数，没有时返回 null。[switchModel] 见 [readNaiMetadata]。
+  ImportedMetadata? readMetadata(
+    Map<String, String> fields, {
+    bool actual = false,
+    bool switchModel = true,
+  }) => readNaiMetadata(fields, params, actual: actual, switchModel: switchModel);
 
   /// 上次导入图片参数时的勾选。
   ImportOptions get importOptions => ImportOptions.fromJson(settings.importOptions);

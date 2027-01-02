@@ -12,6 +12,7 @@ import 'package:esora/core/settings.dart';
 import 'package:esora/core/touch.dart';
 import 'package:esora/features/gallery/gallery_page.dart';
 import 'package:esora/features/gallery/thumbnails.dart';
+import 'package:esora/features/generate/base_image_section.dart';
 import 'package:esora/features/generate/canvas_editor.dart';
 import 'package:esora/features/generate/director_page.dart';
 import 'package:esora/features/generate/generate_controller.dart';
@@ -163,8 +164,12 @@ void main() {
     checkEmpty();
     await tap(t, bar);
     await tap(t, find.text('参考图'));
-    expect(find.text('导入图片').hitTestable(), findsOneWidget);
-    expect(find.text('新建画布').hitTestable(), findsOneWidget);
+    // 和电脑上一样只有上传和画笔两个按钮。
+    final card = find.byType(BaseImageCard);
+    expect(find.descendant(of: card, matching: find.byType(SquareButton)), findsNWidgets(2));
+    expect(find.descendant(of: card, matching: find.byType(TextButton)), findsNothing);
+    expect(find.byTooltip('上传图片').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('从零开始画').hitTestable(), findsOneWidget);
     await finish(t);
   });
 
@@ -230,7 +235,7 @@ void main() {
     await checkPage(find.byTooltip('导演工具'));
     await tap(t, bar);
     await tap(t, find.text('参考图'));
-    await checkPage(find.text('新建画布'));
+    await checkPage(find.byTooltip('从零开始画'));
     await back(t);
     for (final page in ['应用设置', '图库']) {
       await tap(t, find.byTooltip('菜单'));
@@ -403,7 +408,7 @@ void main() {
     await finish(t);
   });
 
-  testWidgets('有生成结果时从参考图进入画布或图库，取消保留原图，选用后显示新基础图', (t) async {
+  testWidgets('有生成结果时从参考图进入画布，取消保留原图；从图库选用后显示新基础图', (t) async {
     final folder = Directory('${temp.path}/images')..createSync();
     final source = await t.runAsync(() => solidPng(64, 96));
     File('${folder.path}/example.png').writeAsBytesSync(source!);
@@ -412,36 +417,17 @@ void main() {
     final selected = c.selected;
     await tap(t, bar);
     await tap(t, find.text('参考图'));
-    expect(find.text('导入图片').hitTestable(), findsOneWidget);
-    await t.tap(find.text('新建画布'));
+    await t.tap(find.byTooltip('从零开始画'));
     await settle(t);
     expect(find.byType(CanvasEditor), findsOneWidget);
     await back(t);
     expect(c.selected, same(selected));
-    await t.tap(find.text('从图库选择'));
-    await settle(t);
-    expect(find.byTooltip('返回参考图'), findsOneWidget);
     await back(t);
-    expect(c.selected, same(selected));
-    await t.tap(find.text('从图库选择'));
-    await settle(t);
-    await t.tap(find.byType(ThumbImage).first);
-    await settle(t);
-    expect(find.text('这张图要怎么用？'), findsOneWidget);
-    await t.tap(find.text('图生图').hitTestable());
-    await settle(t);
-    expect(c.baseImage!.width, 64);
-    expect(c.selected, isNull);
-    expect(c.history, contains(selected));
-    expect(find.text('基础图设置').hitTestable(), findsOneWidget);
 
-    // 普通图库仍然能看大图，也能从「用图」里选用作基础图。
-    c.select(selected!);
-    await t.pumpAndSettle();
+    // 图库里看大图时从「用图」里选用作基础图。
     await tap(t, find.byTooltip('菜单'));
     await t.tap(find.descendant(of: find.byType(Drawer), matching: find.text('图库')));
     await settle(t);
-    expect(find.byTooltip('返回参考图'), findsNothing);
     await t.tap(find.byType(ThumbImage).first);
     await settle(t);
     await tap(t, find.byTooltip('用图'));

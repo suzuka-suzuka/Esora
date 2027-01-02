@@ -291,7 +291,7 @@ void main() {
       }
 
       expect(find.text(s.tapToPrompt).hitTestable(), findsOneWidget);
-      expect(find.text(s.newCanvas), findsNothing);
+      expect(find.byTooltip(s.drawFromScratch), findsNothing);
       await go(s.appSettings);
       for (final section in SettingsSection.values) {
         if (section == SettingsSection.shortcuts) {
@@ -310,7 +310,7 @@ void main() {
       await tester.pumpAndSettle();
       await go(s.generate);
       expect(find.text(s.tapToPrompt).hitTestable(), findsOneWidget);
-      expect(find.text(s.newCanvas), findsNothing);
+      expect(find.byTooltip(s.drawFromScratch), findsNothing);
       await finish(tester);
     });
 
@@ -349,8 +349,7 @@ void main() {
       await back();
       await tap(tester, find.byKey(const ValueKey('mobile-prompt-bar')));
       await tap(tester, find.text(s.references).hitTestable().first);
-      expect(find.text(s.importImage).hitTestable(), findsOneWidget);
-      await tap(tester, find.text(s.newCanvas));
+      await tap(tester, find.byTooltip(s.drawFromScratch));
       expect(find.byKey(const ValueKey('canvas-workspace')), findsOneWidget);
       await tap(tester, find.byTooltip(s.layers));
       await finish(tester);

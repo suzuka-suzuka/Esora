@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../api/metadata_import.dart' show sourceModelOf;
 import '../../api/models.dart';
+import '../../core/image_fields.dart';
 import '../../core/png_metadata.dart';
 import '../../l10n/language.dart';
 
@@ -26,7 +27,7 @@ enum GalleryKind {
   };
 }
 
-/// 图库里的一张图：文件信息加上从 PNG 里读出来的生成参数。
+/// 图库里的一张图：文件信息加上从图里读出来的生成参数。
 class GalleryItem {
   GalleryItem({
     required this.path,
@@ -164,35 +165,28 @@ bool isGalleryImage(String path) {
   return dot >= 0 && galleryExtensions.contains(path.substring(dot + 1).toLowerCase());
 }
 
-/// 读一张图的信息。PNG 读尺寸和 NovelAI 写进去的参数；别的格式只记文件信息。
+/// 读一张图的信息：NovelAI 写进去的参数，PNG 还有尺寸。
 GalleryItem readGalleryItem(String path, FileStat stat) {
   final size = stat.size;
   final modified = stat.modified.millisecondsSinceEpoch;
   final info = path.toLowerCase().endsWith('.png') ? readPngInfo(path) : null;
-  if (info == null) return GalleryItem(path: path, size: size, modified: modified);
-  final text = info.text;
-  Map<String, Object?>? comment;
-  if ((text['Software'] ?? '').contains('NovelAI')) {
-    try {
-      final data = jsonDecode(text['Comment'] ?? '');
-      if (data is Map<String, Object?>) comment = data;
-    } on FormatException {
-      comment = null;
-    }
-  }
+  // 我们自己生成的图都有文字块，只读文件头；没有的才读整个文件找别处。
+  var text = info?.text ?? const <String, String>{};
+  if (!text.containsKey('Comment')) text = _readFields(path);
+  final comment = naiComment(text);
   if (comment == null) {
     return GalleryItem(
       path: path,
       size: size,
       modified: modified,
-      width: info.width,
-      height: info.height,
+      width: info?.width ?? 0,
+      height: info?.height ?? 0,
     );
   }
 
-  T? get<T>(String key) => comment![key] is T ? comment[key] as T : null;
+  T? get<T>(String key) => comment[key] is T ? comment[key] as T : null;
   Map<String, Object?>? caption(String key) {
-    final outer = comment![key];
+    final outer = comment[key];
     final inner = outer is Map ? outer['caption'] : null;
     return inner is Map ? inner.cast<String, Object?>() : null;
   }
@@ -217,8 +211,8 @@ GalleryItem readGalleryItem(String path, FileStat stat) {
     path: path,
     size: size,
     modified: modified,
-    width: info.width,
-    height: info.height,
+    width: info?.width ?? 0,
+    height: info?.height ?? 0,
     kind: kind,
     model: source.model,
     prompt:
@@ -238,6 +232,24 @@ GalleryItem readGalleryItem(String path, FileStat stat) {
     tool: reqType,
   );
 }
+
+Map<String, String> _readFields(String path) {
+  RandomAccessFile? file;
+  try {
+    file = File(path).openSync();
+    // JPEG 的 EXIF 在最前面，也没有透明度，照片再大也只读开头。
+    final jpeg = RegExp(r'\.jpe?g$', caseSensitive: false).hasMatch(path);
+    return readImageFields(file.readSync(jpeg ? 1 << 17 : file.lengthSync()));
+  } on FileSystemException {
+    return const {};
+  } finally {
+    file?.closeSync();
+  }
+}
+
+/// 放到后台读一张图，外面来的图可能要整张解码才找得到参数。
+Future<GalleryItem> loadGalleryItem(String path) =>
+    Isolate.run(() => readGalleryItem(path, File(path).statSync()));
 
 /// 扫一遍这些文件夹（包括子文件夹）里的图。[known] 里记过、大小和修改时间都没变的直接用，
 /// 只读新的和改过的。同一个文件只算一次。在后台 isolate 里跑。
@@ -293,11 +305,14 @@ class GalleryStore {
   Future<Map<String, GalleryItem>> load() async {
     try {
       final data = jsonDecode(await file.readAsString());
-      final items = data is Map ? data['items'] : null;
+      if (data is! Map) return {};
+      final items = data['items'];
       if (items is! List) return {};
+      // 第 1 版只认 PNG 文字块，当时没读到参数的图要重读一遍。
+      final old = data['version'] == 1;
       return {
         for (final item in items.map(GalleryItem.fromJson).nonNulls)
-          galleryPathKey(item.path): item,
+          if (!old || item.kind != GalleryKind.none) galleryPathKey(item.path): item,
       };
     } on FileSystemException {
       return {};
@@ -311,7 +326,7 @@ class GalleryStore {
     final temp = File('${file.path}.tmp');
     await temp.writeAsString(
       jsonEncode({
-        'version': 1,
+        'version': 2,
         'items': [for (final i in items) i.toJson()],
       }),
       flush: true,

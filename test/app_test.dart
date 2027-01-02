@@ -225,7 +225,7 @@ void main() {
     await tester.tap(find.text('参考图'));
     await tester.pumpAndSettle();
     expect(find.text('图生图'), findsOneWidget);
-    expect(find.text('导入图片'), findsOneWidget);
+    expect(find.byTooltip('上传图片'), findsOneWidget);
 
     await tester.tap(find.text('片段'));
     await tester.pumpAndSettle();
@@ -434,11 +434,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('旧设置和输入的批次数最多 50，到上限禁用加号，冷却上限仍为 3600 秒', (tester) async {
+  testWidgets('旧设置和输入的批次数最多 20，到上限禁用加号，冷却上限仍为 3600 秒', (tester) async {
     final old = AppSettings.fromJson({'batchCount': 999, 'batchCooldown': 9999});
-    expect((old.batchCount, old.batchCooldown), (50, 3600));
+    expect((old.batchCount, old.batchCooldown), (20, 3600));
     expect(AppSettings.fromJson({'batchCount': 3.8}).batchCount, 3);
-    expect(AppSettings.fromJson({'batchCount': 1e20}).batchCount, 50);
+    expect(AppSettings.fromJson({'batchCount': 1e20}).batchCount, 20);
 
     final settings = await pumpPage(tester, const Size(1400, 900));
     await tester.ensureVisible(find.byType(ImageCountSetting));
@@ -454,18 +454,18 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await enter('49');
+    await enter('19');
     expect(tester.widget<FlatIconButton>(button).onPressed, isNotNull);
     await tester.tap(plus);
     await tester.pumpAndSettle();
-    expect(settings.batchCount, 50);
+    expect(settings.batchCount, 20);
     expect(tester.widget<FlatIconButton>(button).onPressed, isNull);
     await tester.tap(find.byTooltip('少一批'));
     await tester.pumpAndSettle();
-    expect(settings.batchCount, 49);
+    expect(settings.batchCount, 19);
     await enter('99999999999999999999');
-    expect(settings.batchCount, 50);
-    expect(find.descendant(of: count, matching: find.text('50')), findsOneWidget);
+    expect(settings.batchCount, 20);
+    expect(find.descendant(of: count, matching: find.text('20')), findsOneWidget);
     expect(tester.widget<FlatIconButton>(button).onPressed, isNull);
   });
 

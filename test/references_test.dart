@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:esora/api/generation.dart';
 import 'package:esora/api/metadata_import.dart';
 import 'package:esora/api/references.dart';
+import 'package:esora/core/png_metadata.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'png_metadata_test.dart' show fakePng;
@@ -122,8 +123,7 @@ void main() {
         },
         itxt: {'Source': 'NovelAI Diffusion V4.5 4BDE2A90'},
       );
-      expect(hasNaiMetadata(png), true);
-      final data = readNaiMetadata(png, GenerationParams(model: ImageModel.v5Full))!;
+      final data = readNaiMetadata(readPngText(png), GenerationParams(model: ImageModel.v5Full))!;
       final p = data.params;
       expect(p.model, ImageModel.v45Full);
       expect(p.mode, PromptMode.furry);
@@ -144,7 +144,7 @@ void main() {
 
     test('按 Source 里的哈希认模型，和官网的对照表一致', () {
       ImportedMetadata? read(String source) => readNaiMetadata(
-        fakePng(comment: {'prompt': 'x'}, itxt: {'Source': source}),
+        readPngText(fakePng(comment: {'prompt': 'x'}, itxt: {'Source': source})),
         GenerationParams(model: ImageModel.v45Full),
       );
       expect(read('NovelAI Diffusion V5 DB276663')!.params.model, ImageModel.v5Curated);
@@ -175,9 +175,11 @@ void main() {
         ImageModel current = ImageModel.v5Curated,
         bool switchModel = true,
       }) => readNaiMetadata(
-        fakePng(
-          comment: {'prompt': 'ignored', ...comment},
-          itxt: {'Source': source, 'Description': prompt},
+        readPngText(
+          fakePng(
+            comment: {'prompt': 'ignored', ...comment},
+            itxt: {'Source': source, 'Description': prompt},
+          ),
         ),
         GenerationParams(model: current),
         switchModel: switchModel,
@@ -298,8 +300,7 @@ void main() {
     });
 
     test('没有参数的图返回 null', () {
-      expect(hasNaiMetadata(fakePng()), false);
-      expect(readNaiMetadata(fakePng(), GenerationParams()), isNull);
+      expect(readNaiMetadata(readPngText(fakePng()), GenerationParams()), isNull);
     });
   });
 }

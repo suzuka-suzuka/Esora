@@ -175,42 +175,38 @@ void main() {
   });
 
   group('读图里的参数', () {
-    Uint8List png(
+    Map<String, String> fields(
       Map<String, Object?> comment, {
       String source = '',
       String software = 'NovelAI',
-    }) => writePngText(fakePng(), {
-      'Software': software,
-      'Source': source,
-      'Comment': jsonEncode(comment),
-    });
+    }) => {'Software': software, 'Source': source, 'Comment': jsonEncode(comment)};
 
     test('不是 NovelAI 的图、导演工具的结果都不算带参数', () {
-      expect(readNaiMetadata(png({'prompt': 'x'}, software: 'X'), GenerationParams()), isNull);
+      expect(readNaiMetadata(fields({'prompt': 'x'}, software: 'X'), GenerationParams()), isNull);
       expect(
-        readNaiMetadata(png({'prompt': 'x', 'req_type': 'bg-removal'}), GenerationParams()),
+        readNaiMetadata(fields({'prompt': 'x', 'req_type': 'bg-removal'}), GenerationParams()),
         isNull,
       );
-      expect(readNaiMetadata(png({'prompt': 'x'}), GenerationParams()), isNotNull);
+      expect(readNaiMetadata(fields({'prompt': 'x'}), GenerationParams()), isNotNull);
     });
 
     test('老模型、复现不出来的原因、实际抽到的提示词', () {
       final old = readNaiMetadata(
-        png({'prompt': 'x'}, source: 'Stable Diffusion 81274D13'),
+        fields({'prompt': 'x'}, source: 'Stable Diffusion 81274D13'),
         GenerationParams(),
       )!;
       expect(old.deprecated, true);
       final xl = readNaiMetadata(
-        png({'prompt': 'x'}, source: 'Stable Diffusion XL B0BDF6C1'),
+        fields({'prompt': 'x'}, source: 'Stable Diffusion XL B0BDF6C1'),
         GenerationParams(),
       )!;
       expect(xl.deprecated, false);
       expect(xl.params.model, ImageModel.animeV3);
 
-      final i2i = readNaiMetadata(png({'request_type': 'Img2ImgRequest'}), GenerationParams())!;
+      final i2i = readNaiMetadata(fields({'request_type': 'Img2ImgRequest'}), GenerationParams())!;
       expect(i2i.notReproducible, '图生图');
       final vibe = readNaiMetadata(
-        png({
+        fields({
           'reference_strength_multiple': [0.5],
         }),
         GenerationParams(),
@@ -228,13 +224,13 @@ void main() {
         },
       };
       final data = readNaiMetadata(
-        png(comment, source: 'NovelAI Diffusion V4.5 1229B44F'),
+        fields(comment, source: 'NovelAI Diffusion V4.5 1229B44F'),
         GenerationParams(),
       )!;
       expect(data.hasActualPrompts, true);
       expect(data.params.prompt, '||a|b||');
       final actual = readNaiMetadata(
-        png(comment, source: 'NovelAI Diffusion V4.5 1229B44F'),
+        fields(comment, source: 'NovelAI Diffusion V4.5 1229B44F'),
         GenerationParams(),
         actual: true,
       )!;
@@ -244,7 +240,7 @@ void main() {
 
     test('几张 Vibe 强度加起来约等于 1 时推断开了标准化', () {
       final data = readNaiMetadata(
-        png({
+        fields({
           'reference_image_multiple': ['A', 'B'],
           'reference_strength_multiple': [0.5, 0.5],
         }, source: 'NovelAI Diffusion V4.5 1229B44F'),

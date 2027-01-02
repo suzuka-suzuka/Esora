@@ -361,7 +361,7 @@ class AppSettings {
   double batchCooldown;
 
   /// 批次数和冷却的范围。
-  static const maxBatchCount = 50;
+  static const maxBatchCount = 20;
   static const maxBatchCooldown = 3600.0;
 
   /// 官网「自定义文件名模板」：存图时按模板起名。

@@ -40,7 +40,6 @@ class GalleryPage extends StatefulWidget {
     required this.controller,
     required this.onOpenGenerate,
     required this.onOpenDirector,
-    this.onPickImage,
     this.active = true,
   });
 
@@ -48,9 +47,6 @@ class GalleryPage extends StatefulWidget {
   final GenerateController controller;
   final VoidCallback onOpenGenerate;
   final VoidCallback onOpenDirector;
-
-  /// 从参考图面板进来时点一下就选图，普通图库仍然打开大图。
-  final ValueChanged<String>? onPickImage;
   final bool active;
 
   @override
@@ -86,12 +82,8 @@ class _GalleryPageState extends State<GalleryPage> {
   /// 正拖着文件停在图库上面。
   bool _dragging = false;
 
-  /// 能不能往图库里加图：在图库页、没开着别的窗口、不是来选参考图的。
-  bool get _canAdd =>
-      mounted &&
-      widget.active &&
-      widget.onPickImage == null &&
-      (ModalRoute.of(context)?.isCurrent ?? true);
+  /// 能不能往图库里加图：在图库页、没开着别的窗口。
+  bool get _canAdd => mounted && widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
 
   /// 焦点不在搜索框或选中的文字里时，Ctrl+V 把图片加进图库，Ctrl+C 复制选中的那一张。
   bool _onClipboard(KeyEvent event) {
@@ -216,11 +208,6 @@ class _GalleryPageState extends State<GalleryPage> {
   }
 
   void _tap(GalleryItem item) {
-    if (widget.onPickImage case final pick?) {
-      FocusScope.of(context).unfocus();
-      pick(item.path);
-      return;
-    }
     _focus.requestFocus();
     if (_narrow && _g.hasExplicitSelection) {
       _g.tap(item, toggle: true);
@@ -280,14 +267,7 @@ class _GalleryPageState extends State<GalleryPage> {
     } else if (key == LogicalKeyboardKey.arrowDown) {
       _stepRow(1);
     } else if (key == LogicalKeyboardKey.enter && event is KeyDownEvent) {
-      if (widget.onPickImage == null) {
-        _openViewer();
-      } else if (_g.focused case final item?) {
-        _tap(item);
-      }
-    } else if (widget.onPickImage != null) {
-      if (key != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
-      widget.onOpenGenerate();
+      _openViewer();
     } else if (key == LogicalKeyboardKey.delete && event is KeyDownEvent) {
       deleteFromGallery(context, _g, widget.controller, _g.selection);
     } else if (key == LogicalKeyboardKey.keyA && ctrl && event is KeyDownEvent) {
@@ -307,8 +287,7 @@ class _GalleryPageState extends State<GalleryPage> {
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
-          final picking = widget.onPickImage != null;
-          final phone = picking || usePhoneWorkspace(MediaQuery.sizeOf(context), width);
+          final phone = usePhoneWorkspace(MediaQuery.sizeOf(context), width);
           final sidebar = !phone && width >= 900;
           final detail = !phone && width >= 640;
           _narrow = !detail;
@@ -322,15 +301,14 @@ class _GalleryPageState extends State<GalleryPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (!picking && _narrow && _g.hasExplicitSelection)
+                      if (_narrow && _g.hasExplicitSelection)
                         _selectionBar()
                       else
                         _Toolbar(
                           gallery: _g,
                           search: _search,
                           compact: !sidebar,
-                          onCancelPick: picking ? widget.onOpenGenerate : null,
-                          onAdd: picking ? null : _pickImages,
+                          onAdd: _pickImages,
                         ),
                       Expanded(
                         child: Focus(focusNode: _focus, onKeyEvent: _onKey, child: _grid()),
@@ -405,9 +383,8 @@ class _GalleryPageState extends State<GalleryPage> {
       key: _gridKey,
       gallery: _g,
       controller: widget.controller,
-      picking: widget.onPickImage != null,
       onTap: _tap,
-      onLongPress: _narrow && widget.onPickImage == null ? _startSelection : null,
+      onLongPress: _narrow ? _startSelection : null,
     );
   }
 }
@@ -418,15 +395,13 @@ class _Toolbar extends StatelessWidget {
     required this.gallery,
     required this.search,
     required this.compact,
-    this.onCancelPick,
-    this.onAdd,
+    required this.onAdd,
   });
 
   final bool compact;
-  final VoidCallback? onCancelPick;
 
-  /// 「添加图片」；来选参考图时没有。
-  final VoidCallback? onAdd;
+  /// 「添加图片」。
+  final VoidCallback onAdd;
 
   final GalleryController gallery;
   final TextEditingController search;
@@ -546,11 +521,7 @@ class _Toolbar extends StatelessWidget {
               controller: search,
               onChanged: (v) => g.query = v,
               decoration: InputDecoration(
-                hintText: onCancelPick != null
-                    ? context.l10n.selectReference
-                    : compact
-                    ? context.l10n.searchGallery
-                    : context.l10n.gallerySearchHint,
+                hintText: compact ? context.l10n.searchGallery : context.l10n.gallerySearchHint,
                 prefixIcon: const Icon(Icons.search, size: 18),
                 prefixIconConstraints: const BoxConstraints(minWidth: 34),
                 suffixIcon: g.query.isEmpty
@@ -575,13 +546,12 @@ class _Toolbar extends StatelessWidget {
             ],
           );
           final actions = [
-            if (onAdd != null)
-              FlatIconButton(
-                icon: Icons.add_photo_alternate_outlined,
-                size: compact ? 44 : 32,
-                tooltip: context.l10n.addImages,
-                onPressed: onAdd,
-              ),
+            FlatIconButton(
+              icon: Icons.add_photo_alternate_outlined,
+              size: compact ? 44 : 32,
+              tooltip: context.l10n.addImages,
+              onPressed: onAdd,
+            ),
             FlatIconButton(
               icon: g.newestFirst ? Icons.arrow_downward : Icons.arrow_upward,
               size: compact ? 44 : 32,
@@ -605,15 +575,7 @@ class _Toolbar extends StatelessWidget {
                 onPressed: g.refresh,
               ),
           ];
-          final menu = onCancelPick != null
-              ? FlatIconButton(
-                  icon: Icons.arrow_back,
-                  tooltip: context.l10n.backToReferences,
-                  size: 44,
-                  iconSize: 22,
-                  onPressed: onCancelPick,
-                )
-              : AppMenuButton.maybe(context, size: compact ? 44 : 32);
+          final menu = AppMenuButton.maybe(context, size: compact ? 44 : 32);
           if (compact) {
             final active = g.scope != const GalleryScope.all() || g.model != null || g.kind != null;
             return Row(

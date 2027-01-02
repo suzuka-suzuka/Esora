@@ -535,13 +535,13 @@ class GalleryController extends ChangeNotifier implements ImageFavorites {
             (r) => key.startsWith(galleryPathKey(r) + Platform.pathSeparator),
           );
           if (inside) {
-            item = readGalleryItem(f.path, File(f.path).statSync());
+            item = await loadGalleryItem(f.path);
           } else {
             final bytes = await f.readAsBytes();
             await readImageSize(bytes);
             final name = dot > 0 ? f.name.substring(0, dot) : f.name;
             final file = await imageStore.save(bytes, seed: 0, name: name);
-            item = readGalleryItem(file.path, file.statSync());
+            item = await loadGalleryItem(file.path);
             added++;
           }
           // 存的时候正好在读文件夹的话，可能已经读到了。

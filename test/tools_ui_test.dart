@@ -26,6 +26,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'image_fields_test.dart' show hiddenPng;
 import 'image_ops_test.dart' show solidPng;
 import 'support/test_stores.dart';
 import 'support/widget_io.dart';
@@ -891,6 +892,19 @@ void main() {
     expect(c.importOptions.uc, false);
     // 提示词框按新参数重建。
     expect(find.text('theirs'), findsOneWidget);
+
+    // 文字块丢了、参数藏在透明度里的图要解码，在后台读完再弹出来。
+    await tester.runAsync(() async {
+      showImageImportDialog(tester.element(find.byType(GeneratePage)), c, hiddenPng());
+      while (find.text('这张图要怎么用？').evaluate().isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入参数'));
+    await tester.pumpAndSettle();
+    expect(c.params.prompt, '风');
     await finish(tester, c);
   });
 }

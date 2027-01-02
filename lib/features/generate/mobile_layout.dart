@@ -1,5 +1,3 @@
-import 'dart:io' show Platform;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_menu.dart';
@@ -7,14 +5,12 @@ import '../../app/palette.dart';
 import '../../l10n/language.dart';
 import 'ai_settings.dart';
 import 'base_image_section.dart';
-import 'canvas_editor.dart';
 import 'character_section.dart';
 import 'director_page.dart';
 import 'generate_controller.dart';
 import 'generate_page.dart';
 import 'history_panel.dart';
 import 'image_area.dart';
-import 'import_flow.dart';
 import 'inpaint_editor.dart';
 import 'touch_preview.dart';
 import 'prompt_box.dart';
@@ -265,43 +261,6 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
     if (!mounted || _c.baseImage == null) return;
     _c.previewBaseImage();
     if (_sheetOpen) _closeSheet();
-  }
-
-  Widget _imageActions() {
-    final c = _c;
-    final gallery = AppMenu.of(context)?.pickFromGallery;
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      children: [
-        TextButton.icon(
-          onPressed: c.busy ? null : () => pickImport(context, c, onBaseReady: _showBase),
-          icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-          label: Text(Platform.isAndroid ? tr.phonePhotos : tr.importImage),
-        ),
-        TextButton.icon(
-          onPressed: c.busy
-              ? null
-              : () async {
-                  if (await editInCanvas(context, c)) _showBase();
-                },
-          icon: const Icon(Icons.brush_outlined, size: 18),
-          label: Text(tr.newCanvas),
-        ),
-        if (gallery != null)
-          TextButton.icon(
-            onPressed: c.busy
-                ? null
-                : () => gallery((path) {
-                    if (mounted) {
-                      pickImport(context, c, path: path, onBaseReady: _showBase);
-                    }
-                  }),
-            icon: const Icon(Icons.photo_library_outlined, size: 18),
-            label: Text(Platform.isAndroid ? tr.appGallery : tr.fromGallery),
-          ),
-      ],
-    );
   }
 
   Widget? _empty() {
@@ -604,7 +563,7 @@ class _MobileGenerateLayoutState extends State<MobileGenerateLayout> with Ticker
           key: const PageStorageKey('mobile-references'),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
           children: [
-            BaseImageCard(controller: c, onBaseReady: _showBase, mobileActions: _imageActions()),
+            BaseImageCard(controller: c, onBaseReady: _showBase),
             if (p.model.hasVibes || c.vibes.isNotEmpty) ...[
               const SizedBox(height: 8),
               VibeCard(controller: c),

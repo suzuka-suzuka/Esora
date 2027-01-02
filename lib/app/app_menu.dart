@@ -7,29 +7,20 @@ import 'version.dart';
 
 /// 手机主页面共用左上角的菜单按钮和左侧导航抽屉。
 class AppMenu extends InheritedWidget {
-  const AppMenu({
-    super.key,
-    required this.open,
-    required this.pickFromGallery,
-    required this.isOpen,
-    required super.child,
-  });
+  const AppMenu({super.key, required this.open, required this.isOpen, required super.child});
 
   /// 窗口窄于这个宽度时收起导航栏，换成抽屉。
   static const breakpoint = 600.0;
 
   /// 打开抽屉。
   final VoidCallback open;
-  final void Function(ValueChanged<String> onPicked) pickFromGallery;
   final bool isOpen;
 
   static AppMenu? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppMenu>();
 
   @override
   bool updateShouldNotify(AppMenu oldWidget) =>
-      oldWidget.open != open ||
-      oldWidget.pickFromGallery != pickFromGallery ||
-      oldWidget.isOpen != isOpen;
+      oldWidget.open != open || oldWidget.isOpen != isOpen;
 }
 
 /// 顶栏的菜单按钮，有导航栏时不显示。
